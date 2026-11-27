@@ -743,6 +743,7 @@ class App : public wnk::app::Delegate {
             msg = "libVLC is not available: " + vlc_info_->error;
         }
         msg += "\nPylon uses libVLC (LGPL) and is not affiliated with VideoLAN.";
+        msg += "\nModded by etix";
         auto d = std::make_unique<Dialog>("About Pylon", msg);
         d->add_button("Close");
         ui.show_dialog(std::move(d));
