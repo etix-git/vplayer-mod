@@ -90,7 +90,18 @@ class SeekBar : public View {
             return true;
         }
         if (e.action == input::Action::Confirm) {
-            if (is_press(e)) screen_.toggle_pause(ui);
+            if (!is_press(e)) return true;
+            // A click (OK with the pointer shown is a click only): to that place. OK from the arrows,
+            // or on a stream of unknown length, pauses.
+            Playback *p = screen_.playback();
+            const Rect s = screen_rect();
+            if (ui.focus_source() == FocusSource::Pointer && p != nullptr && p->length_ms() > 0 && s.w > 0) {
+                const float at = std::clamp((ui.pointer_position().x - s.x) / s.w, 0.0f, 1.0f);
+                WNK_LOGI(kCat, "seek bar: clicked at %.0f %%", at * 100);
+                screen_.skip(ui, static_cast<int64_t>(at * static_cast<float>(p->length_ms())) - p->time_ms());
+                return true;
+            }
+            screen_.toggle_pause(ui);
             return true;
         }
         return false;
@@ -121,6 +132,13 @@ class SeekBar : public View {
         if (focused) {
             r.stroke_rect({track.x + track.w * p - knob / 2 - 6, f.y + (f.h - knob) / 2 - 6, knob + 12, knob + 12},
                           ui.fade(Color::hex(0xFFFFFF66)), 3, knob / 2 + 6);
+        }
+        // The pointer resting on the bar: a line where a click goes.
+        const Rect s = screen_rect();
+        const wnk::Point at = ui.pointer_position();
+        if (focused && ui.pointer_active() && s.w > 0 && s.contains(at)) {
+            const float x = track.x + track.w * std::clamp((at.x - s.x) / s.w, 0.0f, 1.0f);
+            r.fill_rect({x - 1.5f, f.y, 3, f.h}, ui.fade(render::kWhite), 1.5f);
         }
     }
 
@@ -883,6 +901,9 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
     catcher_->set_size(1, 1);
     catcher_->set_align(Align::Start, Align::Start);
     catcher_->name = "player.catcher";
+    // Only while the controls are hidden (show_controls/hide_controls): with them showing, Left from
+    // the leftmost button found it in its corner, and the ring flew there.
+    catcher_->set_enabled(false);
 
     spinner_ = &add<Spinner>(72);
 
@@ -1455,6 +1476,13 @@ void PlayerScreen::go_to(Ui &ui, int delta) {
 
 void PlayerScreen::on_descendant_focused(Ui &ui, View *child, View *focused) {
     Screen::on_descendant_focused(ui, child, focused);
+    // The hidden controls fade out for a moment, and a pointer resting on one of them focuses it again
+    // (the kit hovers what is under a still pointer): the catcher keeps the focus, before the ring can
+    // reach that control. Moving the pointer brings the controls back (update()).
+    if (!controls_ && child == overlay_ && ui.focus_source() == FocusSource::Pointer) {
+        ui.focus(catcher_);
+        return;
+    }
     if (focused != catcher_) idle_s_ = 0;
 }
 
@@ -1483,6 +1511,7 @@ void PlayerScreen::open_panel(Ui &ui, int tab) {
     panel_->set_visible(true);
     panel_->show_tab(ui, tab, true);
     controls_ = true;
+    catcher_->set_enabled(false);  // the focus is in the panel now
     overlay_target_ = overlay_alpha_ = 1;
 }
 
@@ -1548,6 +1577,7 @@ void PlayerScreen::show_controls(Ui &ui, bool focus_play) {
     if (!controls_) {
         controls_ = true;
         ui.focus(focus_play ? static_cast<View *>(play_) : static_cast<View *>(seek_));
+        catcher_->set_enabled(false);
     }
 }
 
@@ -1556,6 +1586,7 @@ void PlayerScreen::hide_controls(Ui &ui, const char *why) {
     controls_ = false;
     overlay_target_ = 0;
     // The catcher sits in the top-left corner: without a snap the ring would fly there as it fades.
+    catcher_->set_enabled(true);
     ui.snap_focus_ring();
     ui.focus(catcher_);
     WNK_LOGI(kCat, "player controls hidden by %s", why);
@@ -1894,6 +1925,18 @@ void PlayerScreen::update(Ui &ui, float dt) {
     if (!reported_ && shown) {
         reported_ = true;
         WNK_LOGI(kCat, "first frame shown (%s)", d.c_str());
+    }
+
+    // The Magic Remote's pointer: moving it brings the hidden controls (not over a disc menu, which takes
+    // the arrows) and keeps them while it moves. A few units are the hand's drift, not a move.
+    const wnk::Point at = ui.pointer_position();
+    if (ui.pointer_active() && std::hypot(at.x - pointer_at_.x, at.y - pointer_at_.y) > 8) {
+        pointer_at_ = at;
+        idle_s_ = 0;
+        if (!controls_ && !panel_->visible() && !in_menu_) {
+            show_controls(ui, false);
+            WNK_LOGI(kCat, "player controls shown by the pointer");
+        }
     }
 
     // Auto-hide while playing video; audio-only, paused and an open panel keep the controls.

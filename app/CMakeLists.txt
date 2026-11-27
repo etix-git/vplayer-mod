@@ -149,6 +149,26 @@ wnk_add_app_test(NAME e2e.vplayer.bar_preview_not_on_tabs TARGET vplayer PREFIX 
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
         KEYS "wait@3000,Up,wait@500"
         PASS "control bar behind the panel: shown[^~]*control bar behind the panel: hidden")
+# One file: previous/next are off, so Back 10 seconds is the leftmost button; Left from it stays there
+# (the hidden controls' catcher in the top-left corner took it, and the ring flew to the corner).
+wnk_add_app_test(NAME e2e.vplayer.left_edge_keeps_focus TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"onClose\":\"back\"}"
+        KEYS "wait@1500,Left,Left,wait@300" PASS "first frame shown" FAIL "focus player.catcher")
+# The pointer moving over the picture brings the hidden controls back.
+wnk_add_app_test(NAME e2e.vplayer.pointer_shows_controls TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"onClose\":\"back\"}"
+        KEYS "wait@1500,Escape,wait@500,move@960:540,wait@300"
+        PASS "player controls hidden by Back[^~]*player controls shown by the pointer")
+# A click on the seek bar (logical 219..1704 at y 873 with the default bar) goes to that place.
+wnk_add_app_test(NAME e2e.vplayer.seek_bar_click TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"onClose\":\"back\"}"
+        KEYS "wait@1500,move@960:873,wait@200,click@960:873,wait@300" PASS "seek bar: clicked at (49|50) %")
+# Back with the pointer resting on play: the fading controls do not take the focus back from the catcher
+# (they did within the same frame, so the log saw no change and the ring stayed on play).
+wnk_add_app_test(NAME e2e.vplayer.hidden_bar_keeps_catcher TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"onClose\":\"back\"}"
+        KEYS "wait@1500,move@960:954,wait@300,Escape,wait@500"
+        PASS "player controls hidden by Back[^~]*focus player.catcher" FAIL "focus player.catcher[^~]*focus player.play")
 # Browse: Green switches the folder to the list view, Yellow sorts it newest first.
 wnk_add_app_test(NAME e2e.vplayer.browse_view_sort TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"browse\":\"${CMAKE_CURRENT_SOURCE_DIR}/assets/icons\"}"

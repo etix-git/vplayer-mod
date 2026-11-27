@@ -210,6 +210,7 @@ Continue watching) are done.
 | 7b.23 | Settings → Subtitle downloads: your OpenSubtitles API key, user name, password; restart the app | Shows "OpenSubtitles · <user>" after the restart (secret store) |
 | 7b.24 | A film → Subtitles → Download subtitles → a language → Search → a result | Results (an exact hash match first, for a local file); the chosen one loads; "N downloads left today" |
 | 7b.25 | Settings → Audio language (21 options), Down to the end | The list scrolls; every language reachable |
+| 7b.26 | Player with the Magic Remote: controls hidden, move the pointer; rest it on the buttons and the seek bar; click the seek bar; Back with the pointer on a button; a launch from Lampa (one file), Left from Back 10 seconds | The controls come back on a move; the ring follows the pointer, the seek bar shows a line under it and a click goes there; after Back no ring stays on the button; Left from the leftmost button does nothing (no ring flying to the top-left corner) |
 | 3.14 | An IPTV channel whose parse finds no track (iptv-org Kids → 3ABN Kids) | Log `probe: N track(s) from the stream itself`; plays on the TV decoder, not "refused … software path" |
 | 3.15 | Network → hold OK on a saved server; with the pointer, a long click on it | Edit / Remove / Cancel; a short OK opens it |
 | 3.16 | Sign in to the share with "Remember on this TV", restart the app, open the share | No second sign-in; log `sign-ins saved (Plain): ok` (keymanager3 on webOS 24+) |

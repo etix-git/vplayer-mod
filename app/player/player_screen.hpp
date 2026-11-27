@@ -194,7 +194,8 @@ class PlayerScreen : public wnk::ui::Screen {
     bool subs_ass_done_ = false;   // its header was found and given to libass (or it has none)
     float subs_retry_s_ = 0;
     std::pair<int, int> subs_size_{0, 0};
-    View *catcher_ = nullptr;   // takes focus while the controls are hidden (no visible ring)
+    View *catcher_ = nullptr;   // takes focus while the controls are hidden (no visible ring); disabled otherwise
+    wnk::Point pointer_at_{};   // where the pointer last moved to (update(): a move shows the controls)
     View *overlay_ = nullptr;
     View *bar_ = nullptr;         // the floating control bar
     View *titles_box_ = nullptr;  // the title line's background
