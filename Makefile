@@ -5,6 +5,7 @@
 #
 #   make help                 the targets
 #   make test                 host build + unit and e2e tests (no libVLC on the host)
+#   make shots                screenshots of the main screens, no TV needed → build/shots/*.png
 #   make ipk                  libVLC (first time: ~1 h of contribs) + the app → dist/*.ipk
 #   make tv-add TV=10.0.0.5   register a Developer Mode TV, then: make tv-key
 #   make tv-add TV=10.0.0.5 TV_USER=root   or a rooted one (SSH on 22, asks for root's password)
@@ -84,7 +85,7 @@ LIBVLC = IMAGE=$(IMAGE) JOBS=$(JOBS) libvlc/build.sh
 
 ipk_latest = $(shell ls -t $(DIST)/$(APP_ID)_*_arm.ipk 2>/dev/null | head -n 1)
 
-.PHONY: help image volumes kit sources test host asan run libvlc contribs libvlc-rebuild modules \
+.PHONY: help image volumes kit sources test host asan run shots libvlc contribs libvlc-rebuild modules \
 	ipk webos install launch close deploy tv-add tv-key tv-list tv-remove manifest shell doctor \
 	clean distclean purge
 
@@ -135,6 +136,16 @@ run: private EXTRA = -e DISPLAY -e WAYLAND_DISPLAY -e XDG_RUNTIME_DIR -e PULSE_S
 	$(if $(XDG_RUNTIME_DIR),-v $(XDG_RUNTIME_DIR):$(XDG_RUNTIME_DIR))
 run: kit volumes ## run the app on the desktop (arrows, Enter, Escape)
 	$(RUN) app/build.sh run
+
+# Offscreen host runs with scripted keys (app/tools/host-shots.sh, player-shots.sh). SAMPLE: a folder
+# shown as an extra drive; VIDEO: a video in a folder with others, adds the player's panel tabs. They
+# may sit outside the repo: mounted read-only at their own paths.
+OUT ?= build/shots
+shots: private EXTRA = \
+	$(if $(SAMPLE),-e SHOTS_SAMPLE=$(abspath $(SAMPLE)) -v $(abspath $(SAMPLE)):$(abspath $(SAMPLE)):ro) \
+	$(if $(VIDEO),-e SHOTS_VIDEO=$(abspath $(VIDEO)) -v $(abspath $(dir $(VIDEO))):$(abspath $(dir $(VIDEO))):ro)
+shots: kit volumes ## screenshots of the main screens: [OUT=build/shots] [SAMPLE=folder] [VIDEO=file]
+	$(RUN) app/build.sh shots $(abspath $(OUT))
 
 # --- libVLC (libvlc/build.sh) -------------------------------------------------------------------
 # Each step is skipped once its marker is in build/libvlc; *-rebuild and modules force them.

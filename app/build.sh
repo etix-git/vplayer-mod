@@ -4,7 +4,9 @@
 #   ./build.sh            host build + smoke test (build/host-debug)
 #   ./build.sh asan       the same with AddressSanitizer (build/host-asan)
 #   ./build.sh run        run on the desktop (arrow keys, Enter, Escape)
-#   ./build.sh webos      cross-build and package: build/webos-release/dist/*.ipk, package-checked
+#   ./build.sh shots OUT  screenshots of the main screens into OUT (tools/host-shots.sh); SHOTS_SAMPLE:
+#                         a folder shown as an extra drive, SHOTS_VIDEO: also the player's panel tabs
+#   ./build.sh webos     cross-build and package: build/webos-release/dist/*.ipk, package-checked
 #   ./build.sh install    install the newest ipk on the TV (ARES_DEVICE, else ares' default device)
 #   ./build.sh launch     start it on the TV
 # The kit: $WNK_KIT_DIR, else ../../native-webos/webos-native-app-kit (relative to this folder).
@@ -23,6 +25,14 @@ case "${1:-host}" in
     host) host host-debug ;;
     asan) host host-asan ;;
     run) cmake --build --preset host-debug -j"$(nproc)" && exec build/host-debug/vplayer ;;
+    shots)
+        out="${2:-}"
+        [[ -n "$out" ]] || die "usage: ./build.sh shots OUT_DIR"
+        cmake --preset host-debug
+        cmake --build --preset host-debug -j"$(nproc)"
+        tools/host-shots.sh "$out" ${SHOTS_SAMPLE:+"$SHOTS_SAMPLE"}
+        if [[ -n "${SHOTS_VIDEO:-}" ]]; then tools/player-shots.sh "$out" "$SHOTS_VIDEO"; fi
+        ls "$out"/*.png ;;
     webos)
         resolve_ndk
         cmake --preset webos-release
@@ -34,5 +44,5 @@ case "${1:-host}" in
         [[ -n "$ipk" ]] || die "no package yet: ./build.sh webos"
         exec "$KIT_ROOT/tools/install.sh" "$ipk" ;;
     launch) exec "$KIT_ROOT/tools/launch.sh" com.sostk.vplayer ;;
-    *) die "usage: ./build.sh [host|asan|run|webos|install|launch]" ;;
+    *) die "usage: ./build.sh [host|asan|run|shots OUT|webos|install|launch]" ;;
 esac

@@ -105,8 +105,12 @@ inside the image.
 
 ## Trying it
 
-- Desktop screenshots: `app/tools/host-shots.sh OUT_DIR [SAMPLE_FOLDER]` (the sample folder appears
-  as an extra drive through `VPLAYER_EXTRA_ROOT`).
+- On the desktop: `make run` opens the app in a window (arrows, Enter = OK, Escape = Back).
+- Screenshots without a TV: `make shots [OUT=build/shots] [SAMPLE=folder] [VIDEO=file]` saves the
+  main screens as PNG (offscreen host build, scripted remote keys: `app/tools/host-shots.sh`). The
+  sample folder appears as an extra drive through `VPLAYER_EXTRA_ROOT`; `VIDEO`, in a folder with
+  other videos, adds the player's panel tabs (`app/tools/player-shots.sh`). The host build has no
+  libVLC: the player shows a test pattern.
 - On the TV, open a folder directly: `ares-launch -d tv com.sostk.vplayer -p '{"browse":"/tmp/usb/sda/sda1"}'`.
 
 ## Releases and the Homebrew Channel

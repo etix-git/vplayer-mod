@@ -61,5 +61,10 @@ RUN git config --system --add safe.directory '*'
 # Home for ares (devices, keys): the Makefile mounts a named volume here, writable by any user.
 RUN mkdir -m 1777 /home/vplayer
 
+# Pillow for app/tools/*-shots.sh (BMP screenshots to PNG). A layer of its own: changing the first
+# apt layer would rebuild everything after it (NDK, Rust).
+RUN apt-get update && apt-get install -y --no-install-recommends python3-pil \
+    && rm -rf /var/lib/apt/lists/*
+
 # Contrib and configure scripts write caches under $HOME.
 ENV HOME=/tmp
