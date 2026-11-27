@@ -24,6 +24,7 @@ struct Album {
     std::string folder;
     std::string cover;   // an image path, or empty
     std::vector<wnk::platform::FileEntry> tracks;  // natural order
+    int64_t newest_s = 0;  // its newest track's date (modified_s): the album's date for sorting
 };
 
 // The artists of `albums` (their folder's parent), natural order, each with its albums' indexes in

@@ -9,6 +9,7 @@
 #include "wnk/log.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <utility>
 
 namespace vplayer {
@@ -71,10 +72,19 @@ TileSpec entry_tile(const platform::FileEntry &e, Thumbnails *thumbs = nullptr) 
         t.tint = ui::tint_for(e.name);
         t.badge = extension_upper(e.name);
         t.subtitle = "Disc image · " + format_bytes(e.size);
+        t.meta = date_text(e.modified_s, static_cast<int64_t>(std::time(nullptr)));
         return t;
     }
     t.title = e.kind == platform::FileKind::Folder ? e.name : display_name(e.name);
     const std::string size = format_bytes(e.size);
+    // The list view's right-hand column: the date (and the size where the line under the title
+    // does not give it: subtitles, playlists).
+    const std::string date = date_text(e.modified_s, static_cast<int64_t>(std::time(nullptr)));
+    if (e.kind == platform::FileKind::Subtitle || e.kind == platform::FileKind::Playlist) {
+        t.meta = date.empty() ? size : date + " · " + size;
+    } else {
+        t.meta = date;
+    }
     switch (e.kind) {
         case platform::FileKind::Folder:
             t.icon_url = ui::icon("folder");
@@ -324,13 +334,18 @@ BrowsePage::BrowsePage(Services &services) : s_(services) {
     count_->set_font_size(20);
     count_->set_muted(true);
     count_->set_align(Align::End, Align::Center);
+    view_ctl_ = &header.add<ui::ViewControls>("browse", [this](Ui &u, bool, SortMode) {
+        view_touched_ = true;
+        store_view_prefs(s_, "browse", view_ctl_->list(), view_ctl_->sort());
+        apply_view(u);
+    });
+    const ViewPrefs prefs = view_prefs(s_, "browse");
+    view_ctl_->set_state(prefs.list, static_cast<SortMode>(prefs.sort));
 
     auto &body = col.add<View>();
     body.set_height(Dim::fill());
-    grid_ = &body.add<CollectionView>(Axis::Vertical, 5, Size{metric::tile_w, metric::tile_h}, metric::tile_gap);
-    grid_->set_content_padding(Insets{12, 20, 12, 12});
-    grid_->name = "browse.grid";
-    grid_->on_activate = [this](Ui &ui, size_t i) { activate(ui, i); };
+    items_ = &body.add<ui::ItemsView>("browse");
+    items_->on_activate = [this](Ui &ui, size_t i) { activate(ui, i); };
     message_ = &body.add<Label>("");
     message_->set_font_size(24);
     message_->set_muted(true);
@@ -338,6 +353,51 @@ BrowsePage::BrowsePage(Services &services) : s_(services) {
     message_->set_text_align(Align::Center);
     message_->set_align(Align::Center, Align::Center);
     message_->set_visible(false);
+}
+
+void BrowsePage::apply_view_prefs(Ui &ui) {
+    if (view_touched_) return;
+    const ViewPrefs prefs = view_prefs(s_, "browse");
+    view_ctl_->set_state(prefs.list, static_cast<SortMode>(prefs.sort));
+    apply_view(ui);
+}
+
+void BrowsePage::show_items() {
+    if (folder_.empty()) {
+        items_->set_specs(volumes_.size(), [this](size_t i) {
+            const auto &v = volumes_[i];
+            TileSpec t;
+            t.title = v.name;
+            t.subtitle = volume_detail(v);
+            t.icon_url = ui::icon("usb");
+            return t;
+        });
+        return;
+    }
+    items_->set_specs(entries_.size(), [this](size_t i) { return entry_tile(entries_[i], s_.thumbnails); });
+}
+
+void BrowsePage::sort_listing() {
+    sorted_ = view_ctl_->effective_sort();
+    // A disc folder's disc (inserted first) stays first.
+    const bool disc = !entries_.empty() && !disc_folder_kind(entries_.front().path).empty();
+    std::vector<platform::FileEntry> rest(entries_.begin() + (disc ? 1 : 0), entries_.end());
+    sort_files(&rest, sorted_);
+    std::copy(rest.begin(), rest.end(), entries_.begin() + (disc ? 1 : 0));
+}
+
+void BrowsePage::apply_view(Ui &ui) {
+    items_->set_list(ui, view_ctl_->list());
+    if (folder_.empty() || entries_.empty() || view_ctl_->effective_sort() == sorted_) return;
+    // Re-sorted: the same entry keeps the focus.
+    const bool had = ui.has_focus_within(items_);
+    const size_t at = items_->focused_index();
+    const std::string path = at < entries_.size() ? entries_[at].path : std::string();
+    sort_listing();
+    show_items();
+    if (!had) return;
+    for (size_t i = 0; i < entries_.size(); ++i)
+        if (entries_[i].path == path) items_->focus_index(ui, i);
 }
 
 void BrowsePage::on_shown(Ui &ui) {
@@ -352,12 +412,10 @@ void BrowsePage::update(Ui &ui, float dt) {
     if (s_.thumbnails != nullptr && s_.thumbnails->generation() != thumbs_gen_) {  // new thumbnails
         thumbs_gen_ = s_.thumbnails->generation();
         if (!folder_.empty() && !entries_.empty()) {
-            const bool had = ui.has_focus_within(grid_);
-            const size_t at = grid_->focused_index();
-            grid_->set_items(entries_.size(), [this](Ui &, size_t i) -> std::unique_ptr<View> {
-                return std::make_unique<Tile>(entry_tile(entries_[i], s_.thumbnails));
-            });
-            if (had) grid_->focus_index(ui, at);
+            const bool had = ui.has_focus_within(items_);
+            const size_t at = items_->focused_index();
+            show_items();
+            if (had) items_->focus_index(ui, at);
         }
     }
     poll_ += dt;
@@ -450,14 +508,8 @@ void BrowsePage::show_volumes(Ui &ui, const std::string &focus_path) {
     volumes_ = media_volumes();
     set_crumbs("");
     count_->set_text(volumes_.size() == 1 ? "1 drive" : std::to_string(volumes_.size()) + " drives");
-    grid_->set_items(volumes_.size(), [this](Ui &, size_t i) -> std::unique_ptr<View> {
-        const auto &v = volumes_[i];
-        TileSpec t;
-        t.title = v.name;
-        t.subtitle = volume_detail(v);
-        t.icon_url = ui::icon("usb");
-        return std::make_unique<Tile>(t);
-    });
+    view_ctl_->set_dates_available(false);  // drives are not sorted by date
+    show_items();
     message_->set_text("No USB drive is connected.\nPlug one into the TV and it shows up here.");
     message_->set_visible(volumes_.empty());
     place_focus(ui, focus_path);
@@ -466,6 +518,8 @@ void BrowsePage::show_volumes(Ui &ui, const std::string &focus_path) {
 void BrowsePage::show_entries(Ui &ui, std::vector<platform::FileEntry> entries, const std::string &error,
                               const std::string &focus_path) {
     entries_ = std::move(entries);
+    view_ctl_->set_dates_available(has_dates(entries_));
+    sort_listing();
     // A DVD or Blu-ray folder (VIDEO_TS or BDMV inside): the disc first, played as one.
     if (const std::string mrl = disc_folder_mrl(folder_, entries_); !mrl.empty()) {
         platform::FileEntry disc;
@@ -476,9 +530,7 @@ void BrowsePage::show_entries(Ui &ui, std::vector<platform::FileEntry> entries, 
     }
     const size_t n = entries_.size();
     count_->set_text(n == 1 ? "1 item" : std::to_string(n) + " items");
-    grid_->set_items(n, [this](Ui &, size_t i) -> std::unique_ptr<View> {
-        return std::make_unique<Tile>(entry_tile(entries_[i], s_.thumbnails));
-    });
+    show_items();
     if (!error.empty()) {
         message_->set_text("This folder cannot be read.\n" + error);
     } else {
@@ -491,7 +543,7 @@ void BrowsePage::show_entries(Ui &ui, std::vector<platform::FileEntry> entries, 
 }
 
 void BrowsePage::place_focus(Ui &ui, const std::string &focus_path) {
-    if (grid_->count() == 0) return;
+    if (items_->count() == 0) return;
     if (!want_focus_ && !ui.has_focus_within(this)) return;
     want_focus_ = false;
     size_t index = 0;
@@ -504,7 +556,7 @@ void BrowsePage::place_focus(Ui &ui, const std::string &focus_path) {
                 if (entries_[i].path == focus_path) index = i;
         }
     }
-    grid_->focus_index(ui, index);
+    items_->focus_index(ui, index);
 }
 
 void BrowsePage::activate(Ui &ui, size_t i) {
@@ -533,6 +585,7 @@ void BrowsePage::activate(Ui &ui, size_t i) {
 }
 
 bool BrowsePage::on_action(Ui &ui, const input::ActionEvent &e) {
+    if (view_ctl_->handle_key(ui, e)) return true;  // Green: grid or list; Yellow: the sort
     if (e.action != input::Action::Back || folder_.empty()) return Page::on_action(ui, e);
     if (e.phase != input::Phase::Press) return true;
     const auto *vol = volume_of(folder_);

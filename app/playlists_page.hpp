@@ -29,6 +29,7 @@ class PlaylistsPage : public Page {
     void open_address_dialog(wnk::ui::Ui &ui);
     // Keeps `address` among the lists (named `name`, or after the address) and opens it.
     void add_address(wnk::ui::Ui &ui, const std::string &name, const std::string &address);
+    void apply_view_prefs(wnk::ui::Ui &ui) override;
 
  private:
     enum class Level : uint8_t { Root, Groups, Entries };
@@ -75,7 +76,9 @@ class PlaylistsPage : public Page {
     wnk::ui::Label *count_ = nullptr;
     wnk::ui::Label *message_ = nullptr;
     wnk::ui::Label *hint_ = nullptr;
-    ui::MenuGrid *grid_ = nullptr;
+    bool view_touched_ = false;
+    ui::ViewControls *view_ctl_ = nullptr;  // grid or list (playlist entries have no dates)
+    ui::ItemsView *items_ = nullptr;
 };
 
 }  // namespace vplayer

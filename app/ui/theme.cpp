@@ -163,7 +163,10 @@ IconButton::IconButton(std::string icon_url, std::string label, ClickHandler on_
     img.set_fit(ImageFit::Contain);
     img.set_size(size * 0.46f, size * 0.46f);
     img.set_align(Align::Center, Align::Center);
+    img_ = &img;
 }
+
+void IconButton::set_icon(std::string icon_url) { img_->set_url(std::move(icon_url)); }
 
 bool IconButton::on_action(Ui &ui, const input::ActionEvent &e) {
     if (e.action != input::Action::Confirm || !on_click_) return false;
@@ -296,6 +299,258 @@ bool HeroCard::on_action(Ui &ui, const input::ActionEvent &e) {
     return true;
 }
 
+// ---- ListRow ----------------------------------------------------------------------------------------
+
+namespace {
+constexpr float kRowThumbW = 150, kRowThumbH = 84, kRowRadius = 18;
+constexpr Color kRowFocused = Color::hex(0x2E2E35FF);
+}  // namespace
+
+ListRow::ListRow(const TileSpec &spec)
+    : Row(24), title_(spec.title), subtitle_(spec.subtitle), meta_(spec.meta.empty() ? spec.corner : spec.meta) {
+    set_focusable(true);
+    set_focus_ring(true, kRowRadius);
+    set_background(col::surface, kRowRadius);
+    set_padding(Insets{6, 6, 20, 6});
+
+    auto &thumb = add<View>();
+    thumb.set_size(kRowThumbW, kRowThumbH);
+    thumb.set_align(Align::Start, Align::Center);
+    // The row is the surface colour already: a thumbnail without a tint of its own is a shade lighter.
+    const Color c = spec.tint;
+    const bool plain = c.r == col::surface.r && c.g == col::surface.g && c.b == col::surface.b;
+    thumb.set_background(plain ? col::raised : c, 12);
+    if (!spec.image_url.empty()) {
+        auto &img = thumb.add<ImageView>(spec.image_url);
+        img.set_fit(ImageFit::Cover);
+        img.set_width(Dim::fill());
+        img.set_height(Dim::fill());
+    } else if (!spec.logo_url.empty()) {
+        auto &img = thumb.add<ImageView>(spec.logo_url);
+        img.set_fit(ImageFit::Contain);
+        img.set_size(120, 64);
+        img.set_align(Align::Center, Align::Center);
+    } else if (!spec.icon_url.empty()) {
+        auto &img = thumb.add<ImageView>(spec.icon_url);
+        img.set_fit(ImageFit::Contain);
+        img.set_size(40, 40);
+        img.set_align(Align::Center, Align::Center);
+    }
+    if (spec.progress >= 0) {  // watched so far, along the thumbnail's bottom
+        const float p = std::clamp(spec.progress, 0.0f, 1.0f);
+        auto &track = thumb.add<Row>(0);
+        track.set_width(Dim::fill());
+        track.set_height(Dim::fixed(5));
+        track.set_align(Align::Stretch, Align::End);
+        track.set_background(Color::hex(0xFFFFFF40), 2);
+        track.add<View>().set_width(Dim::fill(std::max(p, 0.001f))).set_height(Dim::fill()).set_background(col::accent, 2);
+        track.add<View>().set_width(Dim::fill(std::max(1 - p, 0.001f)));
+    }
+
+    auto &text = add<Column>(6);
+    text.set_width(Dim::fill());
+    text.set_align(Align::Stretch, Align::Center);
+    auto &t = text.add<Label>(spec.title);
+    t.set_bold(true);
+    t.set_font_size(22);
+    auto &line = text.add<Row>(10);
+    if (!spec.badge.empty()) {
+        auto &b = line.add<Chip>(spec.badge, col::raised, 14);
+        b.set_align(Align::Start, Align::Center);
+    }
+    auto &sub = line.add<Label>(spec.subtitle);
+    sub.set_font_size(18);
+    sub.set_muted(true);
+    sub.set_width(Dim::fill());
+    sub.set_align(Align::Start, Align::Center);
+
+    if (!meta_.empty()) {
+        auto &m = add<Label>(meta_);
+        m.set_font_size(19);
+        m.set_muted(true);
+        m.set_align(Align::End, Align::Center);
+    }
+    if (spec.on_menu) {
+        auto &more = add<IconButton>(icon("more"), "Options", spec.on_menu, 44);
+        more.set_background(col::raised, 22);
+        more.set_align(Align::End, Align::Center);
+    }
+}
+
+void ListRow::on_focus_changed(Ui &, bool focused) { set_background(focused ? kRowFocused : col::surface, kRowRadius); }
+
+// ---- ItemsView --------------------------------------------------------------------------------------
+
+ItemsView::ItemsView(const std::string &prefix) {
+    auto make = [this](MenuGrid *g) {
+        g->set_content_padding(Insets{12, 20, 12, 12});
+        g->on_activate = [this](Ui &ui, size_t i) {
+            if (on_activate) on_activate(ui, i);
+        };
+        g->has_menu = [this](size_t i) { return has_menu && has_menu(i); };
+        g->on_menu = [this](Ui &ui, size_t i) {
+            if (on_menu) on_menu(ui, i);
+        };
+    };
+    grid_ = &add<MenuGrid>(Axis::Vertical, 5, Size{metric::tile_w, metric::tile_h}, metric::tile_gap);
+    grid_->name = prefix + ".grid";
+    make(grid_);
+    list_ = &add<MenuGrid>(Axis::Vertical, 1, Size{metric::list_w, metric::list_row_h}, 12);
+    list_->name = prefix + ".list";
+    make(list_);
+    list_->set_visible(false);
+}
+
+CollectionView::Factory ItemsView::factory() {
+    const bool list = list_mode_;
+    return [this, list](Ui &, size_t i) -> std::unique_ptr<View> {
+        const TileSpec t = specs_(i);
+        if (list) return std::make_unique<ListRow>(t);
+        return std::make_unique<Tile>(t);
+    };
+}
+
+void ItemsView::set_specs(size_t count, Specs specs) {
+    count_ = count;
+    specs_ = std::move(specs);
+    active()->set_items(count_, count_ == 0 ? CollectionView::Factory{} : factory());
+}
+
+void ItemsView::set_specs(Ui &ui, size_t count, Specs specs, bool list) {
+    if (list == list_mode_) {
+        set_specs(count, std::move(specs));
+        return;
+    }
+    count_ = count;
+    specs_ = std::move(specs);
+    switch_to(ui, list);
+}
+
+void ItemsView::set_list(Ui &ui, bool list) {
+    if (list != list_mode_) switch_to(ui, list);
+}
+
+void ItemsView::switch_to(Ui &ui, bool list) {
+    MenuGrid *from = active();
+    const bool had = ui.has_focus_within(from);
+    const size_t at = from->focused_index();
+    list_mode_ = list;
+    MenuGrid *to = active();
+    to->set_visible(true);
+    to->set_items(count_, count_ == 0 ? CollectionView::Factory{} : factory());
+    // Focus moves into the new view before the old one empties (an empty one would let it fall to
+    // the top bar, and a tab taking focus switches pages).
+    if (had && count_ > 0) to->focus_index(ui, std::min(at, count_ - 1));
+    from->set_items(0, {});
+    from->set_visible(false);
+}
+
+// ---- ViewControls -----------------------------------------------------------------------------------
+
+namespace {
+const char *const kSortWords[] = {"name", "newest", "oldest"};
+}
+
+// A round-ended button: the sort icon and the current order's name.
+class ViewControls::SortButton : public Row {
+ public:
+    SortButton(std::function<void(Ui &)> on_click) : Row(10), on_click_(std::move(on_click)) {
+        set_height(Dim::fixed(56));
+        set_padding(Insets::xy(22, 0));
+        set_background(col::surface, 28);
+        set_focusable(true);
+        set_focus_ring(true, 28);
+        auto &img = add<ImageView>(icon("sort"));
+        img.set_fit(ImageFit::Contain);
+        img.set_size(24, 24);
+        img.set_align(Align::Start, Align::Center);
+        label_ = &add<Chip>("", Color::hex(0x00000000), 20, true);
+        label_->set_padding(Insets::all(0));
+        label_->set_align(Align::Start, Align::Center);
+    }
+    void set_text(const std::string &t) {
+        label_->set_text(t);
+        accessible_label = "Sort: " + t;
+    }
+    bool on_action(Ui &ui, const input::ActionEvent &e) override {
+        if (e.action != input::Action::Confirm) return false;
+        if (e.phase == input::Phase::Press) on_click_(ui);
+        return true;
+    }
+
+ private:
+    std::function<void(Ui &)> on_click_;
+    Chip *label_ = nullptr;
+};
+
+ViewControls::ViewControls(std::string key, Handler on_change, std::vector<std::string> sort_names)
+    : Row(12), key_(std::move(key)), on_change_(std::move(on_change)), names_(std::move(sort_names)) {
+    if (names_.size() < 3) names_ = {"Name", "Newest", "Oldest"};
+    set_align(Align::End, Align::Center);
+    sort_btn_ = &add<SortButton>([this](Ui &ui) { cycle_sort(ui); });
+    sort_btn_->set_align(Align::Start, Align::Center);
+    sort_btn_->name = key_ + ".sort";
+    view_btn_ = &add<IconButton>(icon("list"), "List view", [this](Ui &ui) { toggle_view(ui); }, 56);
+    view_btn_->set_align(Align::Start, Align::Center);
+    view_btn_->name = key_ + ".view";
+    refresh();
+}
+
+void ViewControls::refresh() {
+    view_btn_->set_icon(icon(list_ ? "grid" : "list"));
+    view_btn_->set_label(list_ ? "Grid view" : "List view");
+    sort_btn_->set_text(names_[static_cast<size_t>(sort_)]);
+    sort_btn_->set_visible(dates_);
+}
+
+void ViewControls::set_state(bool list, SortMode sort) {
+    list_ = list;
+    sort_ = sort;
+    refresh();
+}
+
+void ViewControls::set_dates_available(bool on) {
+    if (on == dates_) return;
+    // The sort button going away while it has focus: the view button takes it.
+    if (!on) {
+        if (Ui *u = ui(); u != nullptr && u->is_focused(sort_btn_)) u->focus(view_btn_);
+    }
+    dates_ = on;
+    refresh();
+}
+
+void ViewControls::changed(Ui &ui) {
+    refresh();
+    WNK_LOGI("ui", "%s view %s sort %s", key_.c_str(), list_ ? "list" : "grid", kSortWords[static_cast<int>(effective_sort())]);
+    if (on_change_) on_change_(ui, list_, sort_);
+}
+
+void ViewControls::toggle_view(Ui &ui) {
+    list_ = !list_;
+    changed(ui);
+}
+
+void ViewControls::cycle_sort(Ui &ui) {
+    if (!dates_) {
+        ui.toast("These items have no dates: they stay in name order.");
+        return;
+    }
+    sort_ = static_cast<SortMode>((static_cast<int>(sort_) + 1) % 3);
+    changed(ui);
+}
+
+bool ViewControls::handle_key(Ui &ui, const input::ActionEvent &e) {
+    if (e.action != input::Action::Green && e.action != input::Action::Yellow) return false;
+    if (e.phase == input::Phase::Press) {
+        if (e.action == input::Action::Green) {
+            toggle_view(ui);
+        } else {
+            cycle_sort(ui);
+        }
+    }
+    return true;
+}
+
 bool MenuGrid::on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) {
     using wnk::input::Action;
     using wnk::input::Phase;
@@ -332,6 +587,27 @@ bool MenuGrid::on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) {
         on_menu(ui, index);
     } else if (mine && on_activate) {
         on_activate(ui, index);
+    }
+    return true;
+}
+
+// ---- SplashCover ------------------------------------------------------------------------------------
+
+SplashCover::SplashCover() {
+    set_width(Dim::fill());
+    set_height(Dim::fill());
+    set_background(render::kBlack);
+    set_focusable(true);
+    set_focus_ring(false);
+    name = "splash.cover";
+}
+
+bool SplashCover::on_action(Ui &ui, const input::ActionEvent &e) {
+    // Exit and Home stay the shell's and the TV's.
+    if (e.action == input::Action::Exit || e.action == input::Action::Home) return false;
+    if (e.action == input::Action::Back && e.phase == input::Phase::Press && on_back) {
+        auto back = on_back;  // it may hide or remove the cover
+        back(ui);
     }
     return true;
 }

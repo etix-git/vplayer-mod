@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
+#include <ctime>
 #include <mutex>
 #include <thread>
 
@@ -43,16 +45,96 @@ std::string percent_decode(const std::string &s) {
     return out;
 }
 
-void sort_entries(std::vector<NetEntry> *v) {
-    std::stable_sort(v->begin(), v->end(), [](const NetEntry &a, const NetEntry &b) {
+void sort_entries(std::vector<NetEntry> *v) { sort_net_entries(v, SortMode::Name); }
+
+bool all_digits(const std::string &s, size_t at, size_t n) {
+    if (at + n > s.size()) return false;
+    for (size_t i = at; i < at + n; ++i)
+        if (!std::isdigit(static_cast<unsigned char>(s[i]))) return false;
+    return true;
+}
+
+int num(const std::string &s, size_t at, size_t n) { return std::atoi(s.substr(at, n).c_str()); }
+
+}  // namespace
+
+void sort_net_entries(std::vector<NetEntry> *v, SortMode mode) {
+    std::stable_sort(v->begin(), v->end(), [mode](const NetEntry &a, const NetEntry &b) {
         const bool fa = a.kind == NetEntry::Kind::Folder || a.kind == NetEntry::Kind::Server;
         const bool fb = b.kind == NetEntry::Kind::Folder || b.kind == NetEntry::Kind::Server;
         if (fa != fb) return fa;
+        if (mode != SortMode::Name && a.date_s != b.date_s) {
+            if (a.date_s == 0 || b.date_s == 0) return b.date_s == 0;  // undated last
+            return mode == SortMode::Newest ? a.date_s > b.date_s : a.date_s < b.date_s;
+        }
         return wnk::platform::natural_less(a.name, b.name);
     });
 }
 
-}  // namespace
+bool net_has_dates(const std::vector<NetEntry> &entries) {
+    return std::any_of(entries.begin(), entries.end(),
+                       [](const NetEntry &e) { return e.kind != NetEntry::Kind::Server && e.date_s > 0; });
+}
+
+int64_t parse_dlna_date(const std::string &text) {
+    std::string s = text;
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+    if (!all_digits(s, 0, 4)) return 0;
+    std::tm t{};
+    t.tm_year = num(s, 0, 4) - 1900;
+    t.tm_mon = 0;
+    t.tm_mday = 1;
+    size_t at = 4;
+    if (at < s.size()) {
+        if (s[at] != '-' || !all_digits(s, at + 1, 2)) return 0;
+        t.tm_mon = num(s, at + 1, 2) - 1;
+        at += 3;
+        if (at < s.size()) {
+            if (s[at] != '-' || !all_digits(s, at + 1, 2)) return 0;
+            t.tm_mday = num(s, at + 1, 2);
+            at += 3;
+        }
+    }
+    int64_t offset_s = 0;
+    if (at < s.size()) {
+        if ((s[at] != 'T' && s[at] != ' ') || !all_digits(s, at + 1, 2) || at + 3 >= s.size() || s[at + 3] != ':' ||
+            !all_digits(s, at + 4, 2))
+            return 0;
+        t.tm_hour = num(s, at + 1, 2);
+        t.tm_min = num(s, at + 4, 2);
+        at += 6;
+        if (at < s.size() && s[at] == ':') {
+            if (!all_digits(s, at + 1, 2)) return 0;
+            t.tm_sec = num(s, at + 1, 2);
+            at += 3;
+        }
+        if (at < s.size() && s[at] == '.') {  // fractions of a second
+            ++at;
+            while (at < s.size() && std::isdigit(static_cast<unsigned char>(s[at]))) ++at;
+        }
+        if (at < s.size() && s[at] == 'Z') {
+            ++at;
+        } else if (at < s.size() && (s[at] == '+' || s[at] == '-')) {
+            const int sign = s[at] == '-' ? -1 : 1;
+            if (!all_digits(s, at + 1, 2)) return 0;
+            int h = num(s, at + 1, 2), m = 0;
+            at += 3;
+            if (at < s.size() && s[at] == ':') ++at;
+            if (all_digits(s, at, 2)) {
+                m = num(s, at, 2);
+                at += 2;
+            }
+            offset_s = sign * (h * 3600 + m * 60);
+        }
+        if (at != s.size()) return 0;
+    }
+    if (t.tm_mon < 0 || t.tm_mon > 11 || t.tm_mday < 1 || t.tm_mday > 31 || t.tm_hour > 23 || t.tm_min > 59 ||
+        t.tm_sec > 60 || t.tm_year < 70)  // before 1970: not a file's date
+        return 0;
+    const int64_t utc = static_cast<int64_t>(timegm(&t));
+    return utc - offset_s;
+}
 
 // ---- helpers ----
 
@@ -185,23 +267,33 @@ class DemoBrowser final : public NetworkBrowser {
               const wnk::async::CancellationToken &) override {
         out->clear();
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
-        auto add = [&](const std::string &name, bool folder) {
-            out->push_back({name, mrl + name + (folder ? "/" : ""), net_kind(name, folder), {}});
+        auto add = [&](const std::string &name, bool folder, int64_t date_s = 0) {
+            NetEntry e{name, mrl + name + (folder ? "/" : ""), net_kind(name, folder), {}};
+            e.date_s = date_s;
+            out->push_back(std::move(e));
         };
+        // Shares carry no date; SMB, NFS, SFTP and FTP (MLSD) entries carry their modified time.
         if (mrl == "smb://nas/") {
             add("Films", true);
             add("Series", true);
             add("Music", true);
         } else if (mrl == "smb://nas/Films/") {
-            add("Big Buck Bunny.mkv", false);
-            add("Sintel.mkv", false);
-            add("Tears of Steel.mp4", false);
-            add("Sintel.srt", false);
-        } else if (mrl == "smb://nas/Series/") {
-            add("Season 1", true);
+            add("Big Buck Bunny.mkv", false, 1700000000);   // 2023-11-14
+            add("Sintel.mkv", false, 1650000000);           // 2022-04-15
+            add("Tears of Steel.mp4", false, 1720000000);   // 2024-07-03
+            add("Sintel.srt", false, 1650000100);
+        } else if (mrl == "smb://nas/Series/") {  // only folders, dated: sortable by date too
+            add("Season 1", true, 1600000000);  // 2020-09-13
+            add("Season 2", true, 1690000000);  // 2023-07-22
         } else if (mrl == "upnp://demo/") {
             add("Videos", true);
             add("Music", true);
+        } else if (mrl == "upnp://demo/Videos/") {  // DLNA items carry dates (made up here)
+            add("Big Buck Bunny.mkv", false, 1210550400);   // 2008-05-12
+            add("Sintel.mkv", false, 1285891200);           // 2010-10-01
+            add("Tears of Steel.mp4", false, 1348704000);   // 2012-09-27
+            add("Cosmos Laundromat.mp4", false, 1438387200);  // 2015-08-01
+            add("Elephants Dream.avi", false);              // no date
         } else if (mrl.rfind("smb://locked/", 0) == 0) {
             *error = "Sign-in needed";
             return false;
@@ -253,6 +345,7 @@ bool list_network_folder(libvlc_instance_t *vlc_, const std::string &mrl, std::v
     }
     libvlc_media_list_t *subs = libvlc_media_subitems(m);
     const int n = subs ? libvlc_media_list_count(subs) : 0;
+    size_t dated = 0;
     if (subs != nullptr) {
         libvlc_media_list_lock(subs);
         for (int i = 0; i < n; ++i) {
@@ -268,6 +361,15 @@ bool list_network_folder(libvlc_instance_t *vlc_, const std::string &mrl, std::v
             // The extension decides what a file is: take it from the MRL when the title has none.
             e.kind = net_kind(e.name.find('.') != std::string::npos || folder ? e.name : from_mrl, folder);
             if (t == libvlc_media_type_disc) e.kind = NetEntry::Kind::Media;
+            // The listing's modified time (SMB, NFS, SFTP, FTP with MLSD, file://: our libVLC patch
+            // 0012), else a DLNA item's dc:date (VLC's upnp module keeps it as the Date meta).
+            uint64_t mtime = 0;
+            if (libvlc_media_get_filestat(s, libvlc_media_filestat_mtime, &mtime) == 1 && mtime > 0 &&
+                mtime < static_cast<uint64_t>(INT64_MAX))
+                e.date_s = static_cast<int64_t>(mtime);
+            else
+                e.date_s = parse_dlna_date(take(libvlc_media_get_meta(s, libvlc_meta_Date)));
+            if (e.date_s > 0) ++dated;
             // VLC's listing leaves subtitle files out and attaches them to the videos they go with.
             libvlc_media_slave_t **slaves = nullptr;
             const unsigned ns = libvlc_media_slaves_get(s, &slaves);
@@ -288,7 +390,7 @@ bool list_network_folder(libvlc_instance_t *vlc_, const std::string &mrl, std::v
         return false;
     }
     sort_entries(out);
-    WNK_LOGI(kCat, "list %s: %zu entries", loggable(mrl).c_str(), out->size());
+    WNK_LOGI(kCat, "list %s: %zu entries, %zu dated", loggable(mrl).c_str(), out->size(), dated);
     return true;
 }
 

@@ -115,6 +115,9 @@ release and date.
       size and background (Settings); search. Host-tested
 - [x] Subtitle colour, audio to the TV (decoded PCM option), audio delay on the hardware path,
       snapshots (software path), your own playlists, video thumbnails. Host-tested
+- [x] Subtitle look in the player (panel → Player): size, 16 colours and transparency, outline width,
+      colour and transparency, a background box's colour and transparency, position (bottom, top,
+      left, right) and distance; live on both paths (VLC patches 0011, 0012). Host-tested
 - [x] Audio effects on both paths (equalizer presets, volume boost, normalise, wider stereo; the TV
       decoder path runs them in VLC's transcode and reopens the file). Host-tested
 - [x] Closed captions (CEA-608 CC1 from H.264/HEVC SEI) on the TV decoder path. Host-tested

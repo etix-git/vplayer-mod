@@ -19,9 +19,12 @@ class MusicPage : public Page {
     void on_shown(wnk::ui::Ui &ui) override;
     void update(wnk::ui::Ui &ui, float dt) override;
     bool on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) override;
+    void apply_view_prefs(wnk::ui::Ui &ui) override;
 
  private:
     void scan();
+    void sort_albums();              // listed_ in the chosen order
+    void apply_view(wnk::ui::Ui &ui);
     // The albums: all of them (artist < 0) or one artist's.
     void show_albums(wnk::ui::Ui &ui, size_t focus, int artist = -1);
     void show_artists(wnk::ui::Ui &ui, size_t focus);
@@ -45,10 +48,13 @@ class MusicPage : public Page {
     std::vector<TrackTags> tags_;   // of the album shown, once read
     std::vector<size_t> order_;     // its tracks in tag order
     float poll_ = 0;
+    SortMode sorted_ = SortMode::Name;  // the order listed_ is in
+    bool view_touched_ = false;
     wnk::ui::Row *crumbs_ = nullptr;
     wnk::ui::Label *count_ = nullptr;
     wnk::ui::Label *message_ = nullptr;
-    wnk::ui::CollectionView *grid_ = nullptr;
+    ui::ViewControls *view_ctl_ = nullptr;
+    ui::ItemsView *items_ = nullptr;
 };
 
 }  // namespace vplayer

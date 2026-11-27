@@ -10,6 +10,7 @@
 #include "wnk/ui/navigation.hpp"
 
 #include <algorithm>
+#include <ctime>
 
 namespace vplayer {
 
@@ -64,6 +65,7 @@ TileSpec entry_tile(const NetEntry &e) {
             t.subtitle = "File";
             break;
     }
+    t.meta = date_text(e.date_s, static_cast<int64_t>(std::time(nullptr)));  // empty when undated
     return t;
 }
 
@@ -90,17 +92,22 @@ NetworkPage::NetworkPage(Services &services, libvlc_instance_t *vlc)
     count_->set_font_size(20);
     count_->set_muted(true);
     count_->set_align(Align::End, Align::Center);
+    view_ctl_ = &header.add<ui::ViewControls>("network", [this](Ui &u, bool, SortMode) {
+        view_touched_ = true;
+        store_view_prefs(s_, "network", view_ctl_->list(), view_ctl_->sort());
+        apply_view(u);
+    });
+    const ViewPrefs prefs = view_prefs(s_, "network");
+    view_ctl_->set_state(prefs.list, static_cast<SortMode>(prefs.sort));
 
     auto &body = col.add<View>();
     body.set_height(Dim::fill());
-    grid_ = &body.add<ui::MenuGrid>(Axis::Vertical, 5, Size{metric::tile_w, metric::tile_h}, metric::tile_gap);
-    grid_->has_menu = [this](size_t i) {
+    items_ = &body.add<ui::ItemsView>("network");
+    items_->has_menu = [this](size_t i) {
         return folder_.empty() && i < root_.size() && (root_[i].what == Item::Saved || root_[i].what == Item::Recent);
     };
-    grid_->on_menu = [this](Ui &u, size_t i) { item_menu(u, i); };
-    grid_->set_content_padding(Insets{12, 20, 12, 12});
-    grid_->name = "network.grid";
-    grid_->on_activate = [this](Ui &ui, size_t i) { activate(ui, i); };
+    items_->on_menu = [this](Ui &u, size_t i) { item_menu(u, i); };
+    items_->on_activate = [this](Ui &ui, size_t i) { activate(ui, i); };
     message_ = &body.add<Label>("");
     message_->set_font_size(24);
     message_->set_muted(true);
@@ -112,6 +119,61 @@ NetworkPage::NetworkPage(Services &services, libvlc_instance_t *vlc)
     hint_ = &col.add<Label>("");
     hint_->set_font_size(18);
     hint_->set_muted(true);
+}
+
+void NetworkPage::apply_view_prefs(Ui &ui) {
+    if (view_touched_) return;
+    const ViewPrefs prefs = view_prefs(s_, "network");
+    view_ctl_->set_state(prefs.list, static_cast<SortMode>(prefs.sort));
+    apply_view(ui);
+}
+
+void NetworkPage::apply_view(Ui &ui) {
+    items_->set_list(ui, view_ctl_->list());
+    if (folder_.empty() || entries_.empty() || view_ctl_->effective_sort() == sorted_) return;
+    // Re-sorted: the same entry keeps the focus.
+    const bool had = ui.has_focus_within(items_);
+    const size_t at = items_->focused_index();
+    const std::string mrl = at < entries_.size() ? entries_[at].mrl : std::string();
+    sorted_ = view_ctl_->effective_sort();
+    sort_net_entries(&entries_, sorted_);
+    show_items();
+    if (!had) return;
+    for (size_t i = 0; i < entries_.size(); ++i)
+        if (entries_[i].mrl == mrl) items_->focus_index(ui, i);
+}
+
+void NetworkPage::show_items() {
+    if (!folder_.empty()) {
+        items_->set_specs(entries_.size(), [this](size_t i) { return entry_tile(entries_[i]); });
+        return;
+    }
+    items_->set_specs(root_.size(), [this](size_t i) {
+        const RootItem &r = root_[i];
+        TileSpec t;
+        switch (r.what) {
+            case Item::OpenUrl:
+                t.title = "Open a network stream";
+                t.subtitle = "An address: https://, rtsp://, smb://…";
+                t.icon_url = ui::icon("link");
+                t.tint = ui::Color::hex(0x3A2410FF);  // a warm tint of the accent
+                break;
+            case Item::AddServer:
+                t.title = "Add a server";
+                t.subtitle = "SMB, NFS, FTP, SFTP or WebDAV by address";
+                t.icon_url = ui::icon("server");
+                break;
+            case Item::Saved:
+            case Item::Found: t = entry_tile(r.entry); break;
+            case Item::Recent:
+                t.title = mrl_display_name(r.entry.mrl);
+                t.subtitle = mrl_protocol(r.entry.mrl) + " · recently opened";
+                t.icon_url = ui::icon("link");
+                break;
+        }
+        if (r.what == Item::Saved || r.what == Item::Recent) t.on_menu = [this, i](Ui &u) { item_menu(u, i); };
+        return t;
+    });
 }
 
 void NetworkPage::set_vlc(libvlc_instance_t *vlc) {
@@ -176,7 +238,7 @@ void NetworkPage::set_crumbs() {
 void NetworkPage::show_root(Ui &ui, bool keep_focus) {
     listing_.cancel();
     const bool had_focus = ui.has_focus_within(this);
-    const size_t focused = had_focus ? grid_->focused_index() : 0;
+    const size_t focused = had_focus ? items_->focused_index() : 0;
     folder_.clear();
     entries_.clear();
     root_.clear();
@@ -192,32 +254,8 @@ void NetworkPage::show_root(Ui &ui, bool keep_focus) {
     set_crumbs();
     const size_t servers = places_.servers.size() + found_.size();
     count_->set_text(servers == 1 ? "1 server" : std::to_string(servers) + " servers");
-    grid_->set_items(root_.size(), [this](Ui &, size_t i) -> std::unique_ptr<View> {
-        const RootItem &r = root_[i];
-        TileSpec t;
-        switch (r.what) {
-            case Item::OpenUrl:
-                t.title = "Open a network stream";
-                t.subtitle = "An address: https://, rtsp://, smb://…";
-                t.icon_url = ui::icon("link");
-                t.tint = ui::Color::hex(0x3A2410FF);  // a warm tint of the accent
-                break;
-            case Item::AddServer:
-                t.title = "Add a server";
-                t.subtitle = "SMB, NFS, FTP, SFTP or WebDAV by address";
-                t.icon_url = ui::icon("server");
-                break;
-            case Item::Saved:
-            case Item::Found: t = entry_tile(r.entry); break;
-            case Item::Recent:
-                t.title = mrl_display_name(r.entry.mrl);
-                t.subtitle = mrl_protocol(r.entry.mrl) + " · recently opened";
-                t.icon_url = ui::icon("link");
-                break;
-        }
-        if (r.what == Item::Saved || r.what == Item::Recent) t.on_menu = [this, i](Ui &u) { item_menu(u, i); };
-        return std::make_unique<Tile>(t);
-    });
+    view_ctl_->set_dates_available(false);  // servers: by name
+    show_items();
     message_->set_visible(false);
     const char *remove = places_.servers.empty() && places_.urls.empty()
                              ? ""
@@ -225,7 +263,7 @@ void NetworkPage::show_root(Ui &ui, bool keep_focus) {
     hint_->set_text(found_.empty() ? std::string("Looking for media servers on this network… ") + remove : std::string(remove));
     if ((keep_focus && had_focus) || want_focus_) {
         want_focus_ = false;
-        grid_->focus_index(ui, std::min(focused, root_.size() - 1));
+        items_->focus_index(ui, std::min(focused, root_.size() - 1));
     }
 }
 
@@ -258,9 +296,13 @@ void NetworkPage::show_entries(Ui &ui, std::vector<NetEntry> entries, const std:
                                const std::string &focus_mrl) {
     if (folder_.empty()) return;  // went back meanwhile
     entries_ = std::move(entries);
+    // Dates where the server gave them (DLNA); SMB, NFS, SFTP and FTP listings have none.
+    view_ctl_->set_dates_available(net_has_dates(entries_));
+    sorted_ = view_ctl_->effective_sort();
+    if (sorted_ != SortMode::Name) sort_net_entries(&entries_, sorted_);  // listed by name
     const size_t n = entries_.size();
     count_->set_text(n == 1 ? "1 item" : std::to_string(n) + " items");
-    grid_->set_items(n, [this](Ui &, size_t i) -> std::unique_ptr<View> { return std::make_unique<Tile>(entry_tile(entries_[i])); });
+    show_items();
     message_->set_text(!error.empty() ? "This folder cannot be opened.\n" + error : "This folder is empty.");
     message_->set_visible(n == 0);
     if (n > 0 && (want_focus_ || ui.has_focus_within(this))) {
@@ -268,7 +310,7 @@ void NetworkPage::show_entries(Ui &ui, std::vector<NetEntry> entries, const std:
         size_t index = 0;
         for (size_t i = 0; i < n; ++i)
             if (entries_[i].mrl == focus_mrl) index = i;
-        grid_->focus_index(ui, index);
+        items_->focus_index(ui, index);
     }
     WNK_LOGI(kCat, "browse %s: %zu entries%s%s", folder_.c_str(), n, error.empty() ? "" : ", error: ", error.c_str());
 }
@@ -312,8 +354,9 @@ void NetworkPage::activate(Ui &ui, size_t i) {
 }
 
 bool NetworkPage::on_action(Ui &ui, const input::ActionEvent &e) {
+    if (view_ctl_->handle_key(ui, e)) return true;  // Green: grid or list; Yellow: the sort
     if (e.action == input::Action::Red && folder_.empty()) {
-        if (e.phase == input::Phase::Press) forget(ui, grid_->focused_index());
+        if (e.phase == input::Phase::Press) forget(ui, items_->focused_index());
         return true;
     }
     if (e.action != input::Action::Back || folder_.empty()) return Page::on_action(ui, e);

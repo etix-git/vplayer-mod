@@ -32,6 +32,28 @@ int set_on_audio_outputs(vlc_object_t *player, const char *name, const char *val
 }
 }  // namespace
 
+bool set_player_int(libvlc_media_player_t *mp, const char *name, int64_t value) {
+    if (mp == nullptr) return false;
+    vlc_object_t *obj = reinterpret_cast<vlc_object_t *>(mp);
+    if (var_Type(obj, name) == 0 && var_Create(obj, name, VLC_VAR_INTEGER) != VLC_SUCCESS) return false;
+    return var_SetInteger(obj, name, value) == VLC_SUCCESS;
+}
+
+int set_vout_int(libvlc_media_player_t *mp, const char *name, int64_t value) {
+    if (mp == nullptr) return 0;
+    // The player's video outputs are its children (src/input/resource.c makes them under it).
+    int n = 0;
+    vlc_list_t *children = vlc_list_children(reinterpret_cast<vlc_object_t *>(mp));
+    for (int i = 0; children != nullptr && i < children->i_count; ++i) {
+        auto *child = static_cast<vlc_object_t *>(children->p_values[i].p_address);
+        if (child != nullptr && child->obj.object_type != nullptr && std::strcmp(child->obj.object_type, "video output") == 0 &&
+            var_Type(child, name) != 0 && var_SetInteger(child, name, value) == VLC_SUCCESS)
+            ++n;
+    }
+    if (children != nullptr) vlc_list_release(children);
+    return n;
+}
+
 bool set_player_audio_filters(libvlc_media_player_t *mp, const std::string &filters) {
     if (mp == nullptr) return false;
     vlc_object_t *obj = reinterpret_cast<vlc_object_t *>(mp);
@@ -75,6 +97,8 @@ libvlc_equalizer_t *make_equalizer(const AudioEffects &fx) {
 libvlc_equalizer_t *make_equalizer(const AudioEffects &) { return nullptr; }
 bool set_player_audio_filters(libvlc_media_player_t *, const std::string &) { return false; }
 bool set_player_option(libvlc_media_player_t *, const char *, float) { return false; }
+bool set_player_int(libvlc_media_player_t *, const char *, int64_t) { return false; }
+int set_vout_int(libvlc_media_player_t *, const char *, int64_t) { return 0; }
 bool set_player_address(libvlc_media_player_t *, const char *, void *) { return false; }
 bool set_player_visualisation(libvlc_media_player_t *, const char *) { return false; }
 #endif

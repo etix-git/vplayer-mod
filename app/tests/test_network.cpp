@@ -17,6 +17,11 @@ TEST("display_names") {
     CHECK_EQ(mrl_display_name("smb://user@nas"), std::string("nas"));
     CHECK_EQ(mrl_display_name("https://cdn.example.com/live/stream.m3u8?token=1"), std::string("stream.m3u8"));
     CHECK_EQ(mrl_display_name("ftp://host/a/b%C3%A9.mkv"), std::string("b\xC3\xA9.mkv"));
+    // TorrServer's stream URL: a percent-encoded Cyrillic name, then the query.
+    CHECK_EQ(mrl_display_name("http://192.168.1.90:8090/stream/%D0%92%D0%BB%D0%B0%D1%81%D1%82%D0%B5%D0%BB%D0%B8%D0%BD"
+                              "%20%D0%BA%D0%BE%D0%BB%D0%B5%D1%86.2003.mkv?link=c515b22f&index=1&play"),
+             std::string("\xD0\x92\xD0\xBB\xD0\xB0\xD1\x81\xD1\x82\xD0\xB5\xD0\xBB\xD0\xB8\xD0\xBD "
+                         "\xD0\xBA\xD0\xBE\xD0\xBB\xD0\xB5\xD1\x86.2003.mkv"));
 }
 
 TEST("parents") {
@@ -81,4 +86,52 @@ TEST("loggable") {
     CHECK_EQ(loggable("http://host:8080/live.m3u8"), std::string("http://host:8080/live.m3u8"));
     CHECK_EQ(loggable("VLC is unable to open the MRL 'smb://u:p@h/a/'. Also ftp://x:y@z/."),
              std::string("VLC is unable to open the MRL 'smb://u:***@h/a/'. Also ftp://x:***@z/."));
+}
+
+TEST("dlna_dates") {
+    CHECK_EQ(parse_dlna_date("2024"), int64_t{1704067200});                       // 2024-01-01T00:00:00Z
+    CHECK_EQ(parse_dlna_date("2024-03-12"), int64_t{1710201600});
+    CHECK_EQ(parse_dlna_date("2024-03-12T20:15:00"), int64_t{1710274500});        // taken as UTC
+    CHECK_EQ(parse_dlna_date("2024-03-12T20:15:00Z"), int64_t{1710274500});
+    CHECK_EQ(parse_dlna_date("2024-03-12T22:15:00+02:00"), int64_t{1710274500});
+    CHECK_EQ(parse_dlna_date("2024-03-12T18:15:00-0200"), int64_t{1710274500});
+    CHECK_EQ(parse_dlna_date("2024-03-12T20:15:00.250Z"), int64_t{1710274500});
+    CHECK_EQ(parse_dlna_date(" 2024-03-12 "), int64_t{1710201600});
+    CHECK_EQ(parse_dlna_date(""), int64_t{0});
+    CHECK_EQ(parse_dlna_date("yesterday"), int64_t{0});
+    CHECK_EQ(parse_dlna_date("2024-13-01"), int64_t{0});
+    CHECK_EQ(parse_dlna_date("2024-03-12Tnoon"), int64_t{0});
+    CHECK_EQ(parse_dlna_date("1969-12-31"), int64_t{0});
+}
+
+TEST("sort_net_entries") {
+    auto e = [](const std::string &name, K kind, int64_t date) {
+        NetEntry x{name, "upnp://s/" + name, kind, {}};
+        x.date_s = date;
+        return x;
+    };
+    const std::vector<NetEntry> base = {e("b.mkv", K::Video, 200), e("Folder", K::Folder, 0), e("a.mkv", K::Video, 100),
+                                        e("c.mkv", K::Media, 0), e("d.mkv", K::Video, 200)};
+    auto order = [](const std::vector<NetEntry> &v) {
+        std::string s;
+        for (const auto &x : v) s += (s.empty() ? "" : ",") + x.name;
+        return s;
+    };
+    auto v = base;
+    sort_net_entries(&v, SortMode::Name);
+    CHECK_EQ(order(v), std::string("Folder,a.mkv,b.mkv,c.mkv,d.mkv"));
+    v = base;
+    sort_net_entries(&v, SortMode::Newest);
+    CHECK_EQ(order(v), std::string("Folder,b.mkv,d.mkv,a.mkv,c.mkv"));
+    v = base;
+    sort_net_entries(&v, SortMode::Oldest);
+    CHECK_EQ(order(v), std::string("Folder,a.mkv,b.mkv,d.mkv,c.mkv"));
+    CHECK(net_has_dates(base));
+    CHECK(net_has_dates({e("Folder", K::Folder, 5), e("x.mkv", K::Video, 0)}));  // folders count
+    CHECK(!net_has_dates({e("Folder", K::Folder, 0), e("x.mkv", K::Video, 0)}));
+    CHECK(!net_has_dates({e("NAS", K::Server, 5)}));  // servers never sort by date
+    // A folder of folders (seasons, one folder per film): by date among themselves.
+    std::vector<NetEntry> dirs = {e("Season 1", K::Folder, 100), e("Season 2", K::Folder, 300), e("Extras", K::Folder, 0)};
+    sort_net_entries(&dirs, SortMode::Newest);
+    CHECK_EQ(order(dirs), std::string("Season 2,Season 1,Extras"));
 }

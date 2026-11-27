@@ -4,6 +4,9 @@
 made with its `tools/new-app.py`. The kit is not copied in: this folder points at it through
 `WNK_KIT_DIR` (environment or `-DWNK_KIT_DIR=`), else `../../native-webos/webos-native-app-kit`.
 
+From the repository root, `make test`, `make ipk` and `make deploy` run these in Docker (see
+`../README.md`). On a machine with the kit, the NDK and ares-cli-rs installed:
+
 ```sh
 ./build.sh            # host build and smoke test (e2e.vplayer.starts_and_quits)
 ./build.sh run        # on the desktop: arrow keys, Enter, Escape

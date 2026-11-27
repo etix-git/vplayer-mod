@@ -152,13 +152,13 @@ std::vector<int64_t> PlayHistory::bookmarks(const std::string &path) const {
     return {};
 }
 
-void PlayHistory::save(wnk::async::WorkerPool &pool) {
-    if (store_ == nullptr) return;
+std::function<void()> PlayHistory::save_job() {
+    if (store_ == nullptr) return {};
     auto *store = store_;
     std::string json = history_json(list_);
     // Saves may run on different workers: the newest generation wins, an older one never overwrites it.
     const uint64_t gen = generation_;
-    pool.submit([store, json = std::move(json), gen, state = save_state_](const wnk::async::CancellationToken &) {
+    return [store, json = std::move(json), gen, state = save_state_] {
         std::lock_guard<std::mutex> lock(state->mu);
         if (gen <= state->written) return;
         if (store->put(kKey, json).status != wnk::storage::Status::Ok) {
@@ -166,7 +166,12 @@ void PlayHistory::save(wnk::async::WorkerPool &pool) {
             return;
         }
         state->written = gen;
-    });
+    };
+}
+
+void PlayHistory::save(wnk::async::WorkerPool &pool) {
+    auto job = save_job();
+    if (job) pool.submit([job = std::move(job)](const wnk::async::CancellationToken &) { job(); });
 }
 
 }  // namespace vplayer

@@ -1,0 +1,215 @@
+diff --git a/modules/access/directory.c b/modules/access/directory.c
+index 5011424..d958599 100644
+--- a/modules/access/directory.c
++++ b/modules/access/directory.c
+@@ -190,9 +190,18 @@ int DirRead (stream_t *access, input_item_node_t *node)
+             ret = VLC_ENOMEM;
+             break;
+         }
+-        ret = vlc_readdir_helper_additem(&rdh, uri, NULL, entry, type,
+-                                         ITEM_NET_UNKNOWN);
++        input_item_t *item;
++        ret = vlc_readdir_helper_additem_ex(&rdh, uri, NULL, entry, type,
++                                            ITEM_NET_UNKNOWN, &item);
+         free(uri);
++        /* The date and size, for libvlc_media_get_filestat() */
++        if (ret == VLC_SUCCESS && item != NULL)
++        {
++            if (st.st_mtime > 0)
++                input_item_AddStat(item, "mtime", st.st_mtime);
++            if (type == ITEM_TYPE_FILE && st.st_size > 0)
++                input_item_AddStat(item, "size", st.st_size);
++        }
+     }
+ 
+     vlc_readdir_helper_finish(&rdh, ret == VLC_SUCCESS);
+diff --git a/modules/access/ftp.c b/modules/access/ftp.c
+index a6eefc6..7b9f65a 100644
+--- a/modules/access/ftp.c
++++ b/modules/access/ftp.c
+@@ -33,6 +33,7 @@
+ #include <assert.h>
+ #include <stdint.h>
+ #include <errno.h>
++#include <time.h>
+ 
+ #include <vlc_common.h>
+ #include <vlc_plugin.h>
+@@ -985,6 +986,28 @@ static bool mlst_facts_iter(char **linep, const char **key, const char **val)
+     return true;
+ }
+ 
++/* An MLST time-val (RFC 3659: YYYYMMDDHHMMSS[.sss], UTC) as seconds since the
++ * epoch; 0 when it is not one. */
++static uint64_t mlst_parse_time(const char *val)
++{
++    for (int i = 0; i < 14; i++)
++        if (val[i] < '0' || val[i] > '9')
++            return 0;
++    if (val[14] != '\0' && val[14] != '.')
++        return 0;
++
++    struct tm tm = { 0 };
++    if (sscanf(val, "%4d%2d%2d%2d%2d%2d", &tm.tm_year, &tm.tm_mon,
++               &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec) != 6
++     || tm.tm_mon < 1 || tm.tm_mon > 12 || tm.tm_mday < 1 || tm.tm_mday > 31
++     || tm.tm_hour > 23 || tm.tm_min > 59 || tm.tm_sec > 60)
++        return 0;
++    tm.tm_year -= 1900;
++    tm.tm_mon -= 1;
++    time_t t = timegm(&tm);
++    return t > 0 ? (uint64_t)t : 0;
++}
++
+ /*****************************************************************************
+  * DirRead:
+  *****************************************************************************/
+@@ -1003,6 +1026,7 @@ static int DirRead (stream_t *p_access, input_item_node_t *p_current_node)
+     {
+         char *psz_file;
+         int type = ITEM_TYPE_UNKNOWN;
++        uint64_t mtime = 0, size = 0; /* MLST "modify" and "size" facts */
+ 
+         char *psz_line = vlc_tls_GetLine( p_sys->data );
+         if( psz_line == NULL )
+@@ -1034,6 +1058,14 @@ static int DirRead (stream_t *p_access, input_item_node_t *p_current_node)
+                     else if (!vlc_ascii_strcasecmp( val, "file" ))
+                         type = ITEM_TYPE_FILE;
+                 }
++                else if (!vlc_ascii_strcasecmp( key, "modify" ))
++                    mtime = mlst_parse_time( val );
++                else if (!vlc_ascii_strcasecmp( key, "size" )) {
++                    char *end;
++                    unsigned long long v = strtoull( val, &end, 10 );
++                    if (end != val && *end == '\0')
++                        size = v;
++                }
+             }
+         }
+         else
+@@ -1050,9 +1082,19 @@ static int DirRead (stream_t *p_access, input_item_node_t *p_current_node)
+                       p_sys->url.psz_path ? p_sys->url.psz_path : "",
+                       psz_filename ) != -1 )
+         {
+-            i_ret = vlc_readdir_helper_additem( &rdh, psz_uri, NULL, psz_file,
+-                                                type, ITEM_NET );
++            input_item_t *p_item;
++            i_ret = vlc_readdir_helper_additem_ex( &rdh, psz_uri, NULL, psz_file,
++                                                   type, ITEM_NET, &p_item );
+             free( psz_uri );
++            /* MLSD's date and size (NLST gives none), for
++             * libvlc_media_get_filestat() */
++            if( i_ret == VLC_SUCCESS && p_item != NULL )
++            {
++                if( mtime > 0 )
++                    input_item_AddStat( p_item, "mtime", mtime );
++                if( size > 0 )
++                    input_item_AddStat( p_item, "size", size );
++            }
+         }
+         free( psz_filename );
+         free( psz_line );
+diff --git a/modules/access/nfs.c b/modules/access/nfs.c
+index a56674e..3c7e154 100644
+--- a/modules/access/nfs.c
++++ b/modules/access/nfs.c
+@@ -408,9 +408,19 @@ DirRead(stream_t *p_access, input_item_node_t *p_node)
+         default:
+             i_type = ITEM_TYPE_UNKNOWN;
+         }
+-        i_ret = vlc_readdir_helper_additem(&rdh, psz_url, NULL, p_nfsdirent->name,
+-                                           i_type, ITEM_NET);
++        input_item_t *p_item;
++        i_ret = vlc_readdir_helper_additem_ex(&rdh, psz_url, NULL, p_nfsdirent->name,
++                                              i_type, ITEM_NET, &p_item);
+         free(psz_url);
++        /* READDIRPLUS's date and size (zero when the server gave none), for
++         * libvlc_media_get_filestat() */
++        if (i_ret == VLC_SUCCESS && p_item != NULL)
++        {
++            if (p_nfsdirent->mtime.tv_sec > 0)
++                input_item_AddStat(p_item, "mtime", p_nfsdirent->mtime.tv_sec);
++            if (p_nfsdirent->size > 0)
++                input_item_AddStat(p_item, "size", p_nfsdirent->size);
++        }
+     }
+ 
+     vlc_readdir_helper_finish(&rdh, i_ret == VLC_SUCCESS);
+diff --git a/modules/access/sftp.c b/modules/access/sftp.c
+index 5af4542..0f2ea67 100644
+--- a/modules/access/sftp.c
++++ b/modules/access/sftp.c
+@@ -714,9 +714,18 @@ static int DirRead (stream_t *p_access, input_item_node_t *p_current_node)
+         free( psz_uri );
+ 
+         int i_type = LIBSSH2_SFTP_S_ISDIR( attrs.permissions ) ? ITEM_TYPE_DIRECTORY : ITEM_TYPE_FILE;
+-        i_ret = vlc_readdir_helper_additem( &rdh, psz_full_uri, NULL, psz_file,
+-                                            i_type, ITEM_NET );
++        input_item_t *p_item;
++        i_ret = vlc_readdir_helper_additem_ex( &rdh, psz_full_uri, NULL, psz_file,
++                                               i_type, ITEM_NET, &p_item );
+         free( psz_full_uri );
++        /* The listing's date and size, for libvlc_media_get_filestat() */
++        if( i_ret == VLC_SUCCESS && p_item != NULL )
++        {
++            if( ( attrs.flags & LIBSSH2_SFTP_ATTR_ACMODTIME ) && attrs.mtime > 0 )
++                input_item_AddStat( p_item, "mtime", attrs.mtime );
++            if( ( attrs.flags & LIBSSH2_SFTP_ATTR_SIZE ) && attrs.filesize > 0 )
++                input_item_AddStat( p_item, "size", attrs.filesize );
++        }
+     }
+ 
+     vlc_readdir_helper_finish( &rdh, i_ret == VLC_SUCCESS );
+diff --git a/modules/access/smb2.c b/modules/access/smb2.c
+index 6254fd8..c4c6d8d 100644
+--- a/modules/access/smb2.c
++++ b/modules/access/smb2.c
+@@ -445,7 +445,7 @@ vlc_smb2_get_url(vlc_url_t *url, const char *file)
+ }
+ 
+ static int AddItem(stream_t *access, struct vlc_readdir_helper *rdh,
+-                   const char *name, int i_type)
++                   const char *name, int i_type, uint64_t mtime, uint64_t size)
+ {
+     struct access_sys *sys = access->p_sys;
+     char *name_encoded = vlc_uri_encode(name);
+@@ -457,9 +457,18 @@ static int AddItem(stream_t *access, struct vlc_readdir_helper *rdh,
+     if (url == NULL)
+         return VLC_ENOMEM;
+ 
+-    int ret = vlc_readdir_helper_additem(rdh, url, NULL, name, i_type,
+-                                         ITEM_NET);
++    input_item_t *item;
++    int ret = vlc_readdir_helper_additem_ex(rdh, url, NULL, name, i_type,
++                                            ITEM_NET, &item);
+     free(url);
++    /* The listing's date and size, for libvlc_media_get_filestat() */
++    if (ret == VLC_SUCCESS && item != NULL)
++    {
++        if (mtime > 0)
++            input_item_AddStat(item, "mtime", mtime);
++        if (size > 0)
++            input_item_AddStat(item, "size", size);
++    }
+     return ret;
+ }
+ 
+@@ -490,7 +499,8 @@ DirRead(stream_t *access, input_item_node_t *p_node)
+             i_type = ITEM_TYPE_UNKNOWN;
+             break;
+         }
+-        ret = AddItem(access, &rdh, smb2dirent->name, i_type);
++        ret = AddItem(access, &rdh, smb2dirent->name, i_type,
++                      smb2dirent->st.smb2_mtime, smb2dirent->st.smb2_size);
+     }
+ 
+     vlc_readdir_helper_finish(&rdh, ret == VLC_SUCCESS);
+@@ -534,7 +544,7 @@ ShareEnum(stream_t *access, input_item_node_t *p_node)
+        switch (type & 0x3)
+        {
+            case SHARE_TYPE_DISKTREE:
+-               ret = AddItem(access, &rdh, name, ITEM_TYPE_DIRECTORY);
++               ret = AddItem(access, &rdh, name, ITEM_TYPE_DIRECTORY, 0, 0);
+                break;
+        }
+     }

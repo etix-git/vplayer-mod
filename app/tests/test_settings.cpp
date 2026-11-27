@@ -44,3 +44,87 @@ TEST("settings_json_languages") {
     CHECK(old.subtitle_language.empty());
     CHECK(!old.resume);
 }
+
+TEST("settings_json_views") {
+    AppSettings s;
+    s.views["browse"] = ViewPrefs{true, 1};
+    s.views["playlists"] = ViewPrefs{true, 0};
+    const AppSettings back = settings_from_json(settings_json(s));
+    CHECK_EQ(back.views.size(), size_t{2});
+    CHECK(back.views.at("browse") == (ViewPrefs{true, 1}));
+    CHECK(back.views.at("playlists") == (ViewPrefs{true, 0}));
+    const AppSettings old = settings_from_json("{\"resume\":true}");  // saved before views existed
+    CHECK(old.views.empty());
+    const AppSettings bad = settings_from_json("{\"views\":{\"music\":{\"list\":true,\"sort\":7},\"x\":3}}");
+    CHECK_EQ(bad.views.size(), size_t{1});
+    CHECK_EQ(bad.views.at("music").sort, 2);  // clamped
+    CHECK(bad.views.at("music").list);
+}
+
+TEST("settings_json_bar") {
+    AppSettings s;
+    CHECK_EQ(s.bar_opacity, 85);
+    CHECK_EQ(s.bar_margin, 56);
+    s.bar_opacity = 60;
+    s.bar_margin = 104;
+    const AppSettings back = settings_from_json(settings_json(s));
+    CHECK_EQ(back.bar_opacity, 60);
+    CHECK_EQ(back.bar_margin, 104);
+    const AppSettings old = settings_from_json("{}");
+    CHECK_EQ(old.bar_opacity, 85);
+    CHECK_EQ(old.bar_margin, 56);
+    const AppSettings out = settings_from_json("{\"bar_opacity\":5,\"bar_margin\":999}");
+    CHECK_EQ(out.bar_opacity, 40);
+    CHECK_EQ(out.bar_margin, 160);
+}
+
+// How subtitles look: the defaults (white, a normal black outline, no box, bottom), a round trip,
+// clamping, and the settings before it (a yellow colour, a dark box).
+TEST("settings_json_subtitles") {
+    const SubtitleLook d;
+    CHECK_EQ(d.colour, 0xFFFFFFu);
+    CHECK_EQ(d.outline, 2);
+    CHECK(!d.box());
+    CHECK_EQ(d.position, static_cast<int>(SubtitleLook::Bottom));
+    CHECK(settings_from_json("{}").subtitles == d);
+
+    AppSettings s;
+    s.subtitles.size = 3;
+    s.subtitles.colour = 0x00FFFF;
+    s.subtitles.transparency = 30;
+    s.subtitles.outline = 4;
+    s.subtitles.outline_colour = 0x800000;
+    s.subtitles.outline_transparency = 20;
+    s.subtitles.box_colour = 0x000080;
+    s.subtitles.box_transparency = 40;
+    s.subtitles.position = SubtitleLook::Right;
+    s.subtitles.margin = 150;
+    CHECK(settings_from_json(settings_json(s)).subtitles == s.subtitles);
+
+    const SubtitleLook out = settings_from_json(
+        "{\"subtitles\":{\"size\":9,\"colour\":-5,\"transparency\":95,\"outline\":7,\"box_transparency\":120,"
+        "\"position\":4,\"margin\":999}}").subtitles;
+    CHECK_EQ(out.size, 3);
+    CHECK_EQ(out.colour, 0u);
+    CHECK_EQ(out.transparency, 90);
+    CHECK_EQ(out.outline, 4);
+    CHECK_EQ(out.box_transparency, 100);
+    CHECK_EQ(out.position, 3);
+    CHECK_EQ(out.margin, 300);
+
+    const SubtitleLook before = settings_from_json("{\"subtitle_size\":2,\"subtitle_colour\":1,\"subtitle_box\":true}").subtitles;
+    CHECK_EQ(before.size, 2);
+    CHECK_EQ(before.colour, 0xFFFF00u);
+    CHECK(before.box());
+    CHECK_EQ(before.box_transparency, 35);
+    CHECK_EQ(before.outline, 0);
+    // The old keys are not written any more.
+    CHECK(settings_json(s).find("subtitle_box") == std::string::npos);
+}
+
+TEST("subtitle_colours") {
+    CHECK_EQ(subtitle_colours().size(), size_t{16});
+    CHECK_EQ(subtitle_colours()[0].rgb, 0xFFFFFFu);  // white first
+    CHECK_EQ(outline_fraction(0), 0.0f);
+    CHECK(outline_fraction(4) > outline_fraction(2));
+}

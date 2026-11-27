@@ -7,6 +7,7 @@
 #include "wnk/log.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <random>
 
 namespace vplayer {
@@ -39,13 +40,18 @@ MusicPage::MusicPage(Services &services) : s_(services) {
     count_->set_font_size(20);
     count_->set_muted(true);
     count_->set_align(Align::End, Align::Center);
+    view_ctl_ = &header.add<ui::ViewControls>("music", [this](Ui &u, bool, SortMode) {
+        view_touched_ = true;
+        store_view_prefs(s_, "music", view_ctl_->list(), view_ctl_->sort());
+        apply_view(u);
+    });
+    const ViewPrefs prefs = view_prefs(s_, "music");
+    view_ctl_->set_state(prefs.list, static_cast<SortMode>(prefs.sort));
 
     auto &body = col.add<View>();
     body.set_height(Dim::fill());
-    grid_ = &body.add<CollectionView>(Axis::Vertical, 5, Size{metric::tile_w, metric::tile_h}, metric::tile_gap);
-    grid_->set_content_padding(Insets{12, 20, 12, 12});
-    grid_->name = "music.grid";
-    grid_->on_activate = [this](Ui &ui, size_t i) { activate(ui, i); };
+    items_ = &body.add<ui::ItemsView>("music");
+    items_->on_activate = [this](Ui &ui, size_t i) { activate(ui, i); };
     message_ = &body.add<Label>("");
     message_->set_font_size(24);
     message_->set_muted(true);
@@ -53,6 +59,46 @@ MusicPage::MusicPage(Services &services) : s_(services) {
     message_->set_text_align(Align::Center);
     message_->set_align(Align::Center, Align::Center);
     message_->set_visible(false);
+}
+
+void MusicPage::apply_view_prefs(Ui &ui) {
+    if (view_touched_) return;
+    const ViewPrefs prefs = view_prefs(s_, "music");
+    view_ctl_->set_state(prefs.list, static_cast<SortMode>(prefs.sort));
+    apply_view(ui);
+}
+
+void MusicPage::sort_albums() {
+    sorted_ = view_ctl_->effective_sort();
+    // Name: as built (artist, then title); by date: the newest track's, undated albums last.
+    std::stable_sort(listed_.begin(), listed_.end(), [this](size_t a, size_t b) {
+        if (sorted_ != SortMode::Name) {
+            const int64_t da = albums_[a].newest_s, db = albums_[b].newest_s;
+            if (da != db) {
+                if (da == 0 || db == 0) return db == 0;
+                return sorted_ == SortMode::Newest ? da > db : da < db;
+            }
+        }
+        return a < b;
+    });
+}
+
+void MusicPage::apply_view(Ui &ui) {
+    if (view_ == Level::Album) return;  // tracks: always a list
+    items_->set_list(ui, view_ctl_->list());
+    if (view_ != Level::Albums || view_ctl_->effective_sort() == sorted_) return;
+    // Re-sorted: the same album keeps the focus (the first tiles stay first).
+    const bool had = ui.has_focus_within(items_);
+    const size_t at = items_->focused_index();
+    if (at < lead_ || at - lead_ >= listed_.size()) {
+        show_albums(ui, at, artist_);
+        return;
+    }
+    const size_t album = listed_[at - lead_];
+    show_albums(ui, 0, artist_);
+    if (!had) return;
+    const auto it = std::find(listed_.begin(), listed_.end(), album);
+    if (it != listed_.end()) items_->focus_index(ui, lead_ + static_cast<size_t>(it - listed_.begin()));
 }
 
 void MusicPage::on_shown(Ui &ui) {
@@ -127,11 +173,15 @@ void MusicPage::show_albums(Ui &ui, size_t focus, int artist) {
         lead_ = 1;  // Play all
     }
     for (const size_t i : listed_) tracks += albums_[i].tracks.size();
+    view_ctl_->set_visible(true);
+    view_ctl_->set_dates_available(std::any_of(listed_.begin(), listed_.end(), [this](size_t i) { return albums_[i].newest_s > 0; }));
+    sort_albums();
     if (!scanning_ || artist_ >= 0)
         count_->set_text(std::to_string(listed_.size()) + (listed_.size() == 1 ? " album · " : " albums · ") +
                          std::to_string(tracks) + " tracks");
     const size_t n = listed_.empty() ? 0 : listed_.size() + lead_;
-    grid_->set_items(n, [this](Ui &, size_t i) -> std::unique_ptr<View> {
+    const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    items_->set_specs(ui, n, [this, now](size_t i) {
         TileSpec t;
         if (i < lead_) {
             if (i == 0) {
@@ -144,20 +194,21 @@ void MusicPage::show_albums(Ui &ui, size_t focus, int artist) {
                 t.icon_url = ui::icon("music");
             }
             t.tint = ui::Color::hex(0x3A2410FF);
-            return std::make_unique<Tile>(t);
+            return t;
         }
         const Album &a = albums_[listed_[i - lead_]];
         t.title = a.title;
         t.subtitle = (a.artist.empty() || artist_ >= 0 ? std::string() : a.artist + " · ") + std::to_string(a.tracks.size()) +
                      (a.tracks.size() == 1 ? " track" : " tracks");
+        t.meta = date_text(a.newest_s, now);
         if (a.cover.empty()) t.icon_url = ui::icon("music"); else t.image_url = file_url(a.cover);
         t.tint = ui::tint_for(a.folder);
-        return std::make_unique<Tile>(t);
-    });
+        return t;
+    }, view_ctl_->list());
     message_->set_text(volumes_.empty() ? "Plug in a USB drive with music: each folder of songs shows up as an album."
                                         : scanning_ ? "Looking for music…" : "No music found on the drives.");
     message_->set_visible(n == 0);
-    if (n > 0 && ui.has_focus_within(this)) grid_->focus_index(ui, std::min(focus, n - 1));
+    if (n > 0 && ui.has_focus_within(this)) items_->focus_index(ui, std::min(focus, n - 1));
 }
 
 void MusicPage::show_artists(Ui &ui, size_t focus) {
@@ -167,7 +218,9 @@ void MusicPage::show_artists(Ui &ui, size_t focus) {
     add_crumb(ui, "Music", false);
     add_crumb(ui, "Artists", true);
     count_->set_text(std::to_string(artists_.size()) + " artists");
-    grid_->set_items(artists_.size(), [this](Ui &, size_t i) -> std::unique_ptr<View> {
+    view_ctl_->set_visible(true);
+    view_ctl_->set_dates_available(false);
+    items_->set_specs(ui, artists_.size(), [this](size_t i) {
         const Artist &ar = artists_[i];
         TileSpec t;
         t.title = ar.name;
@@ -180,10 +233,10 @@ void MusicPage::show_artists(Ui &ui, size_t focus) {
             }
         if (t.image_url.empty()) t.icon_url = ui::icon("music");
         t.tint = ui::tint_for(ar.name);
-        return std::make_unique<Tile>(t);
-    });
+        return t;
+    }, view_ctl_->list());
     message_->set_visible(false);
-    if (!artists_.empty()) grid_->focus_index(ui, std::min(focus, artists_.size() - 1));
+    if (!artists_.empty()) items_->focus_index(ui, std::min(focus, artists_.size() - 1));
 }
 
 void MusicPage::show_album(Ui &ui, size_t index) {
@@ -214,20 +267,21 @@ void MusicPage::show_album(Ui &ui, size_t index) {
                 tags_ = std::move(tags);
                 order_ = tag_order(tags_);
                 Ui &u = s_.ctx->ui();
-                const bool had = u.has_focus_within(grid_);
-                const size_t at = grid_->focused_index();
+                const bool had = u.has_focus_within(items_);
+                const size_t at = items_->focused_index();
                 show_tracks(u);
-                if (had) grid_->focus_index(u, at);
+                if (had) items_->focus_index(u, at);
             });
     }
+    view_ctl_->set_visible(false);  // an album's tracks: a list, in its own order
     show_tracks(ui);
     message_->set_visible(false);
-    grid_->focus_index(ui, 0);
+    items_->focus_index(ui, 0);
 }
 
-void MusicPage::show_tracks(Ui &) {
+void MusicPage::show_tracks(Ui &ui) {
     const Album &a = albums_[static_cast<size_t>(album_)];
-    grid_->set_items(a.tracks.size(), [this](Ui &, size_t i) -> std::unique_ptr<View> {
+    items_->set_specs(ui, a.tracks.size(), [this](size_t i) {
         const Album &al = albums_[static_cast<size_t>(album_)];
         const size_t k = order_[i];
         const auto &tr = al.tracks[k];
@@ -238,8 +292,8 @@ void MusicPage::show_tracks(Ui &) {
         if (tg.duration_ms > 0) t.corner = clock_text(tg.duration_ms);
         if (al.cover.empty()) t.icon_url = ui::icon("music"); else t.image_url = file_url(al.cover);
         t.tint = ui::tint_for(al.folder);
-        return std::make_unique<Tile>(t);
-    });
+        return t;
+    }, true);
 }
 
 void MusicPage::activate(Ui &ui, size_t i) {
@@ -272,6 +326,7 @@ void MusicPage::activate(Ui &ui, size_t i) {
 }
 
 bool MusicPage::on_action(Ui &ui, const input::ActionEvent &e) {
+    if (view_ != Level::Album && view_ctl_->handle_key(ui, e)) return true;  // Green: view; Yellow: sort
     if (e.action != input::Action::Back || (view_ == Level::Albums && artist_ < 0)) return Page::on_action(ui, e);
     if (e.phase != input::Phase::Press) return true;
     // Back retraces: album → its list, artist's albums → artists, artists → all albums.

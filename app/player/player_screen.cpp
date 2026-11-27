@@ -249,20 +249,58 @@ class OptionRow : public FormRow {
     ClickHandler on_pick_;
 };
 
+// A colour among the subtitle colours (the 16 basic ones): Choice's Left/Right and list, with a swatch
+// before the name.
+class ColourChoice : public Choice {
+ public:
+    using Pick = std::function<void(Ui &, uint32_t)>;
+    ColourChoice(std::string label, uint32_t rgb, Pick on_pick)
+        : Choice(std::move(label), names(), index_of(rgb), [on_pick](Ui &ui, int i) {
+              on_pick(ui, subtitle_colours()[static_cast<size_t>(i)].rgb);
+          }) {}
+
+ protected:
+    static constexpr float kSwatch = 28, kGap = 14;
+    void draw_value(Ui &ui, const Rect &area) override {
+        if (selected() >= 0) {
+            const uint32_t rgb = subtitle_colours()[static_cast<size_t>(selected())].rgb;
+            const Color c{((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, 1};
+            const Rect sw{area.x, area.y + (area.h - kSwatch) / 2, kSwatch, kSwatch};
+            ui.renderer().fill_rect(sw, ui.fade(c), kSwatch / 2);
+            ui.renderer().stroke_rect(sw, ui.fade(Color::hex(0xFFFFFF66)), 2, kSwatch / 2);  // black shows too
+        }
+        Choice::draw_value(ui, {area.x + kSwatch + kGap, area.y, area.w - kSwatch - kGap, area.h});
+    }
+    float value_width(Ui &ui) const override { return Choice::value_width(ui) + kSwatch + kGap; }
+
+ private:
+    static std::vector<std::string> names() {
+        std::vector<std::string> out;
+        for (const auto &c : subtitle_colours()) out.push_back(c.name);
+        return out;
+    }
+    static int index_of(uint32_t rgb) {
+        const auto &list = subtitle_colours();
+        for (size_t i = 0; i < list.size(); ++i)
+            if (list[i].rgb == rgb) return static_cast<int>(i);
+        return 0;
+    }
+};
+
 // ==== the side panel =================================================================================
 
 class PlayerPanel : public View {
  public:
-    enum Tab { TabAudio = 0, TabSubtitles, TabVideo, TabPlayback, TabInfo };
+    enum Tab { TabAudio = 0, TabSubtitles, TabVideo, TabPlayback, TabInfo, TabPlayer };
 
     explicit PlayerPanel(PlayerScreen &screen) : screen_(screen) {
-        set_width(Dim::fixed(700));
+        set_width(Dim::fixed(800));  // six tabs (Audio … Player) in one row
         set_align(Align::End, Align::Stretch);
         set_padding(Insets::all(32));
         set_background(kSheet, 32);
         set_focus_scope(true, true);  // arrows stay inside while it is open
         auto &col = add<Column>(24);
-        tabs_ = &col.add<ui::PillTabs>(std::vector<std::string>{"Audio", "Subtitles", "Video", "Playback", "Info"},
+        tabs_ = &col.add<ui::PillTabs>(std::vector<std::string>{"Audio", "Subtitles", "Video", "Playback", "Info", "Player"},
                                        [this](Ui &ui, int t) { show_tab(ui, t, false); });
         tabs_->set_align(Align::Start, Align::Start);
         auto &scroll = col.add<ScrollView>();
@@ -285,8 +323,13 @@ class PlayerPanel : public View {
     }
 
     void show_tab(Ui &ui, int t, bool focus_rows) {
+        static const char *const names[] = {"audio", "subtitles", "video", "playback", "info", "player"};
         tab_ = t;
         tabs_->set_selected(t);
+        if (t >= 0 && t <= TabPlayer) WNK_LOGI(kCat, "panel tab %s", names[t]);
+        // The control bar shows behind the panel only while the Player tab's bar rows have the focus
+        // (on_descendant_focused): a new tab starts without it.
+        screen_.set_bar_preview(false);
         rebuild(ui);
         scroll_->scroll_to(0, false);
         if (focus_rows) {
@@ -298,6 +341,15 @@ class PlayerPanel : public View {
     }
 
     void focus_tab(Ui &ui) { ui.focus(&tabs_->tab(tab_)); }
+
+    // The Player tab: the control bar shows behind the panel while its own rows have the focus, to see
+    // their change; on the tabs and the subtitles' rows it fades out (as when idle), so the subtitles
+    // show where and how they will be, not lifted above it.
+    void on_descendant_focused(Ui &ui, View *child, View *focused) override {
+        View::on_descendant_focused(ui, child, focused);
+        if (!visible() || tab_ != TabPlayer || focused == nullptr) return;
+        screen_.set_bar_preview(std::find(bar_rows_.begin(), bar_rows_.end(), focused) != bar_rows_.end());
+    }
 
     bool on_action(Ui &ui, const input::ActionEvent &e) override {
         if (e.action == input::Action::Back) {
@@ -317,7 +369,12 @@ class PlayerPanel : public View {
     }
 
     void rebuild(Ui &ui) {
+        bar_rows_.clear();  // destroyed with the rows
         rows_->clear_children();
+        if (tab_ == TabPlayer) {  // the player's own look: no playback needed
+            build_player();
+            return;
+        }
         Playback *p = screen_.playback();
         PlayerSettings &st = screen_.settings();
         if (p == nullptr) return;
@@ -706,6 +763,75 @@ class PlayerPanel : public View {
         }
     }
 
+    // The player's own look (kept in the settings, for every file): the control bar and how text
+    // subtitles look. Each change shows at once.
+    void build_player() {
+        section("CONTROL BAR");
+        auto &opacity = rows_->add<Slider>("Opacity", 40, 100, 5, static_cast<float>(screen_.bar_opacity()),
+                                           [this](Ui &, float v) {
+                                               screen_.set_bar_look(static_cast<int>(std::lround(v)), screen_.bar_margin());
+                                           });
+        opacity.set_format(percent);
+        auto &margin = rows_->add<Slider>("Distance from the edge", 0, 160, 8, static_cast<float>(screen_.bar_margin()),
+                                          [this](Ui &, float v) {
+                                              screen_.set_bar_look(screen_.bar_opacity(), static_cast<int>(std::lround(v)));
+                                          });
+        margin.set_format(pixels);
+        bar_rows_ = {&opacity, &margin};
+
+        const SubtitleLook &l = screen_.subtitle_look();
+        section("SUBTITLES");
+        auto &size = rows_->add<Choice>("Size", std::vector<std::string>{"Small", "Normal", "Large", "Huge"}, l.size,
+                                        [this](Ui &ui, int i) { look(ui, [i](SubtitleLook &s) { s.size = i; }); });
+        // Where VLC draws them (its own decoders), a change shows from the next line.
+        size.set_description("Text subtitles; styled (ASS) and picture ones keep their own look");
+        rows_->add<ColourChoice>("Colour", l.colour,
+                                 [this](Ui &ui, uint32_t c) { look(ui, [c](SubtitleLook &s) { s.colour = c; }); });
+        rows_->add<Slider>("Transparency", 0, 90, 10, static_cast<float>(l.transparency), [this](Ui &ui, float v) {
+                  look(ui, [v](SubtitleLook &s) { s.transparency = static_cast<int>(std::lround(v)); });
+              }).set_format(percent);
+        rows_->add<Choice>("Position", std::vector<std::string>{"Bottom", "Top", "Left", "Right"}, l.position,
+                           [this](Ui &ui, int i) { look(ui, [i](SubtitleLook &s) { s.position = i; }); });
+        rows_->add<Slider>("Distance from the edge", 0, 300, 10, static_cast<float>(l.margin), [this](Ui &ui, float v) {
+                  look(ui, [v](SubtitleLook &s) { s.margin = static_cast<int>(std::lround(v)); });
+              }).set_format(pixels);
+
+        section("SUBTITLE OUTLINE");
+        rows_->add<Choice>("Width", std::vector<std::string>{"None", "Thin", "Normal", "Thick", "Heavy"}, l.outline,
+                           [this](Ui &ui, int i) { look(ui, [i](SubtitleLook &s) { s.outline = i; }); });
+        rows_->add<ColourChoice>("Colour", l.outline_colour,
+                                 [this](Ui &ui, uint32_t c) { look(ui, [c](SubtitleLook &s) { s.outline_colour = c; }); });
+        rows_->add<Slider>("Transparency", 0, 90, 10, static_cast<float>(l.outline_transparency), [this](Ui &ui, float v) {
+                  look(ui, [v](SubtitleLook &s) { s.outline_transparency = static_cast<int>(std::lround(v)); });
+              }).set_format(percent);
+
+        section("SUBTITLE BACKGROUND");
+        rows_->add<ColourChoice>("Colour", l.box_colour,
+                                 [this](Ui &ui, uint32_t c) { look(ui, [c](SubtitleLook &s) { s.box_colour = c; }); });
+        rows_->add<Slider>("Transparency", 0, 100, 10, static_cast<float>(l.box_transparency), [this](Ui &ui, float v) {
+                  look(ui, [v](SubtitleLook &s) { s.box_transparency = static_cast<int>(std::lround(v)); });
+              }).set_format([](float v) { return v >= 100 ? std::string("None") : percent(v); });
+
+        // Both looks back to the defaults, after a question (the dialog goes before its handler runs,
+        // so the rebuilt rows keep the focus on this one).
+        section("RESET");
+        rows_->add<ValueRow>("Reset to defaults", "Control bar and subtitles", [this](Ui &ui) {
+            auto d = std::make_unique<Dialog>("Reset to defaults",
+                                              "The control bar and the subtitles go back to how they first looked.");
+            d->add_button("Reset", [this](Ui &u) {
+                screen_.reset_player_look(u);
+                refresh(u);
+                u.toast("Control bar and subtitles reset");
+            });
+            d->add_button("Cancel");
+            ui.show_dialog(std::move(d));
+        });
+    }
+
+    void look(Ui &ui, const std::function<void(SubtitleLook &)> &change) { screen_.change_subtitle_look(ui, change); }
+    static std::string percent(float v) { return std::to_string(std::lround(v)) + " %"; }
+    static std::string pixels(float v) { return std::to_string(std::lround(v)) + " px"; }
+
     void build_info(Playback &p) {
         section("FILE");
         rows_->add<ValueRow>("Name", screen_.current().name);
@@ -719,6 +845,7 @@ class PlayerPanel : public View {
     ui::PillTabs *tabs_ = nullptr;
     ScrollView *scroll_ = nullptr;
     Column *rows_ = nullptr;
+    std::vector<View *> bar_rows_;  // the Player tab's control bar rows
     int tab_ = 0;
     float info_s_ = 0;
 };
@@ -762,15 +889,12 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
     overlay_ = &add<View>();
     overlay_->set_padding(Insets{ui::metric::screen_x, ui::metric::screen_y, ui::metric::screen_x, ui::metric::screen_y});
 
-    // ---- top: back, title, format ----
+    // ---- top: title, format (no Back button: the remote's Back leaves, as in other TV players) ----
     auto &top = overlay_->add<Row>(20);
     top.set_align(Align::Stretch, Align::Start);
     top.set_height(Dim::fixed(76));
-    auto &back = top.add<ui::IconButton>(ui::icon("back"), "Back", [this](Ui &u) { close(u); }, 64);
-    back.set_background(kPanel, 32);
-    back.set_align(Align::Start, Align::Center);
-    back.name = "player.back";
     auto &titles = top.add<Column>(2);
+    titles_box_ = &titles;
     titles.set_align(Align::Start, Align::Center);
     titles.set_background(kPanel, 20);
     titles.set_padding(Insets::xy(24, 10));
@@ -787,6 +911,7 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
 
     // ---- bottom: the floating control bar ----
     auto &panel = overlay_->add<Column>(16);
+    bar_ = &panel;
     panel.set_align(Align::Stretch, Align::End);
     panel.set_background(kPanel, 32);
     panel.set_padding(Insets{40, 24, 40, 24});
@@ -854,6 +979,103 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
     panel_ = &holder.add<PlayerPanel>(*this);
     panel_->set_visible(false);
     panel_->name = "player.panel";
+
+    // Over everything: a black screen once a player another app started is left (close()).
+    leave_cover_ = &add<ui::SplashCover>();
+    leave_cover_->set_visible(false);
+
+    // The bar's and the subtitles' look from the settings (the panel's Player tab).
+    if (s_.settings != nullptr) {
+        bar_opacity_ = s_.settings->bar_opacity;
+        bar_margin_ = s_.settings->bar_margin;
+        look_ = s_.settings->subtitles;
+    }
+    apply_bar_look();
+}
+
+void PlayerScreen::apply_bar_look() {
+    // The opacity is the whole bar's (and the title box's and format chip's): background, buttons,
+    // icons and text. The view's opacity applies to its own background too, so that is opaque here.
+    const Color c{kPanel.r, kPanel.g, kPanel.b, 1.0f};
+    const float a = std::clamp(bar_opacity_, 40, 100) / 100.0f;
+    bar_->set_background(c, 32);
+    titles_box_->set_background(c, 20);
+    format_->set_background(c, 9);  // the chip's own radius (size 18)
+    for (View *v : {static_cast<View *>(bar_), titles_box_, static_cast<View *>(format_)}) v->set_opacity(a);
+    // The bar's distance from the bottom edge; its sides follow 40 further in (56 → 96, as designed).
+    const float m = static_cast<float>(std::clamp(bar_margin_, 0, 160));
+    overlay_->set_padding(Insets{m + 40, ui::metric::screen_y, m + 40, m});
+}
+
+void PlayerScreen::set_bar_look(int opacity, int margin) {
+    if (opacity == bar_opacity_ && margin == bar_margin_) return;
+    bar_opacity_ = opacity;
+    bar_margin_ = margin;
+    bar_dirty_ = true;  // stored when the panel closes (not at every step of a held key)
+    apply_bar_look();
+}
+
+void PlayerScreen::reset_player_look(Ui &ui) {
+    const AppSettings defaults;
+    bar_opacity_ = defaults.bar_opacity;
+    bar_margin_ = defaults.bar_margin;
+    look_ = defaults.subtitles;
+    bar_dirty_ = look_dirty_ = true;
+    apply_bar_look();
+    apply_subtitle_look(ui);
+    store_player_look();  // at once: the panel may stay open
+    WNK_LOGI(kCat, "control bar and subtitle look reset to the defaults");
+}
+
+void PlayerScreen::store_player_look() {
+    if ((!bar_dirty_ && !look_dirty_) || !s_.update_settings) return;
+    bar_dirty_ = look_dirty_ = false;
+    s_.update_settings([opacity = bar_opacity_, margin = bar_margin_, look = look_](AppSettings &a) {
+        a.bar_opacity = opacity;
+        a.bar_margin = margin;
+        a.subtitles = look;
+    });
+}
+
+void PlayerScreen::change_subtitle_look(Ui &ui, const std::function<void(SubtitleLook &)> &change) {
+    SubtitleLook look = look_;
+    change(look);
+    if (look == look_) return;
+    look_ = look;
+    look_dirty_ = true;  // stored when the panel closes (not at every step of a held key)
+    apply_subtitle_look(ui);
+}
+
+void PlayerScreen::apply_subtitle_look(Ui &) {
+    // The kit's plain text: the fallback when libass is not there (the hardware path draws text with
+    // libass in this look; the software path has VLC draw it).
+    subs_->set_text_scale(subtitle_scale(look_.size));
+    subs_->set_text_style(look_.box() ? wnk::media::SubtitleView::TextStyle::Box
+                                      : wnk::media::SubtitleView::TextStyle::Outline);
+    if (!playback_) return;
+    if (playback_->set_subtitle_look(look_)) subs_track_ = -2;  // the libass track made again with it
+    static const char *const positions[] = {"bottom", "top", "left", "right"};
+    WNK_LOGI(kCat, "subtitle look: colour %06X transparency %d %%, size %d, outline %d %06X %d %%, box %06X %d %%, %s %d px",
+             static_cast<unsigned>(look_.colour), look_.transparency, look_.size, look_.outline,
+             static_cast<unsigned>(look_.outline_colour), look_.outline_transparency,
+             static_cast<unsigned>(look_.box_colour), look_.box_transparency,
+             positions[std::clamp(look_.position, 0, 3)], look_.margin);
+}
+
+void PlayerScreen::set_bar_preview(bool on) {
+    if (!panel_->visible()) return;
+    // Faded in and out as the controls are (update()), not switched: hidden with the panel open, it
+    // starts clear, or it would show at once.
+    if (on && !overlay_->visible()) {
+        overlay_alpha_ = 0;
+        overlay_->set_opacity(0);
+        overlay_->set_visible(true);
+    }
+    overlay_target_ = on ? 1 : 0;
+    if (on != bar_preview_) {
+        bar_preview_ = on;
+        WNK_LOGI(kCat, "control bar behind the panel: %s", on ? "shown" : "hidden");
+    }
 }
 
 PlayerScreen::~PlayerScreen() = default;
@@ -874,6 +1096,7 @@ void PlayerScreen::on_hide(Ui &ui) {
 
 void PlayerScreen::start(Ui &ui) {
     if (queue_.empty()) return;
+    leave_notice_.clear();  // an earlier file's error is not this one's
     const auto &e = queue_[index_];
     playback_ = open_(e, software_, settings_.effects());
     if (!playback_) {
@@ -887,13 +1110,7 @@ void PlayerScreen::start(Ui &ui) {
     video_->set_sink(plane ? nullptr : playback_->frames());
     subs_->set_visible(plane);
     subs_->clear_ass_track();
-    if (s_.settings != nullptr) {  // Settings: subtitle size and box
-        const float scale = subtitle_scale(s_.settings->subtitle_size);
-        subs_->set_text_scale(scale);
-        subs_->set_text_style(s_.settings->subtitle_box ? wnk::media::SubtitleView::TextStyle::Box
-                                                       : wnk::media::SubtitleView::TextStyle::Outline);
-        playback_->set_subtitle_look(scale, s_.settings->subtitle_box, s_.settings->subtitle_colour == 1);
-    }
+    apply_subtitle_look(ui);
     subs_track_ = -2;
     subs_size_ = {0, 0};
     set_background(plane ? std::nullopt : std::optional<Color>(render::kBlack));
@@ -1262,6 +1479,7 @@ void PlayerScreen::skip(Ui &ui, int64_t delta_ms) {
 void PlayerScreen::open_panel(Ui &ui, int tab) {
     panel_opener_ = ui.focused();
     overlay_->set_visible(false);
+    bar_preview_ = false;
     panel_->set_visible(true);
     panel_->show_tab(ui, tab, true);
     controls_ = true;
@@ -1269,6 +1487,7 @@ void PlayerScreen::open_panel(Ui &ui, int tab) {
 }
 
 void PlayerScreen::close_panel(Ui &ui) {
+    store_player_look();
     panel_->set_visible(false);
     overlay_->set_visible(true);
     show_controls(ui, false);
@@ -1279,12 +1498,13 @@ void PlayerScreen::close_panel(Ui &ui) {
 void PlayerScreen::refresh_bar() { apply_speed(); }
 
 void PlayerScreen::update_subtitles(float dt) {
-    // Above the control bar while it shows (not for the side panel), near the bottom otherwise.
+    // Clear of the controls while they show (not for the side panel): above the bar at the bottom
+    // (its top is about 26 % up), below the title line at the top; at the viewer's distance otherwise.
     const bool bar = overlay_->visible() && overlay_alpha_ > 0.5f;
-    const float lift = bar ? 0.28f : 0.07f;  // the bar's top is about 26 % up
-    subs_->set_bottom_margin(lift);
-    // SubRip lines drawn by libass take the margin from their header: made again with it.
-    if (playback_->set_subtitle_lift(lift)) subs_track_ = -2;
+    const float room = !bar ? 0 : look_.position == SubtitleLook::Bottom ? 0.28f : look_.position == SubtitleLook::Top ? 0.14f : 0;
+    subs_->set_bottom_margin(std::max(look_.margin / 1080.0f, look_.position == SubtitleLook::Bottom ? room : 0));
+    // Text drawn by libass takes the margin from its header: made again with it.
+    if (playback_->set_subtitle_lift(room)) subs_track_ = -2;
 
     // The picture's rectangle on screen (the TV fits it into the whole screen), so subtitles sit on
     // the picture and styled ASS scales with it.
@@ -1331,17 +1551,39 @@ void PlayerScreen::show_controls(Ui &ui, bool focus_play) {
     }
 }
 
-void PlayerScreen::hide_controls(Ui &ui) {
+void PlayerScreen::hide_controls(Ui &ui, const char *why) {
     if (!controls_ || panel_->visible()) return;
     controls_ = false;
     overlay_target_ = 0;
+    // The catcher sits in the top-left corner: without a snap the ring would fly there as it fades.
+    ui.snap_focus_ring();
     ui.focus(catcher_);
+    WNK_LOGI(kCat, "player controls hidden by %s", why);
 }
 
 void PlayerScreen::close(Ui &ui) {
     if (closing_) return;
     closing_ = true;
     wake_.release();
+    store_player_look();  // left with the panel open (Stop)
+    if (on_leave_) {
+        // Started by another app: the app quits once the playback is released and the history
+        // stored (the hook orders that). A black screen shows meanwhile, as when the app started:
+        // opaque, over the TV decoder's plane too, and it takes the keys pressed until the app is gone.
+        remember_position();
+        auto held = std::make_shared<std::shared_ptr<Playback>>(std::move(playback_));
+        for (View *v : {static_cast<View *>(video_), static_cast<View *>(art_), static_cast<View *>(subs_),
+                        static_cast<View *>(spinner_), overlay_, static_cast<View *>(panel_)})
+            v->set_visible(false);
+        set_background(render::kBlack);
+        ui.set_clear_color(render::kBlack);
+        leave_cover_->set_visible(true);
+        ui.focus(leave_cover_);
+        LeaveHook hook = std::move(on_leave_);
+        on_leave_ = nullptr;
+        hook(ui, [held] { held->reset(); }, leave_notice_);
+        return;
+    }
     stop_current();
     nav_.pop(ui);
 }
@@ -1379,9 +1621,16 @@ void PlayerScreen::apply_picture() {
     if (playback_) playback_->set_picture_area(static_cast<int>(settings_.aspect), zoom, crop);
 }
 
+// One Back per layer, as in other TV players: the side panel closes, then the controls hide, then the
+// player leaves. Not in a disc menu: there the first Back brings the controls (on_action) and the next
+// one leaves, or Back would only show and hide them.
 bool PlayerScreen::on_back(Ui &ui) {
     if (panel_->visible()) {
         close_panel(ui);
+        return true;
+    }
+    if (controls_ && !in_menu_) {
+        hide_controls(ui, "Back");
         return true;
     }
     close(ui);
@@ -1461,6 +1710,12 @@ bool PlayerScreen::on_action(Ui &ui, const input::ActionEvent &e) {
                 return true;
         }
     }
+    // Up from the top of the controls (the seek bar: nothing is above it) hides them, as in other TV
+    // players. Up from the buttons still moves to the seek bar (the focus moves after this runs).
+    if (e.action == Action::Up && !panel_->visible() && ui.is_focused(seek_)) {
+        if (is_press(e)) hide_controls(ui, "Up");
+        return true;
+    }
     idle_s_ = 0;
     return Screen::on_action(ui, e);
 }
@@ -1483,6 +1738,7 @@ void PlayerScreen::update(Ui &ui, float dt) {
     if (state == PlayState::Error && declined) {
         WNK_LOGI(kCat, "sign-in cancelled: not trying again");
         ui.toast("Not signed in: this share needs a user name and password.");
+        leave_notice_ = "Pylon: not signed in. This share needs a user name and password.";
         s_.login_cancelled = {};
         close(ui);
         return;
@@ -1499,6 +1755,7 @@ void PlayerScreen::update(Ui &ui, float dt) {
         const std::string err = playback_->error();
         WNK_LOGW(kCat, "playback failed: %s", err.c_str());
         ui.toast("Cannot play this file" + (err.empty() ? std::string(".") : ": " + err));
+        leave_notice_ = "Pylon cannot play this file" + (err.empty() ? std::string(".") : ": " + err);
         if (has_next() && settings_.autoplay) {
             go_to(ui, +1);
         } else {
@@ -1535,7 +1792,7 @@ void PlayerScreen::update(Ui &ui, float dt) {
         }
         if (menu && !in_menu_) {
             WNK_LOGI(kCat, "disc menu");
-            hide_controls(ui);
+            hide_controls(ui, "disc menu");
             ui.toast("Disc menu: arrows and OK choose. Back shows the controls.", 4000);
         } else if (!menu && in_menu_) {
             WNK_LOGI(kCat, "disc menu left");
@@ -1642,7 +1899,7 @@ void PlayerScreen::update(Ui &ui, float dt) {
     // Auto-hide while playing video; audio-only, paused and an open panel keep the controls.
     if (controls_ && !panel_->visible() && state == PlayState::Playing && shown) {
         idle_s_ += dt;
-        if (idle_s_ >= kHideAfterS) hide_controls(ui);
+        if (idle_s_ >= kHideAfterS) hide_controls(ui, "idle");
     }
     const float speed = dt * 5;  // ~200 ms fades
     overlay_alpha_ += std::clamp(overlay_target_ - overlay_alpha_, -speed, speed);

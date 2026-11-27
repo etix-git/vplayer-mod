@@ -13,9 +13,17 @@ how to test it, what should happen, and what the log shows.
   (`ares-shell -d tv --no-pty -r 'tail -f /tmp/com.sostk.vplayer/events.log'`).
 - Remote keys without the remote: `app/tools/tv-keys.sh up down ok back red …`.
 - Launch with parameters: `ares-launch -d tv com.sostk.vplayer -p '{"play":"<path>"}'`
-  (also `"at"` seconds, `"panel"`, `"decoder"`, `"vlcOptions"`, `"browse"`).
+  (also `"at"` seconds, `"panel"` (`audio` … `info`, `player`), `"decoder"`, `"vlcOptions"`, `"browse"`).
+  A player started with `"play"` quits Pylon when it is left (Back, Stop, end of the file), as when
+  another app (Lampa) starts it; add `"onClose":"back"` to return to Pylon's screens instead.
+  Such a launch never shows Pylon's home: after the TV's splash (black, the logo in the middle) a
+  plain black screen stays until the player, and again after Back until the app has quit. Back on that
+  black screen returns to the app that started Pylon. (The splash is `appinfo.json` "splashBackground"; uninstall
+  first if the TV still shows an older one.)
 - Needed on the network for section 3: a DLNA server (a NAS, Plex, Jellyfin or minidlna), an SMB share
-  with a password (a NAS or Windows), optionally NFS/FTP/SFTP servers.
+  with a password (a NAS or Windows), optionally NFS/FTP/SFTP servers (for 3.16–3.17 an FTP server
+  with MLSD and one without, such as vsftpd). Dates on SMB, NFS, SFTP and FTP need libVLC built with
+  patches 0011/0012 (`make libvlc-rebuild`).
 - The test media include `teletext.ts` (page 888, German), `captions.mkv` (CEA-608) and `Music/`
   (`Test Artist/Tagged Album`, `Other Artist/Untagged`); about 420 MB, made in under a minute.
 
@@ -119,6 +127,12 @@ Continue watching) are done.
 | 3.11 | Red on a saved server / recent address | "Forgot …"; gone after a restart | — |
 | 3.12 | Unplug the network while browsing | An error message in the folder, no freeze | — |
 | 3.13 | Home → "Open a stream" card | The Network tab's address dialog | — |
+| 3.14 | An SMB folder of videos → the sort button (or Yellow): Newest, then Oldest | Folders first, then files by modified time; each tile and list row shows the date the NAS shows (`ls -l`, Explorer's "Date modified"), in the TV's local time | `[network] list smb://…: N entries, M dated` (M > 0), `[ui] network view … sort newest` |
+| 3.15 | An SMB folder holding only folders (one per film, seasons) | Sorting by date is offered; the folders newest first | `M dated` (M > 0) |
+| 3.16 | The same on NFS, SFTP and an FTP server that lists with MLSD (ProFTPD, Pure-FTPd, FileZilla Server) | Dates and order as in 3.14 | `M dated` (M > 0) |
+| 3.17 | An FTP server without MLSD (vsftpd) | Listed by name; no date on the tiles, sorting by date not offered | `0 dated` |
+| 3.18 | A DLNA folder → Newest | As before: by the server's dates (dc:date) | `M dated` |
+| 3.19 | An SMB server's list of shares | By name, no dates, sorting by date not offered | `0 dated` |
 
 ## 4. Playlists and IPTV (never run on the TV)
 
@@ -171,7 +185,7 @@ Continue watching) are done.
 | # | Test | Expected |
 |---|---|---|
 | 7b.1 | `subs-srt-ass.mkv`, English SRT track, at 0:06–0:12 | The `{\an8}` line is at the top (libass); other lines at the bottom |
-| 7b.2 | Settings → Subtitle size Huge, Subtitles on a dark box; SRT on both decoders | Bigger text on a box, on the TV decoder and in software |
+| 7b.2 | Player panel → Player → SUBTITLES: Size Huge, BACKGROUND Transparency 30 %, Colour Navy; SRT on both decoders, while it plays | Bigger text on a navy box. TV decoder: at once, no pause. Software (`"decoder":"software"`): from the next line |
 | 7b.3 | Video tab → aspect 4:3, 16:9, Stretch, Fill; zoom 150 % on the TV decoder | The picture's area changes; Fill and zoom past the edges (check Starfish accepts it) |
 | 7b.4 | Playback → Jump to time "0:30", "95", "1:75" | Jumps; the last says it is not a time |
 | 7b.5 | Playback → Add a bookmark here, twice at different places; restart the app | Both bookmarks listed and jump there |
@@ -179,7 +193,7 @@ Continue watching) are done.
 | 7b.7 | Top bar → search, type part of a file name with the remote's keyboard | Results as you type; one plays |
 | 7b.8 | Audio delay +0.5 s on the TV decoder (two-audio.mkv) | Audio comes later after a second or two; no stall | 
 | 7b.9 | Settings → Audio to the TV: Always decoded, play thd-20s.mkv | Info: "To the TV … pcm"; plays |
-| 7b.10 | Settings → Subtitle colour Yellow; SRT on both decoders | Yellow text |
+| 7b.10 | Player panel → Player: Colour Yellow, Transparency 50 %; OUTLINE Width Heavy, Colour Red, Transparency 0 %; Position Top, Left, Right, Bottom; Distance from the edge 0 and 300 px; SRT, then `teletext.ts` and `captions.mkv`, on both decoders | Each change shows (software path: colours from the next line, position and distance at once); Left/Right sit in the middle of that side; the bar showing lifts bottom subtitles above it. A styled ASS file and PGS keep their own look. After a restart the look is kept; Settings no longer has the subtitle rows |
 | 7b.11 | Software decoder → Video → Take a snapshot | "Snapshot saved…" and a PNG in "VPlayer snapshots" on the drive (can the app write to USB?) |
 | 7b.12 | Playback → Add to a playlist → New playlist; Playlists tab | The list with the file; plays; Red removes an entry / the list |
 | 7b.13 | Browse a folder of videos, Home "Recently added" | Thumbnails appear one by one (log `[thumbs] … in N ms`); none made while a video plays |

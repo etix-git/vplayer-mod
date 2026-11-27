@@ -10,11 +10,15 @@
 //          Video     aspect ratio, zoom, deinterlace, picture adjustments, video track
 //          Playback  speed, chapters, A-B repeat, repeat, play next automatically, sleep timer
 //          Info      codecs, sizes, bitrates, frames shown and dropped
+//          Player    the control bar's opacity and distance from the screen's edge, how text
+//                    subtitles look (kept in the settings for every file), and a reset of both to
+//                    the defaults
 //
-// Remote, controls hidden: Left/Right skip 10 s, OK pauses, Up/Down show the controls.
+// Remote, controls hidden: Left/Right skip 10 s, OK pauses, Up/Down show the controls. Controls
+// shown: Up from the seek bar (their top) hides them.
 // Any time: Play/Pause, Rewind/FastForward (30 s), Channel +/- (next/previous file), colour keys
 // (red: info, green: speed, yellow: subtitles, blue: audio), Stop/Back leave (Back closes the panel
-// first).
+// first). There is no Back button on screen.
 #pragma once
 
 #include "pages.hpp"
@@ -129,9 +133,29 @@ class PlayerScreen : public wnk::ui::Screen {
     }
     wnk::async::WorkerPool &pool() { return s_.ctx->pool(); }
     void refresh_bar();
-    // Stops playback (on a worker) and leaves the player.
+    // Stops playback (on a worker) and leaves the player; with a leave hook, hands the stop to it.
     void close(wnk::ui::Ui &ui);
-    // Opens the panel on `tab` (0 audio … 4 info) once the file plays: launch parameter "panel".
+    // A player another app started (launch parameter "play"): leaving it does not return to Pylon's
+    // screens. The hook gets the playback's release (to run on a worker) and, after an error, a
+    // message for the TV's own notification (the app's toast would go with the app). Null: back to
+    // Pylon's screens.
+    using LeaveHook = std::function<void(wnk::ui::Ui &, std::function<void()> release, const std::string &notice)>;
+    void set_on_leave(LeaveHook hook) { on_leave_ = std::move(hook); }
+    // The control bar's look (the panel's Player tab): background opacity (percent, 40..100) and its
+    // distance from the screen's bottom edge (0..160). set_bar_look applies them at once and stores
+    // them when the panel closes.
+    int bar_opacity() const { return bar_opacity_; }
+    int bar_margin() const { return bar_margin_; }
+    void set_bar_look(int opacity, int margin);
+    // The bar shows behind the open panel (its Player tab), to see the change; off: hidden again.
+    void set_bar_preview(bool on);
+    // How text subtitles look (the same tab): applied at once, while the file plays, and stored with
+    // the bar's look.
+    const SubtitleLook &subtitle_look() const { return look_; }
+    void change_subtitle_look(wnk::ui::Ui &ui, const std::function<void(SubtitleLook &)> &change);
+    // The bar's and the subtitles' look back to the defaults (the same tab), applied and stored at once.
+    void reset_player_look(wnk::ui::Ui &ui);
+    // Opens the panel on `tab` (0 audio … 4 info, 5 player) once the file plays: launch parameter "panel".
     void open_panel_when_playing(int tab) { pending_panel_ = tab; }
     // Starts the first file at `ms` once it plays (launch parameter "at"; later: resume points).
     void start_at(int64_t ms) { start_at_ms_ = ms; }
@@ -144,7 +168,10 @@ class PlayerScreen : public wnk::ui::Screen {
     void stop_current();                   // releases the playback on a worker
     void apply_session();                  // settings that carry over, once the file plays
     void show_controls(wnk::ui::Ui &ui, bool focus_play);
-    void hide_controls(wnk::ui::Ui &ui);
+    void hide_controls(wnk::ui::Ui &ui, const char *why);  // `why` for the log
+    void apply_bar_look();
+    void apply_subtitle_look(wnk::ui::Ui &ui);  // look_ to the subtitles on screen (both paths)
+    void store_player_look();  // the bar's and the subtitles' look into the settings, if changed
     void ended(wnk::ui::Ui &ui);
     void remember_position();              // resume point and history, from the current playback
     void update_subtitles(float dt);             // hardware path: styled ASS, the picture's rectangle
@@ -169,6 +196,13 @@ class PlayerScreen : public wnk::ui::Screen {
     std::pair<int, int> subs_size_{0, 0};
     View *catcher_ = nullptr;   // takes focus while the controls are hidden (no visible ring)
     View *overlay_ = nullptr;
+    View *bar_ = nullptr;         // the floating control bar
+    View *titles_box_ = nullptr;  // the title line's background
+    int bar_opacity_ = 85, bar_margin_ = 56;
+    bool bar_dirty_ = false;      // changed since stored
+    SubtitleLook look_;
+    bool look_dirty_ = false;     // changed since stored
+    bool bar_preview_ = false;    // the bar shows behind the open panel (set_bar_preview)
     PlayerPanel *panel_ = nullptr;
     View *panel_opener_ = nullptr;  // focus returns here when the panel closes
     wnk::ui::Label *title_ = nullptr, *subtitle_ = nullptr;
@@ -209,6 +243,9 @@ class PlayerScreen : public wnk::ui::Screen {
     bool reported_ = false;
     int pending_panel_ = -1;
     int64_t start_at_ms_ = -1;
+    LeaveHook on_leave_;
+    std::string leave_notice_;  // after an error, for the TV's notification (with on_leave_)
+    ui::SplashCover *leave_cover_ = nullptr;  // shown when left with on_leave_, until the app quits
 };
 
 }  // namespace vplayer

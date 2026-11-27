@@ -6,6 +6,7 @@
 // "equalizer" or "": set the filters after that, and before play.
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 struct libvlc_media_player_t;
@@ -23,6 +24,13 @@ bool set_player_audio_filters(libvlc_media_player_t *mp, const std::string &filt
 // and the stream output (media options do not reach a sout's filters, whose parent is the player,
 // not the input). Created when the player lacks the variable. Before play.
 bool set_player_option(libvlc_media_player_t *mp, const char *name, float value);
+// An integer the same way: what the player makes later inherits it (its video output, the subpicture
+// unit, VLC's text renderer, which reads "freetype-color", "sub-text-scale"... for each new line:
+// libvlc/patches/vlc/0011). Any time.
+bool set_player_int(libvlc_media_player_t *mp, const char *name, int64_t value);
+// An integer on the player's video outputs ("sub-margin", "sub-position": libvlc/patches/vlc/0012),
+// which hold their own copy: it applies at once. How many outputs took it.
+int set_vout_int(libvlc_media_player_t *mp, const char *name, int64_t value);
 // An address (a callback) the same way: "vmem-sar" (libvlc/patches/vlc/0008), which the video
 // output calls with the source's sample aspect ratio.
 bool set_player_address(libvlc_media_player_t *mp, const char *name, void *value);

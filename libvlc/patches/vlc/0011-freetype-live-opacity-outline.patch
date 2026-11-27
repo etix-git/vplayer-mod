@@ -1,0 +1,28 @@
+diff --git a/modules/text_renderer/freetype/freetype.c b/modules/text_renderer/freetype/freetype.c
+index c30749c..26840a2 100644
+--- a/modules/text_renderer/freetype/freetype.c
++++ b/modules/text_renderer/freetype/freetype.c
+@@ -975,6 +975,11 @@ static void UpdateDefaultLiveStyles( filter_t *p_filter )
+     text_style_t *p_style = p_filter->p_sys->p_default_style;
+ 
+     p_style->i_font_color = var_InheritInteger( p_filter, "freetype-color" );
++    /* Pylon: the text's opacity and the outline's colour and opacity are live too (the player's
++     * subtitle look changes them while a file plays). */
++    p_style->i_font_alpha = var_InheritInteger( p_filter, "freetype-opacity" );
++    p_style->i_outline_alpha = var_InheritInteger( p_filter, "freetype-outline-opacity" );
++    p_style->i_outline_color = var_InheritInteger( p_filter, "freetype-outline-color" );
+ 
+     p_style->i_background_alpha = var_InheritInteger( p_filter, "freetype-background-opacity" );
+     p_style->i_background_color = var_InheritInteger( p_filter, "freetype-background-color" );
+@@ -1010,11 +1015,6 @@ static void FillDefaultStyles( filter_t *p_filter )
+ 
+     UpdateDefaultLiveStyles( p_filter );
+ 
+-    p_sys->p_default_style->i_font_alpha = var_InheritInteger( p_filter, "freetype-opacity" );
+-
+-    p_sys->p_default_style->i_outline_alpha = var_InheritInteger( p_filter, "freetype-outline-opacity" );
+-    p_sys->p_default_style->i_outline_color = var_InheritInteger( p_filter, "freetype-outline-color" );
+-
+     p_sys->p_default_style->i_shadow_alpha = var_InheritInteger( p_filter, "freetype-shadow-opacity" );
+     p_sys->p_default_style->i_shadow_color = var_InheritInteger( p_filter, "freetype-shadow-color" );
+ 

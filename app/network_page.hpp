@@ -27,8 +27,11 @@ class NetworkPage : public Page {
     void set_vlc(libvlc_instance_t *vlc);
     // "Open a network stream": an address, played at once and remembered.
     void open_url_dialog(wnk::ui::Ui &ui) { ask_url(ui); }
+    void apply_view_prefs(wnk::ui::Ui &ui) override;
 
  private:
+    void show_items();                 // the root or the folder, as tiles or rows
+    void apply_view(wnk::ui::Ui &ui);
     enum class Item : uint8_t { OpenUrl, AddServer, Saved, Found, Recent };
     struct RootItem {
         Item what;
@@ -65,11 +68,14 @@ class NetworkPage : public Page {
     std::string folder_;     // its folder shown; empty: the root list
     float poll_ = 0;
     bool want_focus_ = false;
+    SortMode sorted_ = SortMode::Name;  // the order entries_ is in
+    bool view_touched_ = false;
     wnk::ui::Row *crumbs_ = nullptr;
     wnk::ui::Label *count_ = nullptr;
     wnk::ui::Label *message_ = nullptr;
     wnk::ui::Label *hint_ = nullptr;
-    ui::MenuGrid *grid_ = nullptr;
+    ui::ViewControls *view_ctl_ = nullptr;
+    ui::ItemsView *items_ = nullptr;
 };
 
 }  // namespace vplayer

@@ -94,9 +94,6 @@ class VlcSource final : public wnk::media::MediaSource {
     bool has_closed_captions_708() const;
     void set_closed_captions(bool on);
 
-    // Every SubRip line as an ASS event too (Settings: a subtitle colour other than white).
-    void set_subrip_all_ass(bool on) { subrip_all_ass_.store(on); }
-
     std::string audio_path_text() const;  // "passthrough", "re-encoded to AC-3", "decoded to PCM"
     // How Dolby Vision is played ("Profile 8.1 (configuration record)"), empty when it is not.
     std::string dovi_text() const;
@@ -186,7 +183,6 @@ class VlcSource final : public wnk::media::MediaSource {
     std::atomic<double> speed_{1.0};
     std::atomic<int64_t> audio_delay_us_{0};
     std::atomic<bool> force_pcm_{false};
-    std::atomic<bool> subrip_all_ass_{false};
     AudioEffects effects_;  // set before open (controller threads read it in select)
     std::function<bool(const std::string &)> prefer_audio_;  // set before open
     bool probing_ = false;                   // probe_tracks() running (mu_)

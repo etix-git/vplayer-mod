@@ -5,7 +5,12 @@
 
 #include "history.hpp"
 
+#include <atomic>
+#include <chrono>
+#include <map>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 using namespace vplayer;
@@ -87,4 +92,60 @@ TEST("cap_and_json") {
     CHECK_EQ(back[3].length_ms, h[3].length_ms);
     CHECK(history_from_json("[{\"x\":1}, 5, {\"p\":\"/ok\"}]").size() == 1);
     CHECK(history_from_json("nope").empty());
+}
+
+namespace {
+// A store in memory, counting writes.
+class MemStore : public wnk::storage::KeyValueStore {
+ public:
+    MemStore() : KeyValueStore(wnk::storage::kDefaultMaxValueBytes) {}
+    std::map<std::string, std::string> data;
+    std::atomic<int> puts{0};
+    wnk::storage::Status get(std::string_view key, wnk::storage::Entry *out) override {
+        const auto it = data.find(std::string(key));
+        if (it == data.end()) return wnk::storage::Status::NotFound;
+        out->value = it->second;
+        out->revision = 1;
+        return wnk::storage::Status::Ok;
+    }
+    wnk::storage::PutResult put(std::string_view key, std::string_view value, uint64_t) override {
+        data[std::string(key)] = std::string(value);
+        ++puts;
+        return {wnk::storage::Status::Ok, 1};
+    }
+    wnk::storage::Status remove(std::string_view key, uint64_t) override {
+        data.erase(std::string(key));
+        return wnk::storage::Status::Ok;
+    }
+    const char *backend_name() const override { return "memory"; }
+};
+}  // namespace
+
+TEST("save_job") {
+    MemStore store;
+    PlayHistory h;
+    CHECK(!h.save_job());  // no store yet
+    h.adopt(&store, {entry("/usb/a.mkv", 600'000, 7'200'000)});  // adopting does not store
+
+    // A job stores the list as it was when taken.
+    auto first = h.save_job();
+    CHECK(static_cast<bool>(first));
+    first();
+    CHECK_EQ(store.puts.load(), 1);
+    CHECK_EQ(read_history(&store).size(), size_t{1});
+
+    // A newer change stores (on the pool); the older job run after it writes nothing.
+    wnk::async::WorkerPool pool(1);
+    h.record(entry("/usb/b.mkv", 900'000, 7'200'000), pool);
+    // (shutdown would drop it if still queued: what save_job is for) Wait for the save instead.
+    for (int i = 0; i < 400 && store.puts.load() < 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    pool.shutdown(std::chrono::milliseconds(2000));
+    CHECK_EQ(store.puts.load(), 2);
+    first();
+    CHECK_EQ(store.puts.load(), 2);
+    CHECK_EQ(read_history(&store).size(), size_t{2});
+
+    // A job of the same generation as the last save has nothing to add.
+    h.save_job()();
+    CHECK_EQ(store.puts.load(), 2);
 }

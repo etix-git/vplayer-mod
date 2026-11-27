@@ -303,6 +303,13 @@ Built and tested on the host only (the TV run comes later):
   with `libvlc_media_parse_network | libvlc_media_do_interact` gives the folder as sub-items. Sign-in
   comes through `libvlc_dialog_set_callbacks` and is shown with the kit's text fields; "remember"
   stores it in libVLC's keystore (file_keystore is in the build).
+- Dates for sorting network folders: VLC 3.0's directory accesses drop the modified time their
+  libraries hand them (libsmb2's `smb2_mtime`, libnfs's READDIRPLUS `mtime`, libssh2's attributes,
+  FTP's MLSD `modify` fact), and libVLC 3 has no call to read an item's info. Patch 0011 backports
+  VLC 4.0's `libvlc_media_get_filestat` (`".stat"` info: `mtime`, `size`) with
+  `vlc_readdir_helper_additem_ex` (VLC 4.0's additem with its created item); patch 0012 fills it in
+  smb2, nfs, sftp, ftp (MLSD only: NLST gives names) and filesystem. DLNA keeps `dc:date` (the Date
+  meta). On VLC 4 the app's call stays the same.
 - Resume points and history: one JSON list in the kit's key/value store (DB8 on the TV, which needs
   `database.operation`), read on the engine's worker at start, written on workers with a generation
   check so an older save never overwrites a newer one.

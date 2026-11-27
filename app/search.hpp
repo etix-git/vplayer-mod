@@ -24,8 +24,10 @@ class SearchScreen : public wnk::ui::Screen {
  public:
     explicit SearchScreen(Services &services);
     void on_show(wnk::ui::Ui &ui) override;
+    bool on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) override;
 
  private:
+    void show_results(wnk::ui::Ui &ui);  // results_ in the chosen order, as tiles or rows
     void index();
     void refresh(wnk::ui::Ui &ui);
     void activate(wnk::ui::Ui &ui, size_t i);
@@ -37,9 +39,11 @@ class SearchScreen : public wnk::ui::Screen {
     bool indexed_ = false;
     std::string query_;
     wnk::ui::TextField *field_ = nullptr;
+    std::vector<wnk::platform::FileEntry> matched_;  // results_ in the matcher's order (best match)
     wnk::ui::Label *count_ = nullptr;
     wnk::ui::Label *message_ = nullptr;
-    wnk::ui::CollectionView *grid_ = nullptr;
+    ui::ViewControls *view_ctl_ = nullptr;
+    ui::ItemsView *items_ = nullptr;
 };
 
 }  // namespace vplayer

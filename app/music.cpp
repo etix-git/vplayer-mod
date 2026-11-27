@@ -66,6 +66,7 @@ std::vector<Album> build_albums(const std::vector<wnk::platform::FileEntry> &fil
         std::sort(a.tracks.begin(), a.tracks.end(), [](const auto &x, const auto &y) {
             return wnk::platform::natural_less(x.name, y.name);
         });
+        for (const auto &t : a.tracks) a.newest_s = std::max(a.newest_s, t.modified_s);
         out.push_back(std::move(a));
     }
     std::sort(out.begin(), out.end(), [](const Album &x, const Album &y) {

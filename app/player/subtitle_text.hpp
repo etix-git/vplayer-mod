@@ -16,6 +16,8 @@
 // subtitle decoder does by default. Everything here is pure: no libVLC, testable on the host.
 #pragma once
 
+#include "subtitle_look.hpp"
+
 #include "wnk/media/media.hpp"
 
 #include <cstddef>
@@ -31,21 +33,27 @@ wnk::media::SubtitleKind subtitle_kind(uint32_t vlc_fourcc);
 
 // One packet → a cue of `track` from `start_us`, lasting `length_us` (0: until the next cue).
 // nullptr if the codec is not a text one this file handles or the packet is malformed. An empty
-// payload gives an empty cue, which clears the track.
-// `subrip_all_ass`: SubRip lines all get ASS events (a text colour other than white).
+// payload gives an empty cue, which clears the track. Every line also comes as an ASS event, drawn
+// by libass with subtitle_ass_header() (the viewer's look); the plain text is the fallback.
 std::shared_ptr<const wnk::media::SubtitleCue> text_subtitle_cue(uint32_t vlc_fourcc, const uint8_t *data, size_t size,
                                                                  const char *encoding, int track, int64_t start_us,
-                                                                 int64_t length_us, bool subrip_all_ass = false);
+                                                                 int64_t length_us);
 
-// SubRip lines with ASS override tags ({\an8} to place them at the top, colours...) are also given as
-// an ASS event, drawn by libass with this script header (styled as the plain text is); lines
-// without tags stay plain text. Empty when the line has no override tag.
-// `yellow`: the text colour (Settings), else white.
-// `margin`: the bottom margin, a fraction of the height (larger while the control bar shows).
-std::string subrip_ass_header(float scale = 0.055f, bool box = false, bool yellow = false, float margin = 0.07f);
-// `always`: also lines without tags (to draw every line in the header's colour). `read_order`: unique
-// per event of a track (libass drops a packet whose ReadOrder it has seen).
+// The script header text subtitles without one of their own are drawn with (all but styled ASS):
+// one "Default" style from the viewer's look. `room`: what the player's controls take at that edge
+// while they show, a fraction of the height (the bar under Bottom, the title line over Top); the
+// distance from the edge is at least that.
+std::string subtitle_ass_header(const SubtitleLook &look = {}, float room = 0);
+// A SubRip line as an ASS event: its tags (<i>, <font color>) as overrides, its own {\an8}... kept.
+// `always`: also lines without tags (empty otherwise). `read_order`: unique per event of a track
+// (libass drops a packet whose ReadOrder it has seen).
 std::string subrip_ass_event(const std::string &utf8_text, bool always = false, int read_order = 0);
+// A line of plain text (teletext, captions, MP4 text, WebVTT) as an ASS event: braces escaped, line
+// breaks as \N.
+std::string plain_ass_event(const std::string &utf8_text, int read_order);
+// `cue` with an ASS event made from its plain text when it has text and no event (teletext and
+// captions come as plain text); anything else as it is.
+std::shared_ptr<const wnk::media::SubtitleCue> with_ass_event(std::shared_ptr<const wnk::media::SubtitleCue> cue);
 
 // Helpers, exposed for tests.
 std::string subtitle_utf8(const std::string &text, const char *encoding);  // valid UTF-8 out

@@ -88,6 +88,7 @@ class MainScreen : public Screen {
     MainScreen(vplayer::Services &services, std::function<void(Ui &)> on_settings, std::function<void(Ui &)> on_search)
         : Screen("main"), s_(services), open_search_(std::move(on_search)) {
         auto &col = add<Column>(40);
+        col_ = &col;
         col.set_padding(Insets{vui::metric::screen_x, vui::metric::screen_y, vui::metric::screen_x, vui::metric::screen_y});
 
         // ---- top bar ----
@@ -131,9 +132,50 @@ class MainScreen : public Screen {
         playlists_ = &stack.add<vplayer::PlaylistsPage>(s_);
         pages_[static_cast<size_t>(Tab::Playlists)] = playlists_;
         for (size_t i = 0; i < pages_.size(); ++i) pages_[i]->set_visible(i == 0);
+
+        // Over everything: a black screen while a player another app started is on its way.
+        cover_ = &add<vui::SplashCover>();
+        cover_->set_visible(false);
     }
 
     vplayer::NetworkPage &network() { return *network_; }
+
+    // A {"play": ...} launch: a black screen instead of the home screen until the player opens (this is
+    // the first screen, so it shows from the first frame, when the TV's splash goes). Back on it runs
+    // `on_back`.
+    void cover(Ui &ui, std::function<void(Ui &)> on_back) {
+        col_->set_visible(false);  // its views unfocusable meanwhile
+        cover_->on_back = std::move(on_back);
+        cover_->set_visible(true);
+        ui.focus(cover_);
+    }
+    bool covered() const { return cover_->visible(); }
+    // The home screen back, for when the player is pushed right after (`player_next`: the focus goes
+    // to the current page once this screen shows again) or at once (no player came).
+    void uncover(Ui &ui, bool player_next) {
+        if (!covered()) return;
+        cover_->set_visible(false);
+        cover_->on_back = nullptr;
+        col_->set_visible(true);
+        if (player_next) {
+            refocus_ = true;
+        } else {
+            focus_page(ui);
+        }
+    }
+
+    void on_show(Ui &ui) override {
+        Screen::on_show(ui);
+        if (refocus_) {
+            refocus_ = false;
+            focus_page(ui);
+        }
+    }
+
+    // The settings arrived (after the pages were made): each page's remembered view.
+    void apply_view_prefs(Ui &ui) {
+        for (auto *p : pages_) p->apply_view_prefs(ui);
+    }
     vplayer::PlaylistsPage &playlists() { return *playlists_; }
 
     // Shows a tab's page (and selects the tab) without moving focus.
@@ -182,6 +224,9 @@ class MainScreen : public Screen {
 
  private:
     vplayer::Services &s_;
+    Column *col_ = nullptr;
+    vui::SplashCover *cover_ = nullptr;
+    bool refocus_ = false;
     vui::PillTabs *tabs_ = nullptr;
     std::array<vplayer::Page *, static_cast<size_t>(Tab::Count)> pages_{};
     vplayer::BrowsePage *browse_ = nullptr;
@@ -200,6 +245,16 @@ class App : public wnk::app::Delegate {
         services_.ctx = &ctx;
         services_.history = &history_;
         services_.settings = &settings_;
+        services_.update_settings = [this](const std::function<void(vplayer::AppSettings &)> &change) {
+            change(settings_);
+            // Before the stored settings are read, saving would overwrite them with the defaults:
+            // the change is applied to them once they arrive.
+            if (!settings_loaded_) {
+                early_changes_.push_back(change);
+                return;
+            }
+            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+        };
         services_.my_playlists = &my_playlists_;
         services_.set_subtitles_account = [this](const vplayer::opensubs::Account &a) {
             use_subtitles_account(a);
@@ -276,6 +331,13 @@ class App : public wnk::app::Delegate {
                 my_playlists_ = std::move(r.my_playlists);
                 use_subtitles_account(r.subtitles_account);
                 settings_ = r.settings;
+                settings_loaded_ = true;
+                if (!early_changes_.empty()) {
+                    for (const auto &c : early_changes_) c(settings_);
+                    early_changes_.clear();
+                    vplayer::save_settings(ctx.store(), settings_, ctx.pool());
+                }
+                main_->apply_view_prefs(ctx.ui());
                 history_.set_resume(settings_.resume);
                 if (settings_.software_only && decoder_ == "auto") decoder_ = "software";
                 hw_ = r.hw;
@@ -299,7 +361,11 @@ class App : public wnk::app::Delegate {
                 if (pending_play_) {  // a {"play": ...} launch waited for the engine
                     auto e = *pending_play_;
                     pending_play_.reset();
-                    play(ctx.ui(), e);
+                    play(ctx.ui(), e, vplayer::PlayOrigin::Launch);
+                }
+                if (main_->covered()) {  // no player came after all: the home screen, with play()'s toast
+                    main_->uncover(ctx.ui(), false);
+                    WNK_LOGI(kCat, "launch cover lifted: no player");
                 }
             });
         WNK_LOGI(kCat, "started");
@@ -352,14 +418,9 @@ class App : public wnk::app::Delegate {
         }
         if (engine_) {
             WNK_LOGI(kCat, "engine: software (libVLC) for %s", e.name.c_str());
-            // Settings → subtitle size and box, as VLC's text renderer options for this file (its
-            // relative size divides the picture height: 12 is the engine's normal).
-            static const int rel[] = {16, 12, 9, 7};
-            auto options = base;
-            options.push_back(":freetype-rel-fontsize=" + std::to_string(rel[std::clamp(settings_.subtitle_size, 0, 3)]));
-            if (settings_.subtitle_box) options.push_back(":freetype-background-opacity=160");
-            if (settings_.subtitle_colour == 1) options.push_back(":freetype-color=16776960");  // 0xFFFF00
-            return vplayer::open_vlc_playback(engine_->instance(), e.path, options, effects);
+            // The subtitles' look is the player's, not this file's (VLC's text renderer does not see
+            // a media's options): the player screen sets it on the playback (set_subtitle_look).
+            return vplayer::open_vlc_playback(engine_->instance(), e.path, base, effects);
         }
         if (vlc_info_ && !vlc_info_->available) return vplayer::open_demo_playback();
         return nullptr;
@@ -367,7 +428,7 @@ class App : public wnk::app::Delegate {
 
     // Opens the player on `e`, with the playable files of its folder as the queue (previous/next,
     // play the next file automatically).
-    void play(Ui &ui, const wnk::platform::FileEntry &e) {
+    void play(Ui &ui, const wnk::platform::FileEntry &e, vplayer::PlayOrigin origin = vplayer::PlayOrigin::Ui) {
         WNK_LOGI(kCat, "play: %s", vplayer::loggable(e.path).c_str());
         if (!engine_ && !vlc_info_) {
             ui.toast("The player is still starting. Try again in a moment.");
@@ -390,27 +451,68 @@ class App : public wnk::app::Delegate {
             queue.assign(1, e);
             index = 0;
         }
-        open_player(ui, std::move(queue), index);
+        open_player(ui, std::move(queue), index, origin);
     }
 
-    void open_player(Ui &ui, std::vector<wnk::platform::FileEntry> queue, size_t index) {
+    void open_player(Ui &ui, std::vector<wnk::platform::FileEntry> queue, size_t index,
+                     vplayer::PlayOrigin origin = vplayer::PlayOrigin::Ui) {
         if (queue.empty()) return;
         if (!engine_ && !vlc_info_) {
             ui.toast("The player is still starting. Try again in a moment.");
             return;
         }
-        // A player already open (a relaunch with "play", or a file opened from elsewhere) is replaced.
-        if (auto *open_player = dynamic_cast<vplayer::PlayerScreen *>(nav_->top())) open_player->close(ui);
+        // A player already open (a relaunch with "play", or a file opened from elsewhere) is replaced:
+        // closed as a plain player, so one another app started does not quit the app on its way out.
+        if (auto *open_player = dynamic_cast<vplayer::PlayerScreen *>(nav_->top())) {
+            open_player->set_on_leave(nullptr);
+            open_player->close(ui);
+        }
         auto player = std::make_unique<vplayer::PlayerScreen>(
             services_, *nav_, [this](const wnk::platform::FileEntry &f, bool sw, const vplayer::AudioEffects &fx) {
                 return open_playback(f, sw, fx);
             }, std::move(queue),
             index);
+        // Started by another app ({"play": ...}): leaving the player quits, and webOS shows that app
+        // again ("onClose": "back" keeps Pylon open instead).
+        if (origin == vplayer::PlayOrigin::Launch && launch_exit_) {
+            player->set_on_leave([this](Ui &, std::function<void()> release, const std::string &notice) {
+                quit_after_player(std::move(release), notice);
+            });
+        }
         if (pending_panel_ >= 0) player->open_panel_when_playing(pending_panel_);
         if (pending_at_ms_ >= 0) player->start_at(pending_at_ms_);
         pending_panel_ = -1;
         pending_at_ms_ = -1;
+        // The black screen of a {"play": ...} launch goes as the player comes: the push hides the home
+        // screen in the same frame, so it is never drawn.
+        if (main_->covered()) {
+            main_->uncover(ui, true);
+            WNK_LOGI(kCat, "launch cover lifted: player");
+        }
         nav_->push(ui, std::move(player));
+    }
+
+    // A player another app started was left: release the playback, then store the history (both on
+    // one worker, in that order: on_stop destroys libVLC, and the pool drops queued work when the app
+    // shuts down), show `notice` as the TV's own notification, and quit once all of it is done.
+    void quit_after_player(std::function<void()> release, const std::string &notice) {
+        auto &ctx = *services_.ctx;
+        auto pending = std::make_shared<int>(notice.empty() ? 1 : 2);
+        auto done = [&ctx, pending] {
+            if (--*pending > 0) return;
+            WNK_LOGI(kCat, "player closed (launched by another app): quitting");
+            ctx.quit("closed after a direct launch");
+        };
+        if (!notice.empty()) ctx.system_toast(notice, [done](bool) { done(); });
+        auto save = history_.save_job();
+        wnk::async::run_then_post<bool>(
+            ctx.pool(), ctx.dispatcher(), lifetime_.weak(), wnk::async::CancellationToken{},
+            [release = std::move(release), save = std::move(save)](const wnk::async::CancellationToken &) {
+                release();
+                if (save) save();
+                return true;
+            },
+            [done](bool) { done(); });
     }
 
     // Launch parameters (SAM's JSON): {"browse": "/tmp/usb/sda/sda1/Movies"} opens Browse there.
@@ -442,23 +544,45 @@ class App : public wnk::app::Delegate {
         }
         // {"settings": true}: open Settings (for checking it on a TV without a remote).
         if (auto it = j.find("settings"); it != j.end() && it->is_boolean() && it->get<bool>()) show_settings(ctx.ui());
-        // {"panel": "audio" | "subtitles" | "video" | "playback" | "info"}: open the player's panel on
-        // that tab once the file plays (with "play"; for checking the panel on a TV without a remote).
+        // {"panel": "audio" | "subtitles" | "video" | "playback" | "info" | "player"}: open the player's
+        // panel on that tab once the file plays (with "play"; for checking the panel on a TV without a
+        // remote).
         if (auto it = j.find("panel"); it != j.end() && it->is_string()) {
             const std::string t = it->get<std::string>();
-            const char *tabs[] = {"audio", "subtitles", "video", "playback", "info"};
-            for (int i = 0; i < 5; ++i)
+            const char *tabs[] = {"audio", "subtitles", "video", "playback", "info", "player"};
+            for (int i = 0; i < 6; ++i)
                 if (t == tabs[i]) pending_panel_ = i;
         }
         if (auto it = j.find("play"); it != j.end() && it->is_string()) {
-            // {"play": "/tmp/usb/sda/sda1/Film.mkv"}: straight into the player (also for testing).
+            // {"play": "/tmp/usb/sda/sda1/Film.mkv"}: straight into the player. Another app started
+            // it (Lampa's plugin): leaving the player quits Pylon, back to that app, unless
+            // {"onClose": "back"} asks to stay in Pylon (tests, callers that want that).
+            launch_exit_ = true;
+            if (auto oc = j.find("onClose"); oc != j.end() && oc->is_string()) launch_exit_ = oc->get<std::string>() != "back";
             wnk::platform::FileEntry e;
             e.path = it->get<std::string>();
-            e.name = e.path.substr(e.path.rfind('/') + 1);
+            // A URL's name: its last path segment, decoded, without the query (TorrServer's
+            // "/stream/%D0%92...mkv?link=...&play"); a local path's file name as it is.
+            e.name = e.path.find("://") != std::string::npos ? vplayer::mrl_display_name(e.path)
+                                                              : e.path.substr(e.path.rfind('/') + 1);
+            // {"title": "..."}: the caller's name for it (Lampa knows the film's), shown instead.
+            if (auto t = j.find("title"); t != j.end() && t->is_string() && !t->get<std::string>().empty())
+                e.name = t->get<std::string>();
             if (vlc_info_) {
-                play(ctx.ui(), e);  // the engine is up (a relaunch)
+                play(ctx.ui(), e, vplayer::PlayOrigin::Launch);  // the engine is up (a relaunch)
             } else {
                 pending_play_ = e;  // played when the engine reports
+                // Meanwhile a black screen, not the home screen. Back on it: back to the app that
+                // started Pylon (or, with "onClose": "back", to the home screen), without the file.
+                main_->cover(ctx.ui(), [this, &ctx](Ui &ui) {
+                    pending_play_.reset();
+                    if (launch_exit_) {
+                        WNK_LOGI(kCat, "Back before the player opened: quitting");
+                        ctx.quit("Back before the player opened");
+                    } else {
+                        main_->uncover(ui, false);
+                    }
+                });
             }
         }
         if (auto it = j.find("browse"); it != j.end() && it->is_string()) {
@@ -569,25 +693,13 @@ class App : public wnk::app::Delegate {
             vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
         });
         section("SUBTITLES");
-        const std::vector<std::string> sizes = {"Small", "Normal", "Large", "Huge"};
-        body.add<wnk::ui::Choice>("Subtitle size", sizes, settings_.subtitle_size, [this](Ui &, int i) {
-            settings_.subtitle_size = i;
-            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
-        });
-        body.add<wnk::ui::Toggle>("Subtitles on a dark box", settings_.subtitle_box, [this](Ui &, bool on) {
-            settings_.subtitle_box = on;
-            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
-        });
-        body.add<wnk::ui::Choice>("Subtitle colour", std::vector<std::string>{"White", "Yellow"}, settings_.subtitle_colour,
-                                       [this](Ui &, int i) {
-                                           settings_.subtitle_colour = i;
-                                           vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
-                                       });
-        // Subtitle downloads: the viewer's own OpenSubtitles account and API key.
+        // Subtitle downloads: the viewer's own OpenSubtitles account and API key. How subtitles look
+        // is set in the player, where the change shows on the picture.
         body.add<wnk::ui::ValueRow>("Subtitle downloads",
                                          services_.subtitles_account.configured() ? "OpenSubtitles · " + services_.subtitles_account.username
                                                                                    : "Not set up",
-                                         [this](Ui &u) { set_up_subtitles(u); });
+                                         [this](Ui &u) { set_up_subtitles(u); })
+            .set_description("Size, colour, outline and position: in the player, its panel's Player tab");
         section("AUDIO AND LANGUAGES");
         body.add<wnk::ui::Choice>("Audio to the TV",
                                        std::vector<std::string>{"Automatic (as it is, or AC-3)", "Always decoded (PCM)"},
@@ -646,11 +758,14 @@ class App : public wnk::app::Delegate {
     std::unique_ptr<vplayer::Thumbnails> thumbnails_;
     vplayer::PlayHistory history_;
     vplayer::AppSettings settings_;
+    bool settings_loaded_ = false;
+    std::vector<std::function<void(vplayer::AppSettings &)>> early_changes_;  // made before they were read
     std::vector<vplayer::MyPlaylist> my_playlists_;
     std::optional<vplayer::VlcInfo> vlc_info_;
     std::optional<wnk::platform::FileEntry> pending_play_;
     std::vector<std::string> vlc_options_;
     int pending_panel_ = -1;
+    bool launch_exit_ = true;  // a player started by launch parameters quits the app when left
     vplayer::HwOptions hw_;
     bool hw_available_ = false;
     std::string decoder_ = "auto";

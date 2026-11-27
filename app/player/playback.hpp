@@ -13,6 +13,8 @@
 // decoder thread.
 #pragma once
 
+#include "subtitle_look.hpp"
+
 #include "wnk/media/media.hpp"
 
 #include <array>
@@ -194,14 +196,16 @@ class Playback {
         (void)crop;
         return false;
     }
-    // How text subtitles should look (Settings): height as a fraction of the picture, on a box, yellow.
-    virtual void set_subtitle_look(float scale, bool box, bool yellow) {
-        (void)scale;
-        (void)box;
-        (void)yellow;
+    // How text subtitles look (the panel's Player tab), at once. True when subtitle_ass_header()
+    // changed with it (the app draws the subtitles: its libass track is made again); the software
+    // path applies it in VLC (a new line shows it; position and distance at once).
+    virtual bool set_subtitle_look(const SubtitleLook &look) {
+        (void)look;
+        return false;
     }
-    // The bottom margin of subtitles whose look the app makes (SubRip through libass), a fraction of
-    // the height. True when subtitle_ass_header() changes with it (styled ASS keeps its own margins).
+    // The room the player's controls take at the subtitles' edge while they show, a fraction of the
+    // height (0 when hidden): text subtitles in the viewer's look keep at least that far from it.
+    // True when subtitle_ass_header() changes with it (styled ASS keeps its own margins).
     virtual bool set_subtitle_lift(float fraction) {
         (void)fraction;
         return false;

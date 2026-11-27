@@ -17,7 +17,7 @@ endif ()
 # set(WNK_FFMPEG ON)  # media playback: see the kit's docs/AGENT-APP-GUIDE.md, "Media playback"
 include("${_kit}/cmake/WnkApp.cmake")
 
-add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cpp network.cpp network_page.cpp vlc_dialogs.cpp history.cpp app_settings.cpp playlist.cpp playlists_page.cpp music.cpp music_page.cpp search.cpp thumbnails.cpp opensubtitles.cpp
+add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cpp network.cpp network_page.cpp vlc_dialogs.cpp history.cpp app_settings.cpp subtitle_look.cpp playlist.cpp playlists_page.cpp music.cpp music_page.cpp search.cpp thumbnails.cpp opensubtitles.cpp
         player/frame_sink.cpp player/vlc_playback.cpp player/vlc_vars.cpp player/demo_playback.cpp player/video_view.cpp
         player/player_screen.cpp player/vlc_source.cpp player/hw_playback.cpp player/subtitle_text.cpp
         player/subtitle_bitmap.cpp player/dovi_detect.cpp
@@ -55,32 +55,115 @@ endif ()
 # executable, on the host and in the ipk.
 set(VPLAYER_FONT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts")
 set(VPLAYER_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons")
+set(VPLAYER_SPLASH "${CMAKE_CURRENT_SOURCE_DIR}/splash.png")
 add_custom_command(TARGET vplayer POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${VPLAYER_FONT_DIR}" "$<TARGET_FILE_DIR:vplayer>/fonts"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${VPLAYER_ICON_DIR}" "$<TARGET_FILE_DIR:vplayer>/icons"
         VERBATIM)
 
+set(VPLAYER_APPID com.sostk.vplayer)
+set(VPLAYER_TITLE "Pylon")
+set(VPLAYER_VERSION 0.1.0)
+set(VPLAYER_VENDOR "sostk")
+set(VPLAYER_ICON_COLOR "#e85d04")
+set(VPLAYER_PERMISSIONS database.operation securitykey.operation)
+
+# The launch splash (tools/make-icons.py): black, the logo in the middle. The app does not draw it: while a
+# player another app started opens and after it closes, it shows a plain black screen (ui/theme.hpp
+# SplashCover). The kit's wnk_add_webos_package has no splash option: this appinfo.json is
+# the kit's (cmake/appinfo.json.in, same fields) plus "splashBackground", and goes in as an EXTRA_FILE,
+# which the kit stages after its own appinfo.json, so it replaces that. Check both when KIT_REF moves.
+list(TRANSFORM VPLAYER_PERMISSIONS PREPEND "\"" OUTPUT_VARIABLE _vplayer_perms)
+list(TRANSFORM _vplayer_perms APPEND "\"")
+list(JOIN _vplayer_perms ", " _vplayer_perms)
+set(VPLAYER_APPINFO "${CMAKE_CURRENT_BINARY_DIR}/appinfo/appinfo.json")
+file(GENERATE OUTPUT "${VPLAYER_APPINFO}" CONTENT "{
+    \"id\": \"${VPLAYER_APPID}\",
+    \"version\": \"${VPLAYER_VERSION}\",
+    \"vendor\": \"${VPLAYER_VENDOR}\",
+    \"type\": \"native\",
+    \"main\": \"$<TARGET_FILE_NAME:vplayer>\",
+    \"title\": \"${VPLAYER_TITLE}\",
+    \"icon\": \"icon.png\",
+    \"largeIcon\": \"largeIcon.png\",
+    \"iconColor\": \"${VPLAYER_ICON_COLOR}\",
+    \"splashBackground\": \"splash.png\",
+    \"requiredPermissions\": [${_vplayer_perms}]
+}
+")
+
 wnk_add_webos_package(
         TARGET vplayer
-        APPID com.sostk.vplayer
-        TITLE "Pylon"
-        VERSION 0.1.0
-        VENDOR "sostk"
+        APPID ${VPLAYER_APPID}
+        TITLE "${VPLAYER_TITLE}"
+        VERSION ${VPLAYER_VERSION}
+        VENDOR "${VPLAYER_VENDOR}"
         ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.png"
         LARGE_ICON "${CMAKE_CURRENT_SOURCE_DIR}/largeIcon.png"
-        ICON_COLOR "#e85d04"
+        ICON_COLOR "${VPLAYER_ICON_COLOR}"
         EXPECTED_NEEDED "${CMAKE_CURRENT_SOURCE_DIR}/expected-needed.txt"
-        REQUIRED_PERMISSIONS database.operation securitykey.operation
+        REQUIRED_PERMISSIONS ${VPLAYER_PERMISSIONS}
+        EXTRA_FILES "${VPLAYER_SPLASH}" "${VPLAYER_APPINFO}"
         EXTRA_DIRS "${VPLAYER_FONT_DIR}" "${VPLAYER_ICON_DIR}" ${VPLAYER_LIBVLC_PACKAGE_DIRS})
 
-# Host: the player opens (demo engine), shows its first frame and closes with Back.
+# Host: the player opens (demo engine), shows its first frame and closes with Back: the first hides the
+# controls, the second leaves ("onClose": "back": back to Pylon's screens, not out of the app as after
+# another app's launch), and two more at the home screen quit.
 wnk_add_app_test(NAME e2e.vplayer.player_opens TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"onClose\":\"back\"}"
+        KEYS "wait@1500,Escape,wait@300,Escape,wait@300,Escape,Escape" PASS "first frame shown")
+# A player started by launch parameters (another app, as Lampa's plugin does): Back (the second: the
+# first hides the controls) quits the app, after the playback is released and the history stored.
+wnk_add_app_test(NAME e2e.vplayer.launch_back_quits TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\"}"
-        KEYS "wait@1500,Escape,wait@300,Escape,Escape" PASS "first frame shown")
+        KEYS "wait@1500,Escape,wait@300,Escape,wait@1500" PASS "player closed .launched by another app.: quitting")
+# The first Back with the controls showing only hides them: the player stays.
+wnk_add_app_test(NAME e2e.vplayer.back_hides_controls TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\"}"
+        KEYS "wait@1500,Escape,wait@300" PASS "player controls hidden by Back" FAIL "player closed")
+# Such a launch shows a black screen, not Pylon's home, until the player opens.
+wnk_add_app_test(NAME e2e.vplayer.launch_cover TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"onClose\":\"back\"}"
+        KEYS "wait@1500" PASS "launch cover lifted: player")
+# The controls: Up from the play button goes to the seek bar, Up again hides them.
+wnk_add_app_test(NAME e2e.vplayer.player_up_hides TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"onClose\":\"back\"}"
+        KEYS "wait@1500,Up,Up,wait@300" PASS "player controls hidden by Up")
+# The panel's Player tab (the control bar's look) opens by launch parameter.
+wnk_add_app_test(NAME e2e.vplayer.panel_player_tab TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
+        KEYS "wait@3000" PASS "panel tab player")
+# The subtitles' look on that tab: Down past the bar's two rows and Size to Colour, Right picks the next
+# colour (White → Silver), applied to the playing file at once.
+wnk_add_app_test(NAME e2e.vplayer.subtitle_look TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
+        KEYS "wait@3000,Down,Down,Down,Right,wait@300" PASS "subtitle look: colour C0C0C0")
+# The bar behind that tab shows for its own rows and fades out on the subtitles' (Down twice: Distance,
+# then Size), to come back on them (Up: Distance again).
+wnk_add_app_test(NAME e2e.vplayer.bar_preview_fades TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
+        KEYS "wait@3000,Down,Down,wait@500,Up,wait@500"
+        PASS "control bar behind the panel: hidden[^~]*control bar behind the panel: shown")
+# Only the bar's rows show it: Up from Opacity to the tabs fades it out.
+wnk_add_app_test(NAME e2e.vplayer.bar_preview_not_on_tabs TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
+        KEYS "wait@3000,Up,wait@500"
+        PASS "control bar behind the panel: shown[^~]*control bar behind the panel: hidden")
+# Browse: Green switches the folder to the list view, Yellow sorts it newest first.
+wnk_add_app_test(NAME e2e.vplayer.browse_view_sort TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"browse\":\"${CMAKE_CURRENT_SOURCE_DIR}/assets/icons\"}"
+        KEYS "wait@1500,F2,wait@200,F3,wait@300" PASS "browse view list sort newest")
+# It starts from the stored defaults (grid, by name): the views a previous run stored are removed first.
+if (WNK_HOST)
+    add_test(NAME e2e.vplayer.browse_view_sort.reset
+            COMMAND "${CMAKE_COMMAND}" -E rm -rf "${CMAKE_CURRENT_BINARY_DIR}/test-data/e2e.vplayer.browse_view_sort")
+    set_tests_properties(e2e.vplayer.browse_view_sort.reset PROPERTIES FIXTURES_SETUP vplayer_browse_fresh)
+    set_tests_properties(e2e.vplayer.browse_view_sort PROPERTIES FIXTURES_REQUIRED vplayer_browse_fresh)
+endif ()
 
 # Host unit tests (the kit's tiny harness): pure parts of the player.
 if (NOT WNK_WEBOS)
-    add_executable(test_subtitle_text tests/test_subtitle_text.cpp player/subtitle_text.cpp)
+    add_executable(test_subtitle_text tests/test_subtitle_text.cpp player/subtitle_text.cpp subtitle_look.cpp)
     target_include_directories(test_subtitle_text PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_subtitle_text PRIVATE wnk_media wnk_media_ui)
     target_compile_definitions(test_subtitle_text PRIVATE VPLAYER_TEST_FONT="${VPLAYER_FONT_DIR}/Inter-SemiBold.ttf")
@@ -122,12 +205,12 @@ if (NOT WNK_WEBOS)
     target_link_libraries(test_library PRIVATE wnk_platform wnk_media)  # wnk_media: player/playback.hpp
     add_test(NAME unit.vplayer.library COMMAND test_library)
     # search.cpp's matcher only; the screen needs the whole app.
-    add_executable(test_search tests/test_search.cpp search.cpp library.cpp network.cpp history.cpp app_settings.cpp ui/theme.cpp)
+    add_executable(test_search tests/test_search.cpp search.cpp library.cpp network.cpp history.cpp app_settings.cpp subtitle_look.cpp ui/theme.cpp)
     target_include_directories(test_search PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_search SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_search PRIVATE wnk_app wnk_media)
     add_test(NAME unit.vplayer.search COMMAND test_search)
-    add_executable(test_settings tests/test_settings.cpp app_settings.cpp)
+    add_executable(test_settings tests/test_settings.cpp app_settings.cpp subtitle_look.cpp)
     target_include_directories(test_settings PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_settings SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_settings PRIVATE wnk_app wnk_media)

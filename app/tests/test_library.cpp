@@ -6,6 +6,10 @@
 #include "library.hpp"
 #include "player/playback.hpp"
 
+#include <ctime>
+#include <string>
+#include <vector>
+
 using namespace vplayer;
 
 TEST("parse_clock") {
@@ -72,4 +76,60 @@ TEST("audio effects: the filters they need") {
     vplayer::AudioEffects other = fx;
     other.pitch = 2;
     CHECK(other != fx);
+}
+
+namespace {
+wnk::platform::FileEntry entry(const std::string &name, wnk::platform::FileKind kind, int64_t modified_s) {
+    wnk::platform::FileEntry e;
+    e.name = name;
+    e.path = "/usb/" + name;
+    e.kind = kind;
+    e.modified_s = modified_s;
+    return e;
+}
+
+std::string names(const std::vector<wnk::platform::FileEntry> &v) {
+    std::string out;
+    for (const auto &e : v) out += (out.empty() ? "" : ",") + e.name;
+    return out;
+}
+}  // namespace
+
+TEST("sort_files") {
+    using wnk::platform::FileKind;
+    const std::vector<wnk::platform::FileEntry> base = {
+        entry("b.mkv", FileKind::Video, 300),   entry("Film 10.mkv", FileKind::Video, 100),
+        entry("Zeta", FileKind::Folder, 900),   entry("Film 2.mkv", FileKind::Video, 100),
+        entry("Alpha", FileKind::Folder, 50),   entry("undated.mkv", FileKind::Video, 0),
+        entry("a.mkv", FileKind::Video, 500),
+    };
+    auto v = base;
+    sort_files(&v, SortMode::Name);  // folders first, natural order
+    CHECK_EQ(names(v), std::string("Alpha,Zeta,a.mkv,b.mkv,Film 2.mkv,Film 10.mkv,undated.mkv"));
+    v = base;
+    sort_files(&v, SortMode::Newest);  // folders by date too, ties by name, undated last
+    CHECK_EQ(names(v), std::string("Zeta,Alpha,a.mkv,b.mkv,Film 2.mkv,Film 10.mkv,undated.mkv"));
+    v = base;
+    sort_files(&v, SortMode::Oldest);
+    CHECK_EQ(names(v), std::string("Alpha,Zeta,Film 2.mkv,Film 10.mkv,b.mkv,a.mkv,undated.mkv"));
+    CHECK(has_dates(base));
+    CHECK(has_dates({entry("Folder", FileKind::Folder, 900), entry("x.mkv", FileKind::Video, 0)}));  // folders count
+    CHECK(!has_dates({entry("Folder", FileKind::Folder, 0), entry("x.mkv", FileKind::Video, 0)}));
+    CHECK(!has_dates({}));
+}
+
+TEST("date_text") {
+    // Noon local time on 12 March 2026, as the reference "now".
+    std::tm t{};
+    t.tm_year = 2026 - 1900;
+    t.tm_mon = 2;
+    t.tm_mday = 12;
+    t.tm_hour = 12;
+    t.tm_isdst = -1;
+    const int64_t now = static_cast<int64_t>(std::mktime(&t));
+    CHECK_EQ(date_text(now - 3600, now), std::string("Today"));
+    CHECK_EQ(date_text(now - 86400, now), std::string("Yesterday"));
+    CHECK_EQ(date_text(now - 3 * 86400, now), std::string("9 Mar 2026"));
+    CHECK_EQ(date_text(now - 400 * 86400, now).substr(date_text(now - 400 * 86400, now).size() - 4), std::string("2025"));
+    CHECK(date_text(0, now).empty());
 }

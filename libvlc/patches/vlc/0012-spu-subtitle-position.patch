@@ -1,0 +1,78 @@
+diff --git a/src/video_output/vout_subpictures.c b/src/video_output/vout_subpictures.c
+index 68dde84..8be3f69 100644
+--- a/src/video_output/vout_subpictures.c
++++ b/src/video_output/vout_subpictures.c
+@@ -651,6 +651,16 @@ static void SpuSelectSubpictures(spu_t *spu,
+ 
+ 
+ 
++/* Pylon: "sub-position" from the nearest object that has it (the player sets it); bottom without
++ * one (not var_Inherit, whose fallback to the configuration reports a missing option). */
++static int SpuSubPosition(spu_t *spu)
++{
++    for (vlc_object_t *obj = VLC_OBJECT(spu); obj != NULL; obj = obj->obj.parent)
++        if (var_Type(obj, "sub-position") != 0)
++            return var_GetInteger(obj, "sub-position");
++    return 0;
++}
++
+ /**
+  * It will transform the provided region into another region suitable for rendering.
+  */
+@@ -677,6 +687,26 @@ static void SpuRenderRegion(spu_t *spu,
+     *dst_area = spu_area_create(0,0, 0,0, scale_size);
+     *dst_ptr  = NULL;
+ 
++    /* Pylon: where the viewer wants subtitles ("sub-position", set on the player: 0 bottom, 1 top,
++     * 2 left, 3 right, the middle of that side), for those VLC places at the bottom itself (a line
++     * that places itself, {\an8}, keeps its place). The alignment is put back on exit. */
++    const int saved_align = region->i_align;
++    const int saved_text_align = region->i_text_align;
++    const int edge = region->i_y;  /* the decoder's own margin from the edge */
++    int position = 0;
++    if (subpic->b_subtitle && !subpic->b_absolute && (region->i_align & SUBPICTURE_ALIGN_BOTTOM)) {
++        position = SpuSubPosition(spu);
++        if (position == 1) {
++            region->i_align = (region->i_align & ~SUBPICTURE_ALIGN_BOTTOM) | SUBPICTURE_ALIGN_TOP;
++        } else if (position == 2 || position == 3) {
++            const int side = position == 2 ? SUBPICTURE_ALIGN_LEFT : SUBPICTURE_ALIGN_RIGHT;
++            region->i_align = side;  /* neither top nor bottom: the middle */
++            region->i_text_align = side;
++        } else {
++            position = 0;
++        }
++    }
++
+     /* Render text region */
+     if (region->fmt.i_chroma == VLC_CODEC_TEXT) {
+         // assume rendered text is in sRGB if nothing is set
+@@ -737,8 +767,18 @@ static void SpuRenderRegion(spu_t *spu,
+     spu_area_t restrained = *dst_area;
+ 
+     /* apply margin to subtitles and correct if they go over the picture edge */
+-    if (subpic->b_subtitle)
+-        restrained.y -= y_margin;
++    if (subpic->b_subtitle) {
++        /* Pylon: away from the edge "sub-position" chose; at a side, the decoder's edge margin too. */
++        const int x_margin = position >= 2 ? spu_invscale_w(sys->margin, scale_size) + edge : 0;
++        if (position == 1)
++            restrained.y += y_margin;
++        else if (position == 2)
++            restrained.x += x_margin;
++        else if (position == 3)
++            restrained.x -= x_margin;
++        else
++            restrained.y -= y_margin;
++    }
+ 
+     spu_area_t display = spu_area_create(0, 0, fmt->i_visible_width,
+                                          fmt->i_visible_height,
+@@ -997,6 +1037,8 @@ exit:
+         }
+         region->fmt = fmt_original;
+     }
++    region->i_align = saved_align;
++    region->i_text_align = saved_text_align;
+ }
+ 
+ /**

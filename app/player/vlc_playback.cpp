@@ -11,9 +11,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 #if VPLAYER_HAVE_LIBVLC
 #include <vlc/vlc.h>
@@ -155,8 +157,18 @@ class VlcPlayback final : public Playback {
         }
         return {};
     }
+    // VLC draws the subtitles into the picture: its text renderer and subpicture unit read the look
+    // from the player (libvlc/patches/vlc/0011, 0012). A change shows from the next line (VLC keeps
+    // each line it drew); the position and distance at once.
+    bool set_subtitle_look(const SubtitleLook &look) override {
+        look_ = look;
+        has_look_ = true;
+        apply_look();
+        return false;  // nothing of the app's to make again
+    }
     void tick() override {
         if (!mp_) return;
+        if (has_look_ && video_h_.load() != placed_h_) place_subtitles();  // a (new) picture size
         const libvlc_state_t s = libvlc_media_player_get_state(mp_);
         if (s == libvlc_Playing || s == libvlc_Paused) started_ = true;
         if (started_ && describe_.empty()) describe_tracks();
@@ -434,6 +446,39 @@ class VlcPlayback final : public Playback {
         }
     }
 
+    void apply_look() {
+        if (!mp_) return;
+        const SubtitleLook &l = look_;
+        const auto alpha = [](float opacity) { return static_cast<int64_t>(std::lround(std::clamp(opacity, 0.0f, 1.0f) * 255)); };
+        set_player_int(mp_, "freetype-color", l.colour);
+        set_player_int(mp_, "freetype-opacity", alpha(l.text_opacity()));
+        // VLC multiplies the outline's opacity by the text's itself.
+        set_player_int(mp_, "freetype-outline-color", l.outline_colour);
+        set_player_int(mp_, "freetype-outline-opacity", alpha(1 - l.outline_transparency / 100.0f));
+        set_player_int(mp_, "freetype-outline-thickness", std::lround(outline_fraction(l.outline) * 100));  // % of the size
+        set_player_int(mp_, "freetype-background-color", l.box_colour);
+        set_player_int(mp_, "freetype-background-opacity", l.box() ? alpha(l.box_opacity()) : 0);
+        // The size: --freetype-rel-fontsize=12 (vlc_engine.cpp), scaled to the picture height's 1/16, 1/12,
+        // 1/9, 1/7.
+        static const int rel[] = {16, 12, 9, 7};
+        set_player_int(mp_, "sub-text-scale", std::lround(100.0 * 12 / rel[std::clamp(l.size, 0, 3)]));
+        place_subtitles();
+    }
+    // Where: the edge, and the distance from it in the picture's own pixels (the look's are a
+    // 1080-line screen's), less the 4 % VLC keeps by itself.
+    void place_subtitles() {
+        const int h = video_h_.load();
+        placed_h_ = h;
+        const float fraction = std::max(0.0f, look_.margin / 1080.0f - 0.04f);
+        const int64_t margin = std::lround(fraction * (h > 0 ? h : 1080));
+        const int64_t position = std::clamp(look_.position, 0, 3);
+        const std::pair<const char *, int64_t> vars[] = {{"sub-position", position}, {"sub-margin", margin}};
+        for (const auto &[name, value] : vars) {
+            set_player_int(mp_, name, value);  // for a video output made later
+            set_vout_int(mp_, name, value);    // and the one there is
+        }
+    }
+
     static unsigned setup_cb(void **opaque, char *chroma, unsigned *width, unsigned *height, unsigned *pitches,
                              unsigned *lines) {
         auto *self = static_cast<VlcPlayback *>(*opaque);
@@ -447,6 +492,7 @@ class VlcPlayback final : public Playback {
         f.width = static_cast<int>(*width);
         f.height = static_cast<int>(*height);
         self->sink_->configure(f);
+        self->video_h_.store(f.height);  // the subtitles' distance is in its pixels (tick)
         for (int i = 0; i < 3; ++i) {
             pitches[i] = static_cast<unsigned>(f.pitch[i]);
             lines[i] = static_cast<unsigned>(f.lines[i]);
@@ -503,6 +549,10 @@ class VlcPlayback final : public Playback {
     int last_lost_ = 0, last_shown_ = 0;
     std::string error_, describe_;
     bool started_ = false;
+    SubtitleLook look_;
+    bool has_look_ = false;
+    std::atomic<int> video_h_{0};  // the picture's height (setup_cb, VLC's thread)
+    int placed_h_ = -1;            // the height the subtitles were placed for
 };
 
 }  // namespace

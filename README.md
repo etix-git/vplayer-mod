@@ -25,7 +25,9 @@ Not affiliated with VideoLAN. "VLC" is a VideoLAN trademark.
 
 - USB drives, with thumbnails, search and "Recently added"
 - SMB 2/3 shares with sign-in (saved, encrypted where the TV can), DLNA servers found on the
-  network, FTP and SFTP
+  network, NFS, FTP and SFTP
+- Folders in a grid or a list, sorted by name or by date (newest or oldest first): file dates on USB,
+  SMB, NFS, SFTP and FTP servers that list with MLSD, the server's dates on DLNA
 - HTTP(S) and HLS streams, and M3U, PLS and XSPF playlists, IPTV lists with groups and channel logos
 - Your own playlists, and a music view with albums, covers and shuffle
 
@@ -67,24 +69,36 @@ Not affiliated with VideoLAN. "VLC" is a VideoLAN trademark.
 | `libvlc/` | Cross-build of VLC 3.0.24 contribs + libvlc + plugins, inside Docker. |
 | `libvlc/patches/` | Our patches to VLC 3.0.24 and its contribs (applied by `libvlc/build.sh`). |
 | `modules/` | Our own VLC modules: `wnk_bridge` (streams to the TV decoder), `wnk_keystore` (saved sign-ins). |
-| `third_party/` | VLC source checkout (not committed). |
+| `third_party/` | VLC source and the kit, fetched by `make` (not committed). |
 | `build/` | All build output (not committed). |
 
 ## Build
 
-Needs: Docker, the webosbrew NDK at `~/webos-ndk/arm-webos-linux-gnueabi_sdk-buildroot` (or
-`WEBOS_NDK=…`), and the kit at `../native-webos/webos-native-app-kit` (or `WNK_KIT_DIR=…`).
+Needs only Docker (and make). The build image (`libvlc/Dockerfile`) carries the webosbrew NDK
+(GCC 12.2), cmake, Rust, webosbrew's package checks and ares-cli-rs. The kit and VLC are fetched
+into `third_party/`, packages land in `dist/`, libVLC and logs in `build/`. App builds live in the
+Docker volume `vplayer-app-build`, the registered TV in `vplayer-home`.
+
+Under WSL with the sources on a Windows drive, make `build/` a symlink to a Linux folder
+(`ln -s ~/lab/tv/vplayer/build build`): a Windows drive is slow and stamps files with the Windows
+clock, which meson rejects as clock skew. libVLC takes several GB there.
 
 ```sh
-libvlc/build.sh image       # once
-libvlc/build.sh contribs    # ~1 h the first time
-libvlc/build.sh vlc         # → build/libvlc/stage/usr/lib/{libvlc.so*,libvlccore.so*,vlc/plugins}
-
-cd app
-./build.sh                  # host build + smoke test
-./build.sh webos            # ipk
-./build.sh install && ./build.sh launch
+make help                   # the targets
+make test                   # host build + tests
+make ipk                    # libVLC (first time: ~1 h of contribs) + the app → dist/
+make tv-add TV=10.0.0.5     # once: register the Developer Mode TV …
+make tv-key                 # … and fetch its key (passphrase from the Developer Mode app)
+make tv-add TV=10.0.0.5 TV_USER=root   # or, instead, a rooted TV: SSH on 22, asks for root's password
+make deploy                 # ipk + install + launch
 ```
+
+The TV is registered as `tv` (`TV_NAME=` for another name; `make tv-list`, `make tv-remove TV_NAME=…`).
+
+`KIT=/path/to/webos-native-app-kit` builds against a local kit checkout instead of the pinned one
+(`KIT_REF`); `ARES_DEVICE=name` picks the TV. Underneath, the Makefile runs `libvlc/build.sh
+image|contribs|vlc|modules` (which needs only Docker itself) and `app/build.sh host|webos|install|launch`
+inside the image.
 
 ## Trying it
 

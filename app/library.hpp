@@ -44,6 +44,17 @@ std::string disc_folder_mrl(const std::string &folder, const std::vector<wnk::pl
 // "DVD" or "BD" for a disc folder's address; empty for anything else.
 std::string disc_folder_kind(const std::string &path);
 
+// How a list is ordered (the page headers' sort button). Folders always come first.
+enum class SortMode : int { Name = 0, Newest, Oldest };
+// Folders first, then by name (natural order) or by modified_s (entries without a date last); equal
+// dates in name order. Stable.
+void sort_files(std::vector<wnk::platform::FileEntry> *entries, SortMode mode);
+// Whether any entry (a folder too) has a date, so sorting by date means something: a folder of
+// folders (one per film) sorts by date as well.
+bool has_dates(const std::vector<wnk::platform::FileEntry> &entries);
+// A date for people: "Today", "Yesterday", else "12 Mar 2026" (local time); empty for 0.
+std::string date_text(int64_t seconds, int64_t now_seconds);
+
 // The file name without its extension, for titles ("Film (2025)" for "Film (2025).mkv").
 std::string display_name(const std::string &name);
 // A position for people: "4:05", "1:02:03".

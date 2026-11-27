@@ -24,11 +24,18 @@ namespace vplayer {
 
 enum class Tab : int { Video = 0, Music, Browse, Network, Playlists, Count };
 
+// Where a play came from: the app's own screens, or another app's launch ({"play": ...}), after which
+// leaving the player quits Pylon (webOS returns to the app that launched it).
+enum class PlayOrigin : uint8_t { Ui, Launch };
+
 // What pages need from the app: the shell's services and the main screen's navigation.
 struct Services {
     wnk::app::Context *ctx = nullptr;
     PlayHistory *history = nullptr;  // resume points, "Continue watching" (main thread)
     const AppSettings *settings = nullptr;
+    // Changes the settings and stores them (main thread). The change may be kept and run again once
+    // the stored settings are read: it must capture by value.
+    std::function<void(const std::function<void(AppSettings &)> &)> update_settings;
     // The viewer's own playlists (playlist.hpp), and saving them after a change (main thread).
     std::vector<MyPlaylist> *my_playlists = nullptr;
     std::function<void()> save_my_playlists;
@@ -50,10 +57,24 @@ struct Services {
     std::function<void()> open_stream;  // the Network tab's "Open a network stream" dialog
 };
 
+// A screen's remembered view (AppSettings::views), and keeping a change.
+inline ViewPrefs view_prefs(const Services &s, const std::string &key) {
+    if (s.settings == nullptr) return {};
+    const auto it = s.settings->views.find(key);
+    return it == s.settings->views.end() ? ViewPrefs{} : it->second;
+}
+inline void store_view_prefs(Services &s, const std::string &key, bool list, SortMode sort) {
+    if (!s.update_settings) return;
+    // By value: a change made before the settings are read is kept and applied later.
+    s.update_settings([key, list, sort](AppSettings &a) { a.views[key] = ViewPrefs{list, static_cast<int>(sort)}; });
+}
+
 class Page : public wnk::ui::View {
  public:
     // The tab became visible.
     virtual void on_shown(wnk::ui::Ui &) {}
+    // The settings were read (after the pages were made): the remembered list view and sort.
+    virtual void apply_view_prefs(wnk::ui::Ui &) {}
 };
 
 // Video tab: the USB drive (or how to add media) as a hero card, shortcuts, and the newest videos.
@@ -95,8 +116,12 @@ class BrowsePage : public Page {
     bool on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) override;
     void update(wnk::ui::Ui &ui, float dt) override;
     void on_shown(wnk::ui::Ui &ui) override;
+    void apply_view_prefs(wnk::ui::Ui &ui) override;
 
  private:
+    void show_items();               // the drives or the entries, as tiles or rows
+    void sort_listing();             // entries_ in the chosen order (a disc folder's disc stays first)
+    void apply_view(wnk::ui::Ui &ui);  // the view and sort chosen
     void show_volumes(wnk::ui::Ui &ui, const std::string &focus_path = {});
     void show_entries(wnk::ui::Ui &ui, std::vector<wnk::platform::FileEntry> entries, const std::string &error,
                       const std::string &focus_path);
@@ -115,10 +140,13 @@ class BrowsePage : public Page {
     bool started_ = false;
     bool want_focus_ = false;  // move focus into the grid when the listing arrives (browse_to)
     uint64_t thumbs_gen_ = 0;
+    SortMode sorted_ = SortMode::Name;  // the order entries_ is in
+    bool view_touched_ = false;         // the viewer changed the view here (the stored one no longer applies)
     wnk::ui::Row *crumbs_ = nullptr;
     wnk::ui::Label *count_ = nullptr;
     wnk::ui::Label *message_ = nullptr;
-    wnk::ui::CollectionView *grid_ = nullptr;
+    ui::ViewControls *view_ctl_ = nullptr;
+    ui::ItemsView *items_ = nullptr;
 };
 
 // A tab whose feature has not been built yet: says what it will do.

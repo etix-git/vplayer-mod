@@ -4,7 +4,10 @@
 #include "wnk/media/subtitles.hpp"
 #include "wnk/media/webvtt.hpp"
 
+#include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <strings.h>
 
@@ -197,21 +200,79 @@ std::string subrip_plain_text(const std::string &text) {
     return tidy_lines(media::webvtt_plain_text(tidy_lines(no_overrides)));
 }
 
-std::string subrip_ass_header(float scale, bool box, bool yellow, float margin) {
-    // As the plain-text style looks: Inter, white with a black outline (or on a dark box), bottom
-    // centre, `scale` of the picture's height, 7 % margin.
-    const int size = static_cast<int>(1080 * scale + 0.5f);
-    const std::string border = box ? "3,6,0" : "1,3,0";  // BorderStyle, Outline, Shadow
-    const std::string back = box ? "&H59000000" : "&H80000000";
+namespace {
+// An ASS colour, "&HAABBGGRR": `rgb` 0xRRGGBB at `opacity` 0..1 (ASS's alpha counts transparency).
+std::string ass_colour(uint32_t rgb, float opacity) {
+    const long a = std::lround((1 - std::clamp(opacity, 0.0f, 1.0f)) * 255);
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "&H%02lX%02X%02X%02X", a, static_cast<unsigned>(rgb & 0xFF),
+                  static_cast<unsigned>((rgb >> 8) & 0xFF), static_cast<unsigned>((rgb >> 16) & 0xFF));
+    return buf;
+}
+}  // namespace
+
+std::string subtitle_ass_header(const SubtitleLook &look, float room) {
+    const int size = static_cast<int>(1080 * subtitle_scale(look.size) + 0.5f);
+    // The outline's width in script pixels (one decimal); none when it would not show.
+    const float outline = look.outline_opacity() > 0 ? std::round(size * outline_fraction(look.outline) * 10) / 10 : 0;
+    char outline_text[16];
+    std::snprintf(outline_text, sizeof outline_text, "%g", outline);
+    // A box: BorderStyle 4, one box per event in BackColour, padded by Shadow, with the glyphs'
+    // outline still drawn (libass 0.17); none: BorderStyle 1, outline only.
+    const bool box = look.box();
+    const int pad = box ? static_cast<int>(size * 0.25f + 0.5f) : 0;
+    // Where: bottom or top centre, or the middle of the left or right side, `margin` from that edge.
+    // At the sides the lines wrap in that half (the other margin keeps 55 % of the width clear).
+    const int margin = std::clamp(look.margin, 0, 300);
+    const int clear = std::max(margin, static_cast<int>(1080 * room + 0.5f));
+    int align = 2, ml = 96, mr = 96, mv = 0;
+    switch (look.position) {
+        case SubtitleLook::Top: align = 8, mv = clear; break;
+        case SubtitleLook::Left: align = 4, ml = margin, mr = 1056; break;
+        case SubtitleLook::Right: align = 6, ml = 1056, mr = margin; break;
+        default: align = 2, mv = clear; break;
+    }
     return "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nScaledBorderAndShadow: yes\n\n"
            "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
            "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
            "MarginL, MarginR, MarginV, Encoding\n"
-           "Style: Default,Inter," + std::to_string(size) + (yellow ? ",&H0000FFFF" : ",&H00FFFFFF") + ",&H000000FF," + (box ? back : std::string("&H00000000")) +
-           "," + back + ",-1,0,0,0,100,100,0,0," + border + ",2,96,96," + std::to_string(static_cast<int>(1080 * margin + 0.5f)) + ",1\n\n"
+           "Style: Default,Inter," + std::to_string(size) + "," + ass_colour(look.colour, look.text_opacity()) +
+           ",&H000000FF," + ass_colour(look.outline_colour, look.outline_opacity()) + "," +
+           ass_colour(look.box_colour, box ? look.box_opacity() : 0) + ",-1,0,0,0,100,100,0,0," + (box ? "4," : "1,") +
+           outline_text + "," + std::to_string(pad) + "," + std::to_string(align) + "," + std::to_string(ml) + "," +
+           std::to_string(mr) + "," + std::to_string(mv) + ",1\n\n"
            // The standard event format: libass maps Matroska-style packets ("ReadOrder, Layer, Style,
            // ...") onto it, skipping its first three names (Layer, Start, End).
            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+}
+
+std::string plain_ass_event(const std::string &text, int read_order) {
+    std::string out;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '\r') continue;
+        if (c == '\n') {
+            out += "\\N";
+        } else if (c == '{' || c == '}') {
+            out += '\\';
+            out += c;
+        } else if (c == '\\') {
+            out += c;
+            // A backslash before N, n, h or a brace would be an escape: a word joiner keeps it text.
+            const char next = i + 1 < text.size() ? text[i + 1] : 0;
+            if (next == 'N' || next == 'n' || next == 'h' || next == '{' || next == '}') out += "⁠";
+        } else {
+            out += c;
+        }
+    }
+    return std::to_string(read_order) + ",0,Default,,0,0,0,," + out;
+}
+
+std::shared_ptr<const media::SubtitleCue> with_ass_event(std::shared_ptr<const media::SubtitleCue> cue) {
+    if (!cue || !cue->ass_events.empty() || cue->text.empty() || !cue->bitmaps.empty()) return cue;
+    auto styled = std::make_shared<media::SubtitleCue>(*cue);
+    styled->ass_events.push_back(plain_ass_event(cue->text, static_cast<int>(cue->start_us / 1000)));
+    return styled;
 }
 
 namespace {
@@ -267,7 +328,7 @@ std::string subrip_ass_event(const std::string &text, bool always, int read_orde
 
 std::shared_ptr<const media::SubtitleCue> text_subtitle_cue(uint32_t f, const uint8_t *data, size_t size,
                                                             const char *encoding, int track, int64_t start_us,
-                                                            int64_t length_us, bool subrip_all_ass) {
+                                                            int64_t length_us) {
     if (subtitle_kind(f) != media::SubtitleKind::Text || start_us == media::kNoTime) return nullptr;
     auto cue = std::make_shared<media::SubtitleCue>();
     cue->track = track;
@@ -280,10 +341,9 @@ std::shared_ptr<const media::SubtitleCue> text_subtitle_cue(uint32_t f, const ui
     if (f == kSubt) {
         const std::string text = subtitle_utf8(raw, encoding);
         cue->text = subrip_plain_text(text);
-        // Placed or styled lines ({\an8}...) are drawn by libass with subrip_ass_header().
-        // libass drops a packet whose ReadOrder it has seen: each cue its own (its start in ms).
-        const std::string event = subrip_ass_event(text, subrip_all_ass, static_cast<int>(start_us / 1000));
-        if (!event.empty()) cue->ass_events.push_back(event);
+        // libass draws it with subtitle_ass_header(), its tags and placement ({\an8}) kept. It drops a
+        // packet whose ReadOrder it has seen: each cue its own (its start in ms).
+        if (!cue->text.empty()) cue->ass_events.push_back(subrip_ass_event(text, true, static_cast<int>(start_us / 1000)));
     } else if (f == kSsa) {
         const std::string event = subtitle_utf8(raw, encoding);
         cue->text = tidy_lines(media::ass_event_text(event));
@@ -305,7 +365,7 @@ std::shared_ptr<const media::SubtitleCue> text_subtitle_cue(uint32_t f, const ui
         if (!wvtt_text(data, size, &text)) return nullptr;
         cue->text = tidy_lines(media::webvtt_plain_text(subtitle_utf8(text, "UTF-8")));
     }
-    return cue;
+    return with_ass_event(cue);
 }
 
 }  // namespace vplayer

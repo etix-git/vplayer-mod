@@ -16,6 +16,7 @@
 #include "wnk/storage/kv.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -72,6 +73,9 @@ class PlayHistory {
     const std::vector<HistoryEntry> &entries() const { return list_; }  // newest first
     // Bumps on every change (pages redraw their rail when it moves).
     uint64_t generation() const { return generation_; }
+    // The list as it is now, stored when the returned job runs (on a worker; never over a newer
+    // save). Empty without a store. For saving in a known order (before the app quits).
+    std::function<void()> save_job();
 
  private:
     void save(wnk::async::WorkerPool &pool);

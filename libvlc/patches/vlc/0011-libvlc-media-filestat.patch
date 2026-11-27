@@ -1,0 +1,181 @@
+diff --git a/include/vlc/libvlc_media.h b/include/vlc/libvlc_media.h
+index 0195049..1919843 100644
+--- a/include/vlc/libvlc_media.h
++++ b/include/vlc/libvlc_media.h
+@@ -821,6 +821,29 @@ void libvlc_media_tracks_release( libvlc_media_track_t **p_tracks,
+ LIBVLC_API
+ libvlc_media_type_t libvlc_media_get_type( libvlc_media_t *p_md );
+ 
++/**
++ * Type of stat that can be requested from libvlc_media_get_filestat()
++ */
++#define libvlc_media_filestat_mtime 0
++#define libvlc_media_filestat_size 1
++
++/**
++ * Get a 'stat' value of media descriptor object item.
++ *
++ * \note 'stat' values are currently only parsed by directory accesses. This
++ * mean that only sub medias of a directory media, parsed with
++ * libvlc_media_parse_with_options(), can have valid 'stat' properties.
++ * \version Backported from LibVLC 4.0.0 (Pylon's libVLC 3.0.24).
++ *
++ * \param p_md media descriptor object
++ * \param type libvlc_media_filestat_mtime (seconds since the epoch) or
++ *        libvlc_media_filestat_size (bytes)
++ * \param out field in which the value will be stored
++ * \return 1 on success, 0 if not found, -1 on error.
++ */
++LIBVLC_API
++int libvlc_media_get_filestat( libvlc_media_t *p_md, unsigned type, uint64_t *out );
++
+ /**
+  * Add a slave to the current media.
+  *
+diff --git a/include/vlc_input_item.h b/include/vlc_input_item.h
+index 62494cb..365e224 100644
+--- a/include/vlc_input_item.h
++++ b/include/vlc_input_item.h
+@@ -480,4 +480,25 @@ VLC_API int vlc_readdir_helper_additem(struct vlc_readdir_helper *p_rdh,
+                                        const char *psz_filename,
+                                        int i_type, int i_net);
+ 
++/**
++ * Same as vlc_readdir_helper_additem(), and gives the created item.
++ *
++ * \param[out] created_item the input item created for this entry, or NULL when
++ * none was (the file is ignored). The item should not be released and is valid
++ * until vlc_readdir_helper_finish() is called (VLC 4.0's additem signature).
++ */
++VLC_API int vlc_readdir_helper_additem_ex(struct vlc_readdir_helper *p_rdh,
++                                          const char *psz_uri, const char *psz_flatpath,
++                                          const char *psz_filename,
++                                          int i_type, int i_net,
++                                          input_item_t **created_item);
++
++/**
++ * Add a 'stat' value ("mtime": seconds since the epoch, "size": bytes) to an
++ * item, as directory accesses know it (read with libvlc_media_get_filestat()).
++ * Backported from VLC 4.0.
++ */
++#define input_item_AddStat(item, type, value) \
++    input_item_AddInfo(item, ".stat", type, "%" PRIu64, (uint64_t) value)
++
+ #endif
+diff --git a/lib/libvlc.sym b/lib/libvlc.sym
+index 482d95f..9785297 100644
+--- a/lib/libvlc.sym
++++ b/lib/libvlc.sym
+@@ -92,6 +92,7 @@ libvlc_media_duplicate
+ libvlc_media_event_manager
+ libvlc_media_get_codec_description
+ libvlc_media_get_duration
++libvlc_media_get_filestat
+ libvlc_media_get_meta
+ libvlc_media_get_mrl
+ libvlc_media_get_state
+diff --git a/lib/media.c b/lib/media.c
+index b909f32..f058913 100644
+--- a/lib/media.c
++++ b/lib/media.c
+@@ -1137,6 +1137,49 @@ libvlc_media_type_t libvlc_media_get_type( libvlc_media_t *p_md )
+     }
+ }
+ 
++int libvlc_media_get_filestat( libvlc_media_t *p_md, unsigned type, uint64_t *out )
++{
++    assert( p_md );
++    assert( out );
++
++    if( !p_md->p_input_item )
++    {
++        libvlc_printerr( "No input item" );
++        return -1;
++    }
++
++    const char *name;
++    switch( type )
++    {
++        case libvlc_media_filestat_mtime:   name = "mtime"; break;
++        case libvlc_media_filestat_size:    name = "size"; break;
++        default:
++            libvlc_printerr( "unknown libvlc_media_stat" );
++            return -1;
++    }
++
++    /* VLC 3's input_item_GetInfo() gives "" (not NULL) when there is none */
++    char *str = input_item_GetInfo( p_md->p_input_item, ".stat", name );
++    if( str == NULL || *str == '\0' )
++    {
++        free( str );
++        return 0;
++    }
++
++    char *end;
++    unsigned long long val = strtoull( str, &end, 10 );
++
++    if( *end != '\0' )
++    {
++        free( str );
++        return -1;
++    }
++    free( str );
++
++    *out = val;
++    return 1;
++}
++
+ int libvlc_media_slaves_add( libvlc_media_t *p_md,
+                              libvlc_media_slave_type_t i_type,
+                              unsigned int i_priority,
+diff --git a/src/input/item.c b/src/input/item.c
+index 9257e8d..21ff527 100644
+--- a/src/input/item.c
++++ b/src/input/item.c
+@@ -1752,11 +1752,23 @@ void vlc_readdir_helper_finish(struct vlc_readdir_helper *p_rdh, bool b_success)
+ int vlc_readdir_helper_additem(struct vlc_readdir_helper *p_rdh,
+                                const char *psz_uri, const char *psz_flatpath,
+                                const char *psz_filename, int i_type, int i_net)
++{
++    return vlc_readdir_helper_additem_ex(p_rdh, psz_uri, psz_flatpath,
++                                         psz_filename, i_type, i_net, NULL);
++}
++
++int vlc_readdir_helper_additem_ex(struct vlc_readdir_helper *p_rdh,
++                                  const char *psz_uri, const char *psz_flatpath,
++                                  const char *psz_filename, int i_type, int i_net,
++                                  input_item_t **created_item)
+ {
+     enum slave_type i_slave_type;
+     struct rdh_slave *p_rdh_slave = NULL;
+     assert(psz_flatpath || psz_filename);
+ 
++    if (created_item != NULL)
++        *created_item = NULL;
++
+     if (!p_rdh->b_flatten)
+     {
+         if (psz_filename == NULL)
+@@ -1819,6 +1831,10 @@ int vlc_readdir_helper_additem(struct vlc_readdir_helper *p_rdh,
+     if (p_node == NULL)
+         return VLC_ENOMEM;
+ 
++    /* The new node holds the item */
++    if (created_item != NULL)
++        *created_item = p_node->p_item;
++
+     /* A slave can also be an item. If there is a match, this item will be
+      * removed from the parent node. This is not a common case, since most
+      * slaves will be ignored by rdh_file_is_ignored() */
+diff --git a/src/libvlccore.sym b/src/libvlccore.sym
+index a15ba0d..d2d696c 100644
+--- a/src/libvlccore.sym
++++ b/src/libvlccore.sym
+@@ -217,6 +217,7 @@ input_vaControl
+ vlc_readdir_helper_init
+ vlc_readdir_helper_finish
+ vlc_readdir_helper_additem
++vlc_readdir_helper_additem_ex
+ input_Close
+ intf_Create
+ libvlc_InternalAddIntf

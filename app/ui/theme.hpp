@@ -5,7 +5,11 @@
 // 1920x1080 units.
 #pragma once
 
+#include "library.hpp"
+
+#include "wnk/input/input.hpp"
 #include "wnk/render/color.hpp"
+#include "wnk/render/renderer.hpp"
 #include "wnk/ui/collection.hpp"
 #include "wnk/ui/ui.hpp"
 #include "wnk/ui/widgets.hpp"
@@ -36,6 +40,8 @@ namespace metric {
 inline constexpr float screen_x = 96, screen_y = 56;  // TV-safe margins
 inline constexpr float top_bar_h = 64;
 inline constexpr float tile_w = 316, tile_h = 262, tile_thumb_h = 186, tile_gap = 28;
+inline constexpr float list_row_h = 96;                       // a row of the list view
+inline constexpr float list_w = 5 * tile_w + 4 * tile_gap;    // as wide as the grid's five columns
 }  // namespace metric
 
 wnk::ui::Theme make_theme();
@@ -84,10 +90,13 @@ class IconButton : public wnk::ui::View {
     IconButton(std::string icon_url, std::string label, wnk::ui::ClickHandler on_click, float size = 56);
     std::string accessible_text() const override { return label_; }
     bool on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) override;
+    void set_icon(std::string icon_url);
+    void set_label(std::string label) { label_ = std::move(label); }
 
  private:
     std::string label_;
     wnk::ui::ClickHandler on_click_;
+    wnk::ui::ImageView *img_ = nullptr;
 };
 
 // What a tile shows: a rounded thumbnail (a tint with an icon until real thumbnails exist), badges,
@@ -101,6 +110,7 @@ struct TileSpec {
     Color tint = col::surface;
     std::string badge;         // top left, e.g. "MKV"
     std::string corner;        // bottom right, e.g. "4.2 GB"
+    std::string meta;          // list view: the right-hand column ("12 Mar 2026 · 4.2 GB"); tiles ignore it
     float progress = -1;       // how far it was watched, 0..1: a bar along the bottom; < 0 for none
     // Options for this item (edit, delete): a "⋮" button at the top right, for the pointer; on a
     // MenuGrid, holding OK on the tile opens them too.
@@ -142,6 +152,88 @@ class Tile : public wnk::ui::Column {
     std::string title_, subtitle_;
 };
 
+// The list view's row for the same TileSpec: a small thumbnail, the title and the line under it (the
+// badge before it), `meta` (else `corner`) on the right, the options button. Focus rings it.
+class ListRow : public wnk::ui::Row {
+ public:
+    explicit ListRow(const TileSpec &spec);
+    std::string accessible_text() const override { return title_ + ", " + subtitle_ + (meta_.empty() ? "" : ", " + meta_); }
+
+ protected:
+    void on_focus_changed(wnk::ui::Ui &ui, bool focused) override;
+
+ private:
+    std::string title_, subtitle_, meta_;
+};
+
+// A page's items as the tile grid or as a list (one or the other shows): two MenuGrids (the kit's
+// CollectionView keeps its columns and cell size), the items built from TileSpecs by either. Switching
+// keeps the items and the focused index. Names: "<prefix>.grid" and "<prefix>.list".
+class ItemsView : public wnk::ui::View {
+ public:
+    using Specs = std::function<TileSpec(size_t)>;
+    explicit ItemsView(const std::string &prefix);
+
+    void set_specs(size_t count, Specs specs);
+    // New items and the mode together (the old items are not built again in the new mode).
+    void set_specs(wnk::ui::Ui &ui, size_t count, Specs specs, bool list);
+    std::function<void(wnk::ui::Ui &, size_t)> on_activate;
+    std::function<bool(size_t)> has_menu;
+    std::function<void(wnk::ui::Ui &, size_t)> on_menu;
+
+    size_t count() const { return count_; }
+    size_t focused_index() const { return active()->focused_index(); }
+    bool focus_index(wnk::ui::Ui &ui, size_t index) { return active()->focus_index(ui, index); }
+    bool is_list() const { return list_mode_; }
+    void set_list(wnk::ui::Ui &ui, bool list);
+    // The collection showing (for has_focus_within and the like).
+    wnk::ui::View *active_view() { return active(); }
+
+ private:
+    MenuGrid *active() const { return list_mode_ ? list_ : grid_; }
+    wnk::ui::CollectionView::Factory factory();
+    void switch_to(wnk::ui::Ui &ui, bool list);
+
+    MenuGrid *grid_ = nullptr, *list_ = nullptr;
+    bool list_mode_ = false;
+    size_t count_ = 0;
+    Specs specs_;
+};
+
+// A page header's view buttons: grid or list, and the sort order (hidden where the items have no
+// dates). The remote: Green switches the view, Yellow the sort (handle_key, from the page).
+class ViewControls : public wnk::ui::Row {
+ public:
+    using Handler = std::function<void(wnk::ui::Ui &, bool list, SortMode sort)>;
+    // `key` names the screen in the log; `sort_names`: the three modes' labels.
+    ViewControls(std::string key, Handler on_change,
+                 std::vector<std::string> sort_names = {"Name", "Newest", "Oldest"});
+    void set_state(bool list, SortMode sort);
+    void set_dates_available(bool on);
+    bool dates_available() const { return dates_; }
+    bool list() const { return list_; }
+    SortMode sort() const { return sort_; }
+    // The sort that applies: the chosen one where there are dates, else by name.
+    SortMode effective_sort() const { return dates_ ? sort_ : SortMode::Name; }
+    void toggle_view(wnk::ui::Ui &ui);
+    void cycle_sort(wnk::ui::Ui &ui);
+    // Green and Yellow: true when it was one of them (consumed).
+    bool handle_key(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e);
+
+ private:
+    class SortButton;
+    void refresh();
+    void changed(wnk::ui::Ui &ui);
+
+    std::string key_;
+    Handler on_change_;
+    std::vector<std::string> names_;
+    bool list_ = false, dates_ = true;
+    SortMode sort_ = SortMode::Name;
+    IconButton *view_btn_ = nullptr;
+    SortButton *sort_btn_ = nullptr;
+};
+
 // A large focusable card: an icon, a small coloured kicker line, a big title and a detail line.
 class HeroCard : public wnk::ui::View {
  public:
@@ -154,6 +246,16 @@ class HeroCard : public wnk::ui::View {
  private:
     wnk::ui::Label *kicker_, *title_, *detail_;
     wnk::ui::ClickHandler on_click_;
+};
+
+// A static black screen (no logo) over the whole screen, for a player another app started: before it
+// opens (instead of Pylon's home) and after it closes, until the app quits. Focused, it takes every key
+// but Exit and Home; Back runs on_back.
+class SplashCover : public wnk::ui::View {
+ public:
+    SplashCover();
+    bool on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) override;
+    std::function<void(wnk::ui::Ui &)> on_back;
 };
 
 }  // namespace vplayer::ui

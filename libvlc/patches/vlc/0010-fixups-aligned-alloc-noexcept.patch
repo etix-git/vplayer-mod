@@ -1,0 +1,18 @@
+diff --git a/include/vlc_fixups.h b/include/vlc_fixups.h
+--- a/include/vlc_fixups.h
++++ b/include/vlc_fixups.h
+@@ -309,7 +309,14 @@
+ #endif
+ 
+ #ifndef HAVE_ALIGNED_ALLOC
++/* The webOS NDK's <stdlib.h> declares aligned_alloc (a glibc_polyfills one that needs -ldl, so
++ * configure's link test misses it and compat/ supplies it). In C++ glibc's declaration is
++ * noexcept, and a plain prototype clashes with it in every C++ module (live555, spatialaudio...). */
++# ifdef __cplusplus
++void *aligned_alloc(size_t, size_t) noexcept;
++# else
+ void *aligned_alloc(size_t, size_t);
++# endif
+ #endif
+ 
+ #ifdef __cplusplus

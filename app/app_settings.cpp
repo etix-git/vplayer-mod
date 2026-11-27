@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstdint>
 
 namespace vplayer {
 
@@ -45,16 +46,68 @@ bool language_matches(const std::string &track, const std::string &code) {
     return false;
 }
 
-float subtitle_scale(int size) {
-    static const float scales[] = {0.045f, 0.055f, 0.07f, 0.085f};
-    return scales[size < 0 ? 0 : size > 3 ? 3 : size];
+namespace {
+
+nlohmann::json subtitles_json(const SubtitleLook &l) {
+    return {{"size", l.size},
+            {"colour", l.colour},
+            {"transparency", l.transparency},
+            {"outline", l.outline},
+            {"outline_colour", l.outline_colour},
+            {"outline_transparency", l.outline_transparency},
+            {"box_colour", l.box_colour},
+            {"box_transparency", l.box_transparency},
+            {"position", l.position},
+            {"margin", l.margin}};
 }
 
+void read_int(const nlohmann::json &j, const char *key, int lo, int hi, int *out) {
+    if (auto it = j.find(key); it != j.end() && it->is_number_integer()) *out = std::clamp(it->get<int>(), lo, hi);
+}
+
+void read_colour(const nlohmann::json &j, const char *key, uint32_t *out) {
+    if (auto it = j.find(key); it != j.end() && it->is_number_integer())
+        *out = static_cast<uint32_t>(std::clamp<int64_t>(it->get<int64_t>(), 0, 0xFFFFFF));
+}
+
+// The "subtitles" object; without it, the settings before it (subtitle_size, a white or yellow
+// subtitle_colour, subtitle_box: a dark box, no outline).
+SubtitleLook subtitles_from_json(const nlohmann::json &j) {
+    SubtitleLook l;
+    if (auto it = j.find("subtitles"); it != j.end() && it->is_object()) {
+        const auto &o = *it;
+        read_int(o, "size", 0, 3, &l.size);
+        read_colour(o, "colour", &l.colour);
+        read_int(o, "transparency", 0, 90, &l.transparency);
+        read_int(o, "outline", 0, 4, &l.outline);
+        read_colour(o, "outline_colour", &l.outline_colour);
+        read_int(o, "outline_transparency", 0, 90, &l.outline_transparency);
+        read_colour(o, "box_colour", &l.box_colour);
+        read_int(o, "box_transparency", 0, 100, &l.box_transparency);
+        read_int(o, "position", 0, 3, &l.position);
+        read_int(o, "margin", 0, 300, &l.margin);
+        return l;
+    }
+    read_int(j, "subtitle_size", 0, 3, &l.size);
+    if (auto it = j.find("subtitle_colour"); it != j.end() && it->is_number_integer() && it->get<int>() == 1)
+        l.colour = 0xFFFF00;
+    if (auto it = j.find("subtitle_box"); it != j.end() && it->is_boolean() && it->get<bool>()) {
+        l.box_transparency = 35;  // the box it had: black at 65 %
+        l.outline = 0;
+    }
+    return l;
+}
+
+}  // namespace
+
 std::string settings_json(const AppSettings &s) {
-    return nlohmann::json{{"software_only", s.software_only}, {"resume", s.resume}, {"subtitle_size", s.subtitle_size},
-                          {"subtitle_box", s.subtitle_box}, {"subtitle_colour", s.subtitle_colour}, {"audio_pcm", s.audio_pcm},
+    nlohmann::json views = nlohmann::json::object();
+    for (const auto &[key, v] : s.views) views[key] = {{"list", v.list}, {"sort", v.sort}};
+    return nlohmann::json{{"software_only", s.software_only}, {"resume", s.resume},
+                          {"subtitles", subtitles_json(s.subtitles)}, {"audio_pcm", s.audio_pcm},
                           {"disc_menus", s.disc_menus},
-                          {"audio_language", s.audio_language}, {"subtitle_language", s.subtitle_language}}
+                          {"audio_language", s.audio_language}, {"subtitle_language", s.subtitle_language},
+                          {"views", views}, {"bar_opacity", s.bar_opacity}, {"bar_margin", s.bar_margin}}
         .dump();
 }
 
@@ -64,16 +117,25 @@ AppSettings settings_from_json(const std::string &text) {
     if (j.is_discarded() || !j.is_object()) return s;
     if (auto it = j.find("software_only"); it != j.end() && it->is_boolean()) s.software_only = it->get<bool>();
     if (auto it = j.find("resume"); it != j.end() && it->is_boolean()) s.resume = it->get<bool>();
-    if (auto it = j.find("subtitle_size"); it != j.end() && it->is_number_integer())
-        s.subtitle_size = std::clamp(it->get<int>(), 0, 3);
-    if (auto it = j.find("subtitle_box"); it != j.end() && it->is_boolean()) s.subtitle_box = it->get<bool>();
-    if (auto it = j.find("subtitle_colour"); it != j.end() && it->is_number_integer())
-        s.subtitle_colour = std::clamp(it->get<int>(), 0, 1);
+    s.subtitles = subtitles_from_json(j);
     if (auto it = j.find("audio_pcm"); it != j.end() && it->is_boolean()) s.audio_pcm = it->get<bool>();
     if (auto it = j.find("disc_menus"); it != j.end() && it->is_boolean()) s.disc_menus = it->get<bool>();
     if (auto it = j.find("audio_language"); it != j.end() && it->is_string()) s.audio_language = it->get<std::string>();
     if (auto it = j.find("subtitle_language"); it != j.end() && it->is_string())
         s.subtitle_language = it->get<std::string>();
+    if (auto it = j.find("views"); it != j.end() && it->is_object()) {
+        for (const auto &[key, v] : it->items()) {
+            if (!v.is_object()) continue;
+            ViewPrefs p;
+            if (auto l = v.find("list"); l != v.end() && l->is_boolean()) p.list = l->get<bool>();
+            if (auto o = v.find("sort"); o != v.end() && o->is_number_integer()) p.sort = std::clamp(o->get<int>(), 0, 2);
+            s.views[key] = p;
+        }
+    }
+    if (auto it = j.find("bar_opacity"); it != j.end() && it->is_number_integer())
+        s.bar_opacity = std::clamp(it->get<int>(), 40, 100);
+    if (auto it = j.find("bar_margin"); it != j.end() && it->is_number_integer())
+        s.bar_margin = std::clamp(it->get<int>(), 0, 160);
     return s;
 }
 

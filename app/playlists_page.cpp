@@ -68,15 +68,20 @@ PlaylistsPage::PlaylistsPage(Services &services) : s_(services) {
     count_->set_font_size(20);
     count_->set_muted(true);
     count_->set_align(Align::End, Align::Center);
+    view_ctl_ = &header.add<ui::ViewControls>("playlists", [this](Ui &u, bool list, SortMode sort) {
+        view_touched_ = true;
+        store_view_prefs(s_, "playlists", list, sort);
+        items_->set_list(u, list);
+    });
+    view_ctl_->set_dates_available(false);
+    view_ctl_->set_state(view_prefs(s_, "playlists").list, SortMode::Name);
 
     auto &body = col.add<View>();
     body.set_height(Dim::fill());
-    grid_ = &body.add<ui::MenuGrid>(Axis::Vertical, 5, Size{metric::tile_w, metric::tile_h}, metric::tile_gap);
-    grid_->has_menu = [this](size_t i) { return has_menu(i); };
-    grid_->on_menu = [this](Ui &u, size_t i) { item_menu(u, i); };
-    grid_->set_content_padding(Insets{12, 20, 12, 12});
-    grid_->name = "playlists.grid";
-    grid_->on_activate = [this](Ui &ui, size_t i) { activate(ui, i); };
+    items_ = &body.add<ui::ItemsView>("playlists");
+    items_->has_menu = [this](size_t i) { return has_menu(i); };
+    items_->on_menu = [this](Ui &u, size_t i) { item_menu(u, i); };
+    items_->on_activate = [this](Ui &ui, size_t i) { activate(ui, i); };
     message_ = &body.add<Label>("");
     message_->set_font_size(24);
     message_->set_muted(true);
@@ -88,6 +93,12 @@ PlaylistsPage::PlaylistsPage(Services &services) : s_(services) {
     hint_ = &col.add<Label>("");
     hint_->set_font_size(18);
     hint_->set_muted(true);
+}
+
+void PlaylistsPage::apply_view_prefs(Ui &ui) {
+    if (view_touched_) return;
+    view_ctl_->set_state(view_prefs(s_, "playlists").list, SortMode::Name);
+    items_->set_list(ui, view_ctl_->list());
 }
 
 void PlaylistsPage::set_header(const std::string &crumb2, const std::string &crumb3, const std::string &count) {
@@ -147,7 +158,7 @@ void PlaylistsPage::show_root(Ui &ui, bool focus) {
     opening_ = false;
     level_ = Level::Root;
     const bool had = ui.has_focus_within(this);
-    const size_t at = had ? grid_->focused_index() : 0;
+    const size_t at = had ? items_->focused_index() : 0;
     root_.clear();
     root_.push_back({RootItem::Kind::Add, "Add a playlist or IPTV list", ""});
     const bool manageable = (s_.my_playlists != nullptr && !s_.my_playlists->empty()) || !saved_.empty();
@@ -157,7 +168,7 @@ void PlaylistsPage::show_root(Ui &ui, bool focus) {
     for (const auto &f : files_) root_.push_back({RootItem::Kind::File, display_name(f.name), f.path});
     const size_t lists = root_.size() - 1;
     set_header("", "", std::to_string(lists) + (lists == 1 ? " list" : " lists"));
-    grid_->set_items(root_.size(), [this](Ui &, size_t i) -> std::unique_ptr<View> {
+    items_->set_specs(root_.size(), [this](size_t i) {
         const RootItem &r = root_[i];
         TileSpec t;
         t.title = r.name;
@@ -178,11 +189,11 @@ void PlaylistsPage::show_root(Ui &ui, bool focus) {
             t.subtitle = extension_upper(r.location) + " · on a drive";
             t.badge = extension_upper(r.location);
         }
-        return std::make_unique<Tile>(t);
+        return t;
     });
     message_->set_visible(false);
     hint_->set_text(manageable ? "Hold OK on a list for its options (rename, edit, delete), or click its three dots." : "");
-    if (focus) grid_->focus_index(ui, std::min(at, root_.size() - 1));
+    if (focus) items_->focus_index(ui, std::min(at, root_.size() - 1));
 }
 
 void PlaylistsPage::open_list(Ui &ui, const std::string &name, const std::string &location) {
@@ -261,7 +272,7 @@ void PlaylistsPage::show_list(Ui &ui, Playlist list, const std::string &error) {
 void PlaylistsPage::show_groups(Ui &ui, size_t focus) {
     level_ = Level::Groups;
     set_header(list_name_, "", std::to_string(groups_.size()) + " groups · " + std::to_string(list_.items.size()) + " entries");
-    grid_->set_items(groups_.size(), [this](Ui &, size_t i) -> std::unique_ptr<View> {
+    items_->set_specs(groups_.size(), [this](size_t i) {
         const std::string &g = groups_[i];
         const size_t n = static_cast<size_t>(std::count_if(list_.items.begin(), list_.items.end(),
                                                            [&](const PlaylistItem &x) { return x.group == g; }));
@@ -269,10 +280,10 @@ void PlaylistsPage::show_groups(Ui &ui, size_t focus) {
         t.title = g.empty() ? "Other" : g;
         t.subtitle = std::to_string(n) + (n == 1 ? " entry" : " entries");
         t.icon_url = ui::icon("folder");
-        return std::make_unique<Tile>(t);
+        return t;
     });
     hint_->set_text("Back: the lists");
-    grid_->focus_index(ui, std::min(focus, groups_.size() - 1));
+    items_->focus_index(ui, std::min(focus, groups_.size() - 1));
 }
 
 void PlaylistsPage::show_entries(Ui &ui, const std::string &group) {
@@ -283,7 +294,7 @@ void PlaylistsPage::show_entries(Ui &ui, const std::string &group) {
         if (i.group == group || groups_.size() <= 1) shown_.push_back(&i);
     set_header(list_name_, groups_.size() > 1 ? (group.empty() ? "Other" : group) : "",
                std::to_string(shown_.size()) + (shown_.size() == 1 ? " entry" : " entries"));
-    grid_->set_items(shown_.size(), [this](Ui &, size_t i) -> std::unique_ptr<View> {
+    items_->set_specs(shown_.size(), [this](size_t i) {
         TileSpec t;
         if (has_menu(i)) t.on_menu = [this, i](Ui &u) { item_menu(u, i); };
         const PlaylistItem &it = *shown_[i];
@@ -294,11 +305,11 @@ void PlaylistsPage::show_entries(Ui &ui, const std::string &group) {
         const std::string d = duration_text(it.duration_ms);
         t.subtitle = it.location.find("://") != std::string::npos ? mrl_protocol(it.location) : "File";
         if (!d.empty()) t.corner = d;
-        return std::make_unique<Tile>(t);
+        return t;
     });
     hint_->set_text(mine_ >= 0 ? "Hold OK on an entry to remove it, or click its three dots. Back: the lists"
                                : groups_.size() > 1 ? "Back: the groups" : "Back: the lists");
-    grid_->focus_index(ui, 0);
+    items_->focus_index(ui, 0);
 }
 
 void PlaylistsPage::activate(Ui &ui, size_t i) {
@@ -344,9 +355,10 @@ void PlaylistsPage::activate(Ui &ui, size_t i) {
 }
 
 bool PlaylistsPage::on_action(Ui &ui, const input::ActionEvent &e) {
+    if (view_ctl_->handle_key(ui, e)) return true;  // Green: grid or list
     // Red: the focused item's options (as its "⋮").
     if (e.action == input::Action::Red && (level_ == Level::Root || level_ == Level::Entries)) {
-        if (e.phase == input::Phase::Press && has_menu(grid_->focused_index())) item_menu(ui, grid_->focused_index());
+        if (e.phase == input::Phase::Press && has_menu(items_->focused_index())) item_menu(ui, items_->focused_index());
         return true;
     }
     if (e.action != input::Action::Back || level_ == Level::Root) return Page::on_action(ui, e);

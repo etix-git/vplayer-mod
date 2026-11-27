@@ -17,6 +17,8 @@
 // Threading: servers() from any thread; list() blocks (a worker), cancellable.
 #pragma once
 
+#include "library.hpp"
+
 #include "wnk/async/async.hpp"
 #include "wnk/platform/files.hpp"
 #include "wnk/storage/kv.hpp"
@@ -36,6 +38,12 @@ struct NetEntry {
     Kind kind = Kind::Other;
     std::string detail;  // "SMB share", "DLNA media server", ...
     std::vector<std::string> subtitles;  // subtitle files beside it, as VLC matched them (their MRLs)
+    // The item's date (seconds since the epoch, UTC), 0 when the server gave none. SMB, NFS, SFTP,
+    // FTP and file:// listings: the modified time, folders included (libvlc_media_get_filestat, from
+    // our libVLC patches 0011/0012; FTP only when the server lists with MLSD, not NLST). DLNA: the
+    // item's dc:date (VLC's Date meta), which depends on the server (MiniDLNA: the file's; Plex,
+    // Jellyfin: the release). Shares and exports carry none.
+    int64_t date_s = 0;
     bool playable() const { return kind == Kind::Video || kind == Kind::Audio || kind == Kind::Media; }
 };
 
@@ -75,6 +83,13 @@ std::string mrl_protocol(const std::string &mrl);
 bool looks_like_url(const std::string &text);
 // What an entry is from its name (extension) and whether libVLC called it a folder.
 NetEntry::Kind net_kind(const std::string &name, bool folder);
+// A DLNA dc:date ("2024", "2024-03-12", "2024-03-12T20:15:00", with ".123", "Z" or "+02:00") as
+// seconds since the epoch (UTC); 0 when it is not one.
+int64_t parse_dlna_date(const std::string &text);
+// Folders and servers first, then by name (natural order) or date (entries without one last).
+void sort_net_entries(std::vector<NetEntry> *entries, SortMode mode);
+// Whether any entry (a folder too, not a server) has a date.
+bool net_has_dates(const std::vector<NetEntry> &entries);
 // For the player: the entry as a FileEntry whose path is the MRL.
 wnk::platform::FileEntry to_file_entry(const NetEntry &e);
 

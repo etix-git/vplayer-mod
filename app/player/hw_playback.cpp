@@ -237,12 +237,10 @@ class HwPlayback final : public Playback {
     }
     std::string subtitle_ass_header() const override {
         if (!controller_) return {};
-        const int track = controller_->subtitle_track();
-        const std::string header = source_->ass_header(track);
-        // SubRip: libass draws its placed lines ({\an8}) with a style like the plain text's.
-        if (header.empty() && source_->subtitle_codec(track) == "subt")
-            return subrip_ass_header(look_scale_, look_box_, look_yellow_, lift_);
-        return header;
+        const int track = subtitle_track();
+        // Text without a script of its own: libass draws it in the viewer's look.
+        if (in_look(track)) return ::vplayer::subtitle_ass_header(look_, lift_);
+        return source_->ass_header(track);
     }
     bool set_picture_area(int mode, float zoom, float crop) override {
         area_mode_ = mode;
@@ -251,17 +249,15 @@ class HwPlayback final : public Playback {
         apply_area();
         return true;
     }
-    void set_subtitle_look(float scale, bool box, bool yellow) override {
-        look_scale_ = scale;
-        look_box_ = box;
-        look_yellow_ = yellow;
-        if (controller_) source_->set_subrip_all_ass(yellow);  // the plain-text view draws white only
+    bool set_subtitle_look(const SubtitleLook &look) override {
+        if (look == look_) return false;
+        look_ = look;
+        return controller_ && in_look(subtitle_track());
     }
     bool set_subtitle_lift(float fraction) override {
         if (fraction == lift_) return false;
         lift_ = fraction;
-        return controller_ && source_->subtitle_codec(controller_->subtitle_track()) == "subt" &&
-               source_->ass_header(controller_->subtitle_track()).empty();
+        return controller_ && in_look(subtitle_track());
     }
     std::pair<int, int> video_size() const override {
         if (!controller_) return {0, 0};
@@ -352,6 +348,15 @@ class HwPlayback final : public Playback {
     }
 
  private:
+    // Whether `track` is drawn in the viewer's look: captions, teletext and text without a script of
+    // its own (styled ASS keeps its styles; pictures are pictures).
+    bool in_look(int track) const {
+        if (track == VlcSource::kClosedCaptionsTrack || track == VlcSource::kClosedCaptions708Track) return true;
+        if (track < 0 || !source_->ass_header(track).empty()) return false;
+        const std::string codec = source_->subtitle_codec(track);
+        return codec == "subt" || codec == "tx3g" || codec == "wvtt" || codec == "telx";
+    }
+
     std::unique_ptr<media::PlaybackController> controller_;
     VlcSource *source_ = nullptr;
     std::chrono::steady_clock::time_point next_sync_{};
@@ -360,13 +365,11 @@ class HwPlayback final : public Playback {
     AudioEffects effects_;  // what this file was opened with
     bool cc_selected_ = false;
     int cc_track_ = -1;  // which caption track, while cc_selected_
-    float lift_ = 0.07f;  // SubRip lines' bottom margin (set_subtitle_lift)  // closed captions shown (from the video, not a libVLC track)
+    float lift_ = 0;  // the controls' room at the subtitles' edge (set_subtitle_lift)
     int area_mode_ = 0;  // AspectMode: Fit
     float area_zoom_ = 1;
     float area_crop_ = 0;
-    float look_scale_ = 0.055f;
-    bool look_box_ = false;
-    bool look_yellow_ = false;
+    SubtitleLook look_;
     std::string backend_name_, error_;
 
     // The picture's rectangle in the TV's 1920x1080 app space for the aspect mode and zoom (modes as

@@ -747,14 +747,14 @@ int VlcSource::on_send(void *opaque, void *id, const uint8_t *data, size_t size,
                 s->bitmap->set_video_size(static_cast<int>(self->video_->width), static_cast<int>(self->video_->height));
             cues = s->bitmap->decode(data, size, s->es_id, t - self->base_us_);
         } else if (auto cue = text_subtitle_cue(s->codec, data, size, s->encoding.empty() ? nullptr : s->encoding.c_str(),
-                                                s->es_id, t - self->base_us_, length, self->subrip_all_ass_.load())) {
+                                                s->es_id, t - self->base_us_, length)) {
             cues.push_back(std::move(cue));
         }
         for (auto &cue : cues) {
             Item item;
             item.stream = s;
             item.pts = cue->start_us;
-            item.cue = std::move(cue);
+            item.cue = with_ass_event(std::move(cue));  // teletext's lines too: drawn in the viewer's look
             self->queue_.push_back(std::move(item));
         }
         if (!cues.empty()) self->cv_.notify_all();
@@ -848,7 +848,7 @@ int VlcSource::on_send(void *opaque, void *id, const uint8_t *data, size_t size,
                         Item ci;
                         ci.stream = s;
                         ci.pts = cue->start_us;
-                        ci.cue = std::move(cue);
+                        ci.cue = with_ass_event(std::move(cue));  // drawn in the viewer's look
                         self->queue_.push_back(std::move(ci));
                     }
                 };

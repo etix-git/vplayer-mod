@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <ctime>
 #include <sys/stat.h>
 #include <utility>
 #include <vector>
@@ -138,6 +139,42 @@ std::string disc_folder_kind(const std::string &path) {
     if (path.rfind("dvd://", 0) == 0) return "DVD";
     if (path.rfind("bluray://", 0) == 0) return "BD";
     return {};
+}
+
+void sort_files(std::vector<platform::FileEntry> *v, SortMode mode) {
+    std::stable_sort(v->begin(), v->end(), [mode](const platform::FileEntry &a, const platform::FileEntry &b) {
+        const bool fa = a.kind == platform::FileKind::Folder, fb = b.kind == platform::FileKind::Folder;
+        if (fa != fb) return fa;
+        if (mode != SortMode::Name && a.modified_s != b.modified_s) {
+            if (a.modified_s == 0 || b.modified_s == 0) return b.modified_s == 0;  // undated last
+            return mode == SortMode::Newest ? a.modified_s > b.modified_s : a.modified_s < b.modified_s;
+        }
+        return platform::natural_less(a.name, b.name);
+    });
+}
+
+bool has_dates(const std::vector<platform::FileEntry> &entries) {
+    return std::any_of(entries.begin(), entries.end(), [](const platform::FileEntry &e) { return e.modified_s > 0; });
+}
+
+std::string date_text(int64_t seconds, int64_t now_seconds) {
+    if (seconds <= 0) return {};
+    const std::time_t t = static_cast<std::time_t>(seconds), now = static_cast<std::time_t>(now_seconds);
+    std::tm d{}, n{};
+    localtime_r(&t, &d);
+    localtime_r(&now, &n);
+    // Whole days between the two calendar dates (noon to noon, so DST shifts do not matter).
+    std::tm dn = d, nn = n;
+    dn.tm_hour = nn.tm_hour = 12;
+    dn.tm_min = nn.tm_min = dn.tm_sec = nn.tm_sec = 0;
+    dn.tm_isdst = nn.tm_isdst = -1;
+    const double days = std::difftime(std::mktime(&nn), std::mktime(&dn)) / 86400.0;
+    if (days > -0.5 && days < 0.5) return "Today";
+    if (days >= 0.5 && days < 1.5) return "Yesterday";
+    static const char *months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%d %s %d", d.tm_mday, months[d.tm_mon % 12], d.tm_year + 1900);
+    return buf;
 }
 
 std::string display_name(const std::string &name) {

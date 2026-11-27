@@ -7,6 +7,7 @@
 #include "wnk/log.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <set>
 
 namespace vplayer {
@@ -14,7 +15,6 @@ namespace vplayer {
 using namespace wnk::ui;
 using wnk::Size;
 namespace platform = wnk::platform;
-using vplayer::ui::Tile;
 using vplayer::ui::TileSpec;
 namespace metric = vplayer::ui::metric;
 
@@ -117,19 +117,27 @@ SearchScreen::SearchScreen(Services &services) : Screen("search"), s_(services) 
     field_->set_on_submit([this](Ui &u, const std::string &text) {
         query_ = text;
         refresh(u);
-        if (!results_.empty()) grid_->focus_index(u, 0);
+        if (!results_.empty()) items_->focus_index(u, 0);
     });
     count_ = &top.add<Label>("");
     count_->set_font_size(20);
     count_->set_muted(true);
     count_->set_align(Align::End, Align::Center);
+    view_ctl_ = &top.add<ui::ViewControls>(
+        "search",
+        [this](Ui &u, bool list, SortMode sort) {
+            store_view_prefs(s_, "search", list, sort);
+            show_results(u);
+        },
+        std::vector<std::string>{"Best match", "Newest", "Oldest"});
+    const ViewPrefs prefs = view_prefs(s_, "search");
+    view_ctl_->set_state(prefs.list, static_cast<SortMode>(prefs.sort));
+    view_ctl_->set_dates_available(false);  // until results with dates show
 
     auto &body = col.add<View>();
     body.set_height(Dim::fill());
-    grid_ = &body.add<CollectionView>(Axis::Vertical, 5, Size{metric::tile_w, metric::tile_h}, metric::tile_gap);
-    grid_->set_content_padding(Insets{12, 20, 12, 12});
-    grid_->name = "search.grid";
-    grid_->on_activate = [this](Ui &ui, size_t i) { activate(ui, i); };
+    items_ = &body.add<ui::ItemsView>("search");
+    items_->on_activate = [this](Ui &ui, size_t i) { activate(ui, i); };
     message_ = &body.add<Label>("Type a name: a film, a series, a song, a playlist.");
     message_->set_font_size(24);
     message_->set_muted(true);
@@ -176,13 +184,37 @@ void SearchScreen::index() {
         });
 }
 
-void SearchScreen::refresh(Ui &) {
-    results_.clear();
+bool SearchScreen::on_action(Ui &ui, const wnk::input::ActionEvent &e) {
+    if (view_ctl_->handle_key(ui, e)) return true;  // Green: grid or list; Yellow: the order
+    return Screen::on_action(ui, e);
+}
+
+void SearchScreen::refresh(Ui &ui) {
+    matched_.clear();
     for (const auto &e : all_) {
-        if (results_.size() >= kMaxResults) break;
-        if (search_match(e.name, query_)) results_.push_back(e);
+        if (matched_.size() >= kMaxResults) break;
+        if (search_match(e.name, query_)) matched_.push_back(e);
     }
-    grid_->set_items(results_.size(), [this](Ui &, size_t i) -> std::unique_ptr<View> {
+    // Dates: the drives' files have them, history entries (network files too) do not.
+    view_ctl_->set_dates_available(has_dates(matched_));
+    show_results(ui);
+}
+
+void SearchScreen::show_results(Ui &ui) {
+    const bool had = ui.has_focus_within(items_);
+    const size_t at = items_->focused_index();
+    const std::string path = had && at < results_.size() ? results_[at].path : std::string();
+    results_ = matched_;
+    const SortMode mode = view_ctl_->effective_sort();
+    if (mode != SortMode::Name) {  // by date, undated last; else the matcher's order
+        std::stable_sort(results_.begin(), results_.end(), [mode](const platform::FileEntry &a, const platform::FileEntry &b) {
+            if (a.modified_s == b.modified_s) return false;
+            if (a.modified_s == 0 || b.modified_s == 0) return b.modified_s == 0;
+            return mode == SortMode::Newest ? a.modified_s > b.modified_s : a.modified_s < b.modified_s;
+        });
+    }
+    const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    items_->set_specs(ui, results_.size(), [this, now](size_t i) {
         const auto &e = results_[i];
         TileSpec t;
         t.title = display_name(e.name);
@@ -192,8 +224,15 @@ void SearchScreen::refresh(Ui &) {
         t.icon_url = ui::icon(e.kind == platform::FileKind::Audio ? "music" : e.kind == platform::FileKind::Playlist ? "playlist" : "film");
         t.tint = ui::tint_for(e.name);
         t.badge = extension_upper(e.name);
-        return std::make_unique<Tile>(t);
-    });
+        // The list view's right-hand column: the date and size (the line under the title is the folder).
+        const std::string date = date_text(e.modified_s, now);
+        const std::string size = e.size > 0 ? format_bytes(e.size) : std::string();
+        t.meta = date.empty() ? size : size.empty() ? date : date + " · " + size;
+        return t;
+    }, view_ctl_->list());
+    if (!path.empty())
+        for (size_t i = 0; i < results_.size(); ++i)
+            if (results_[i].path == path) items_->focus_index(ui, i);
     const bool searching = !query_.empty();
     count_->set_text(!indexed_ || all_.empty() ? "" : searching ? std::to_string(results_.size()) + (results_.size() >= kMaxResults ? "+" : "") + " found" : std::to_string(all_.size()) + " files");
     message_->set_text(searching ? "Nothing matches “" + query_ + "”." : "Type a name: a film, a series, a song, a playlist.");

@@ -66,19 +66,78 @@ TEST("subrip_placement_to_ass") {
     CHECK_EQ(c->text, std::string("Top and orange\nline"));
     REQUIRE(c->ass_events.size() == 1);
     CHECK_EQ(c->ass_events[0], std::string("10000,0,Default,,0,0,0,,{\\an8}{\\i1}Top{\\i0} and {\\c&H0080FF&}orange{\\c}\\Nline"));
-    // Italic alone goes to libass too (the plain-text view has no italics); untagged lines do not.
+    // Every line goes to libass, in the viewer's look: tagged or not.
     const auto italic = cue("subt", "<i>italic</i>");
     REQUIRE(italic->ass_events.size() == 1);
     CHECK_EQ(italic->ass_events[0], std::string("10000,0,Default,,0,0,0,,{\\i1}italic{\\i0}"));
-    CHECK(cue("subt", "plain line")->ass_events.empty());
-    CHECK(subrip_ass_header().find("Style: Default,Inter") != std::string::npos);
+    const auto plain = cue("subt", "plain line");
+    REQUIRE(plain->ass_events.size() == 1);
+    CHECK_EQ(plain->ass_events[0], std::string("10000,0,Default,,0,0,0,,plain line"));
+    CHECK(subtitle_ass_header().find("Style: Default,Inter") != std::string::npos);
 }
 
-TEST("subrip_colour") {
-    CHECK(subrip_ass_header(0.055f, false, true).find(",&H0000FFFF,") != std::string::npos);  // yellow (BGR)
-    CHECK(subrip_ass_header(0.055f, false, false).find(",&H00FFFFFF,") != std::string::npos);
+// The look's colours as ASS "&HAABBGGRR" (alpha counts transparency).
+TEST("look_colours") {
+    SubtitleLook yellow;
+    yellow.colour = 0xFFFF00;
+    CHECK(subtitle_ass_header(yellow).find(",&H0000FFFF,") != std::string::npos);  // BGR
+    CHECK(subtitle_ass_header().find(",&H00FFFFFF,") != std::string::npos);
+    SubtitleLook faded;
+    faded.transparency = 50;  // 128 of 255
+    CHECK(subtitle_ass_header(faded).find(",&H80FFFFFF,") != std::string::npos);
     CHECK_EQ(subrip_ass_event("plain", true), std::string("0,0,Default,,0,0,0,,plain"));
     CHECK(subrip_ass_event("plain", false).empty());
+}
+
+// The whole style line: the default look (white, a normal black outline, no box, bottom centre 80 px
+// up), and one with a box: BorderStyle 4, the box colour, padded by Shadow, the outline fading with
+// the text.
+TEST("look_style_line") {
+    CHECK(subtitle_ass_header().find("Style: Default,Inter,59,&H00FFFFFF,&H000000FF,&H00000000,&HFF000000,"
+                                     "-1,0,0,0,100,100,0,0,1,3,0,2,96,96,80,1\n") != std::string::npos);
+    SubtitleLook l;
+    l.transparency = 50;
+    l.outline_transparency = 50;  // 0.5 * 0.5: 75 % transparent, 191
+    l.box_colour = 0x000080;      // navy
+    l.box_transparency = 30;      // 77
+    l.size = 2;                   // 76 px
+    l.outline = 4;                // 0.11 * 76 = 8.4
+    CHECK(subtitle_ass_header(l).find("Style: Default,Inter,76,&H80FFFFFF,&H000000FF,&HBF000000,&H4D800000,"
+                                      "-1,0,0,0,100,100,0,0,4,8.4,19,2,96,96,80,1\n") != std::string::npos);
+    SubtitleLook none;
+    none.outline = 0;
+    CHECK(subtitle_ass_header(none).find(",0,0,1,0,0,2,") != std::string::npos);  // no outline at all
+}
+
+// Bottom and top centre, the middle of either side (wrapping in that half); the controls' room.
+TEST("look_positions") {
+    SubtitleLook l;
+    CHECK(subtitle_ass_header(l).find(",2,96,96,80,1\n") != std::string::npos);
+    CHECK(subtitle_ass_header(l, 0.28f).find(",2,96,96,302,1\n") != std::string::npos);  // above the bar
+    l.position = SubtitleLook::Top;
+    l.margin = 40;
+    CHECK(subtitle_ass_header(l).find(",8,96,96,40,1\n") != std::string::npos);
+    CHECK(subtitle_ass_header(l, 0.14f).find(",8,96,96,151,1\n") != std::string::npos);  // under the title line
+    l.position = SubtitleLook::Left;
+    CHECK(subtitle_ass_header(l, 0.28f).find(",4,40,1056,0,1\n") != std::string::npos);
+    l.position = SubtitleLook::Right;
+    CHECK(subtitle_ass_header(l).find(",6,1056,40,0,1\n") != std::string::npos);
+}
+
+// Plain text (teletext, captions, MP4 text, WebVTT) as an ASS event: braces escaped, a backslash that
+// would be an escape kept as text, line breaks as \N.
+TEST("plain_ass_event") {
+    CHECK_EQ(plain_ass_event("a{b}c\\nd\\x\ne", 7),
+             std::string("7,0,Default,,0,0,0,,a\\{b\\}c\\\u2060nd\\x\\Ne"));
+    wnk::media::SubtitleCue t;
+    t.start_us = 2'500'000;
+    t.text = "Teletext";
+    const auto styled = with_ass_event(std::make_shared<const wnk::media::SubtitleCue>(t));
+    REQUIRE(styled->ass_events.size() == 1);
+    CHECK_EQ(styled->ass_events[0], std::string("2500,0,Default,,0,0,0,,Teletext"));
+    t.text.clear();
+    CHECK(with_ass_event(std::make_shared<const wnk::media::SubtitleCue>(t))->ass_events.empty());  // clears
+    CHECK_EQ(cue("tx3g", std::string("\0\x05Hello", 7))->ass_events.size(), size_t{1});
 }
 
 TEST("subrip_open_end_and_nul") {
@@ -167,7 +226,7 @@ TEST("subrip_placed_line_rendered") {
     std::string err;
     auto r = wnk::media::AssRenderer::create(VPLAYER_TEST_FONT, &err);
     REQUIRE(r != nullptr);
-    REQUIRE(r->set_track(subrip_ass_header()));
+    REQUIRE(r->set_track(subtitle_ass_header()));
     wnk::media::SubtitleCue cue;
     cue.start_us = 0;
     cue.end_us = 5'000'000;
@@ -191,7 +250,9 @@ TEST("subrip_style_applies") {
     std::string err;
     auto r = wnk::media::AssRenderer::create(VPLAYER_TEST_FONT, &err);
     REQUIRE(r != nullptr);
-    REQUIRE(r->set_track(subrip_ass_header(0.055f, false, true)));
+    SubtitleLook yellow_look;
+    yellow_look.colour = 0xFFFF00;
+    REQUIRE(r->set_track(subtitle_ass_header(yellow_look)));
     wnk::media::SubtitleCue cue;
     cue.start_us = 0;
     cue.end_us = 5'000'000;
@@ -217,7 +278,7 @@ TEST("subrip_consecutive_cues_rendered") {
     std::string err;
     auto r = wnk::media::AssRenderer::create(VPLAYER_TEST_FONT, &err);
     REQUIRE(r != nullptr);
-    REQUIRE(r->set_track(subrip_ass_header()));
+    REQUIRE(r->set_track(subtitle_ass_header()));
     const std::string a = "<i>first</i>", b = "{\\an8}second";
     const auto ca = text_subtitle_cue(fourcc("subt"), reinterpret_cast<const uint8_t *>(a.data()), a.size(), nullptr, 2,
                                       1'000'000, 4'000'000);
@@ -234,8 +295,35 @@ TEST("subrip_consecutive_cues_rendered") {
     CHECK(!regions.empty());
 }
 
-// The bottom margin follows the control bar (subrip_ass_header's margin).
-TEST("subrip_header_margin") {
-    CHECK(subrip_ass_header(0.055f, false, false, 0.07f).find(",96,96,76,1") != std::string::npos);
-    CHECK(subrip_ass_header(0.055f, false, false, 0.28f).find(",96,96,302,1") != std::string::npos);
+// A box (BorderStyle 4) as libass draws it: one rectangle in the box colour behind the line.
+TEST("look_box_rendered") {
+    if (!wnk::media::AssRenderer::available()) return;
+    std::string err;
+    auto r = wnk::media::AssRenderer::create(VPLAYER_TEST_FONT, &err);
+    REQUIRE(r != nullptr);
+    SubtitleLook l;
+    l.box_colour = 0x0000FF;  // blue
+    l.box_transparency = 0;
+    REQUIRE(r->set_track(subtitle_ass_header(l)));
+    wnk::media::SubtitleCue cue;
+    cue.start_us = 0;
+    cue.end_us = 5'000'000;
+    cue.ass_events.push_back(plain_ass_event("Boxed line", 1));
+    r->add_events(cue);
+    std::vector<wnk::media::AssRenderer::Region> regions;
+    bool changed = false;
+    REQUIRE(r->render(1'000'000, 1920, 1080, 1920, 1080, &regions, &changed));
+    int blue = 0, white = 0, top = 1080;
+    for (const auto &g : regions) {
+        top = std::min(top, g.y);
+        for (size_t i = 0; i + 3 < g.rgba.size(); i += 4) {
+            if (g.rgba[i + 3] < 250) continue;
+            if (g.rgba[i] < 40 && g.rgba[i + 1] < 40 && g.rgba[i + 2] > 200) ++blue;
+            if (g.rgba[i] > 200 && g.rgba[i + 1] > 200 && g.rgba[i + 2] > 200) ++white;
+        }
+    }
+    std::printf("box: blue %d white %d, top %d\n", blue, white, top);
+    CHECK(blue > white);  // the box is larger than the letters on it
+    CHECK(white > 0);
+    CHECK(top > 900);     // at the bottom
 }
