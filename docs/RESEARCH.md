@@ -322,3 +322,28 @@ Built and tested on the host only (the TV run comes later):
   having VLC convert its range with swscale for every picture, one suspect for §10's dropped frames;
   a 5-second log line (pictures handed over, longest gap, VLC's shown/lost/decoded) is there to find
   the rest on the TV.
+
+## 17. USB drives the TV does not share with apps (OLED65C1PTB, webOS 6.5.3, 2026-11-27) [dev]
+
+- A 1 TB exFAT hard disk showed in LG's own player but never in Pylon, whether plugged in while
+  Pylon ran or before its first start after a reboot. Inside the jail `/tmp/usb/sda/sda1` was an
+  empty folder.
+- The Developer Mode jail (`/var/palm/jail/<app id>`, a chroot in the TV's own mount namespace) gets
+  `/tmp` from `/etc/jail_native_devmode.conf` as `mount rw /tmp`: a plain, non-recursive bind of the
+  TV's private tmpfs, so the drives mounted under `/tmp/usb` are not part of it. `mountusbdir` is
+  commented out in that file; LG's WAP jail has `smount ro /tmp/usb` instead.
+- The TV copies some partitions into the jails itself (an earlier FAT stick: `tfat`, `gid=5000`,
+  `/dev/sda1 /var/palm/jail/<app>/tmp/usb/sda/sda1` in the TV's table) and not others (this disk:
+  kernel `exfat`, `fmask=0022`, root only, in no jail). PDM's own mount options always carry
+  `gid=5000,umask=0002`, so this mount looks like PDM's fallback. Which component makes the copies is
+  inside LG's closed PDM and jailer and was not found.
+- From the jail, `/proc/1/mounts` lists the TV's own mount table (`/proc` is the TV's, no `hidepid`),
+  so the app can tell "plugged in but not shared" from "nothing plugged in": `tv_volumes()` and
+  `unshared_volumes()` (app/library.hpp). Home, Browse and Music say so instead of "Plug in a USB
+  drive", and log the TV's mount line for each such partition.
+- Root can add the missing copy (`mount -o bind /tmp/usb/sda/sda1 /var/palm/jail/<app>/tmp/usb/sda/sda1`)
+  and a running app sees it at once. The app has no root code; [USB-DRIVES.md](USB-DRIVES.md) has a
+  one-pass script for rooted TVs that mounts the missing copies (every partition of every disk),
+  run by hand after Pylon has started: the jail is built at the app's first start after boot, so at
+  boot there is nothing to mount into yet.
+

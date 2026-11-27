@@ -7,6 +7,7 @@
 #include "thumbnails.hpp"
 
 #include "wnk/log.hpp"
+#include "wnk/platform/process.hpp"
 
 #include <algorithm>
 #include <ctime>
@@ -132,6 +133,24 @@ Label &section_title(View &parent, const std::string &text) {
 
 }  // namespace
 
+void log_unshared(const std::vector<platform::RemovableVolume> &unshared) {
+    static bool first = true;
+    static std::vector<platform::RemovableVolume> logged;
+    if (!first && same_volumes(unshared, logged)) return;
+    if (first && platform::kIsWebOS) {
+        bool readable = false;
+        tv_mount_line({}, &readable);
+        WNK_LOGI(kCat, "TV mount table (/proc/1/mounts) %s", readable ? "readable" : "not readable: using /tmp/usb folders");
+    }
+    first = false;
+    logged = unshared;
+    for (const auto &v : unshared) {
+        const std::string line = tv_mount_line(v.path);
+        WNK_LOGI(kCat, "not shared with the app by the TV: %s (%s)", v.path.c_str(),
+                 line.empty() ? "folder under /tmp/usb" : line.c_str());
+    }
+}
+
 // ==== HomePage =======================================================================================
 
 HomePage::HomePage(Services &services) : s_(services) {
@@ -241,20 +260,33 @@ void HomePage::update(Ui &ui, float dt) {
 
 void HomePage::refresh_volumes(Ui &ui, bool force) {
     auto vols = media_volumes();
-    if (!force && same_volumes(vols, volumes_)) return;
+    auto unshared = unshared_volumes(tv_volumes(), vols);
+    log_unshared(unshared);
+    const bool drives_changed = force || !same_volumes(vols, volumes_);
+    if (!drives_changed && same_volumes(unshared, unshared_)) return;
     volumes_ = std::move(vols);
+    unshared_ = std::move(unshared);
 
-    if (volumes_.empty()) {
+    if (volumes_.empty() && !unshared_.empty()) {
+        // Connected, but the TV kept them out of the app's jail (docs/USB-DRIVES.md).
+        const std::string what = unshared_.size() == 1 ? "But the TV did not share it with apps. "
+                                                       : unshared_names(unshared_) + ": the TV did not share them with apps. ";
+        hero_->set_texts("USB DRIVE", unshared_title(unshared_), what + unshared_hint(unshared_));
+    } else if (volumes_.empty()) {
         hero_->set_texts("GET STARTED", "Plug in a USB drive",
                          "Or open a share on your network. Videos, music and playlists in almost any format.");
     } else {
         const auto &v = volumes_.front();
         std::string detail = volume_detail(v);
         if (volumes_.size() > 1) detail += " · " + std::to_string(volumes_.size() - 1) + " more";
+        if (!unshared_.empty()) detail += " · " + std::to_string(unshared_.size()) + " not shared by the TV";
         hero_->set_texts(v.fs_type == "folder" ? "FOLDER" : "USB DRIVE", v.name, detail);
     }
-    recent_empty_->set_text(volumes_.empty() ? "Plug in a USB drive to see its newest videos here."
-                                             : "Looking for videos…");
+    if (!drives_changed) {  // only the note changed: the newest videos stay as they are
+        if (volumes_.empty()) recent_empty_->set_text(no_drive_text());
+        return;
+    }
+    recent_empty_->set_text(volumes_.empty() ? no_drive_text() : "Looking for videos…");
     recent_empty_->set_visible(true);
     (void)ui;
 
@@ -263,6 +295,11 @@ void HomePage::refresh_volumes(Ui &ui, bool force) {
         s_.ctx->pool(), s_.ctx->dispatcher(), lifetime_.weak(), wnk::async::CancellationToken{},
         [vols_copy](const wnk::async::CancellationToken &) { return recent_videos(vols_copy, 20); },
         [this](std::vector<platform::FileEntry> files) { show_recent(s_.ctx->ui(), std::move(files)); });
+}
+
+std::string HomePage::no_drive_text() const {
+    if (!unshared_.empty()) return unshared_text(unshared_) + ".";
+    return "Plug in a USB drive to see its newest videos here.";
 }
 
 void HomePage::show_recent(Ui &ui, std::vector<platform::FileEntry> files) {
@@ -314,8 +351,7 @@ void HomePage::show_rail(Ui &) {
     recent_source_->set_text(recent_.empty() ? "" : "Newest videos on your drives");
     recent_empty_->set_visible(recent_.empty() && recent_loaded_);
     if (recent_.empty()) {
-        recent_empty_->set_text(volumes_.empty() ? "Plug in a USB drive to see its newest videos here."
-                                                 : "No videos found on the connected drives.");
+        recent_empty_->set_text(volumes_.empty() ? no_drive_text() : "No videos found on the connected drives.");
     }
 }
 
@@ -422,7 +458,10 @@ void BrowsePage::update(Ui &ui, float dt) {
     if (poll_ < kPollSeconds) return;
     poll_ = 0;
     auto vols = media_volumes();
-    if (same_volumes(vols, volumes_)) return;
+    auto unshared = unshared_volumes(tv_volumes(), vols);
+    log_unshared(unshared);
+    if (same_volumes(vols, volumes_) && same_volumes(unshared, unshared_)) return;
+    unshared_ = std::move(unshared);
     if (folder_.empty()) {
         show_volumes(ui);
     } else {
@@ -506,11 +545,20 @@ void BrowsePage::show_volumes(Ui &ui, const std::string &focus_path) {
     folder_.clear();
     entries_.clear();
     volumes_ = media_volumes();
+    unshared_ = unshared_volumes(tv_volumes(), volumes_);
+    log_unshared(unshared_);
     set_crumbs("");
-    count_->set_text(volumes_.size() == 1 ? "1 drive" : std::to_string(volumes_.size()) + " drives");
+    std::string count = volumes_.size() == 1 ? "1 drive" : std::to_string(volumes_.size()) + " drives";
+    if (!unshared_.empty()) count += " · " + std::to_string(unshared_.size()) + " not shared by the TV";
+    count_->set_text(count);
     view_ctl_->set_dates_available(false);  // drives are not sorted by date
     show_items();
-    message_->set_text("No USB drive is connected.\nPlug one into the TV and it shows up here.");
+    if (!unshared_.empty()) {
+        // Connected, but the TV kept them out of the app's jail (docs/USB-DRIVES.md).
+        message_->set_text(unshared_text(unshared_) + ".\n" + unshared_hint(unshared_));
+    } else {
+        message_->set_text("No USB drive is connected.\nPlug one into the TV and it shows up here.");
+    }
     message_->set_visible(volumes_.empty());
     place_focus(ui, focus_path);
 }

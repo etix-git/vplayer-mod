@@ -8,6 +8,7 @@ Not affiliated with VideoLAN. "VLC" is a VideoLAN trademark.
 
 - Design and evidence: [docs/RESEARCH.md](docs/RESEARCH.md)
 - Plan and status: [docs/ROADMAP.md](docs/ROADMAP.md)
+- A USB drive the TV does not share with apps: [docs/USB-DRIVES.md](docs/USB-DRIVES.md)
 
 ## What it does
 
@@ -23,7 +24,9 @@ Not affiliated with VideoLAN. "VLC" is a VideoLAN trademark.
 
 **Sources**
 
-- USB drives, with thumbnails, search and "Recently added"
+- USB drives, with thumbnails, search and "Recently added". A drive the TV did not share with apps
+  is named on Home and in Browse; on a rooted TV a script makes it visible
+  ([docs/USB-DRIVES.md](docs/USB-DRIVES.md))
 - SMB 2/3 shares with sign-in (saved, encrypted where the TV can), DLNA servers found on the
   network, NFS, FTP and SFTP
 - Folders in a grid or a list, sorted by name or by date (newest or oldest first): file dates on USB,

@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "library.hpp"
 
+#include "wnk/platform/process.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <ctime>
+#include <dirent.h>
+#include <fstream>
+#include <sstream>
 #include <sys/stat.h>
 #include <utility>
 #include <vector>
@@ -35,6 +40,107 @@ bool same_volumes(const std::vector<platform::RemovableVolume> &a, const std::ve
     for (size_t i = 0; i < a.size(); ++i)
         if (a[i].path != b[i].path) return false;
     return true;
+}
+
+namespace {
+
+constexpr const char *kTvMounts = "/proc/1/mounts";  // the TV's mount table (PID 1's root, not the jail's)
+constexpr const char *kUsbRoot = "/tmp/usb";
+
+bool read_text(const char *path, std::string *out) {
+    std::ifstream f(path);
+    if (!f) return false;
+    std::stringstream s;
+    s << f.rdbuf();
+    *out = s.str();
+    return true;
+}
+
+std::vector<std::string> subfolders(const std::string &dir) {
+    std::vector<std::string> names;
+    DIR *d = ::opendir(dir.c_str());
+    if (d == nullptr) return names;
+    while (const dirent *e = ::readdir(d)) {
+        const std::string n = e->d_name;
+        if (n == "." || n == "..") continue;
+        struct stat st {};
+        if (::stat((dir + "/" + n).c_str(), &st) == 0 && S_ISDIR(st.st_mode)) names.push_back(n);
+    }
+    ::closedir(d);
+    std::sort(names.begin(), names.end(), platform::natural_less);
+    return names;
+}
+
+// The last part of "/tmp/usb/sda/sda1": "sda1".
+std::string partition_name(const platform::RemovableVolume &v) {
+    const size_t slash = v.path.rfind('/');
+    return slash == std::string::npos ? v.path : v.path.substr(slash + 1);
+}
+
+}  // namespace
+
+std::vector<platform::RemovableVolume> tv_volumes() {
+    if (!platform::kIsWebOS) return {};
+    std::string text;
+    if (read_text(kTvMounts, &text) && !text.empty()) return platform::parse_removable_volumes(text, true);
+    // The TV's table is not readable here: the mount points' folders, /tmp/usb/<disk>/<partition>.
+    std::vector<platform::RemovableVolume> out;
+    for (const auto &disk : subfolders(kUsbRoot)) {
+        for (const auto &part : subfolders(std::string(kUsbRoot) + "/" + disk)) {
+            platform::RemovableVolume v;
+            v.path = std::string(kUsbRoot) + "/" + disk + "/" + part;
+            v.name = "USB drive " + part;
+            out.push_back(std::move(v));
+        }
+    }
+    return out;
+}
+
+std::vector<platform::RemovableVolume> unshared_volumes(const std::vector<platform::RemovableVolume> &tv,
+                                                        const std::vector<platform::RemovableVolume> &visible) {
+    std::vector<platform::RemovableVolume> out;
+    for (const auto &t : tv) {
+        const bool shared = std::any_of(visible.begin(), visible.end(),
+                                        [&](const platform::RemovableVolume &v) { return v.path == t.path; });
+        if (!shared) out.push_back(t);
+    }
+    return out;
+}
+
+std::string tv_mount_line(const std::string &path, bool *readable) {
+    std::string table;
+    const bool ok = platform::kIsWebOS && read_text(kTvMounts, &table) && !table.empty();
+    if (readable != nullptr) *readable = ok;
+    if (!ok) return {};
+    std::istringstream in(table);
+    for (std::string line; std::getline(in, line);) {
+        std::istringstream f(line);
+        std::string device, point;
+        if (f >> device >> point && point == path) return line;
+    }
+    return {};
+}
+
+std::string unshared_title(const std::vector<platform::RemovableVolume> &unshared) {
+    if (unshared.empty()) return {};
+    if (unshared.size() == 1) return "USB drive " + partition_name(unshared.front()) + " is connected";
+    return std::to_string(unshared.size()) + " USB drives are connected";
+}
+
+std::string unshared_names(const std::vector<platform::RemovableVolume> &unshared) {
+    std::string names;
+    for (const auto &v : unshared) names += (names.empty() ? "" : ", ") + partition_name(v);
+    return names;
+}
+
+std::string unshared_text(const std::vector<platform::RemovableVolume> &unshared) {
+    if (unshared.empty()) return {};
+    if (unshared.size() == 1) return unshared_title(unshared) + ", but the TV did not share it with apps";
+    return unshared_title(unshared) + " (" + unshared_names(unshared) + "), but the TV did not share them with apps";
+}
+
+std::string unshared_hint(const std::vector<platform::RemovableVolume> &unshared) {
+    return std::string("A rooted TV can share ") + (unshared.size() == 1 ? "it" : "them") + ": see the documentation.";
 }
 
 std::vector<platform::FileEntry> recent_videos(const std::vector<platform::RemovableVolume> &volumes, size_t count,

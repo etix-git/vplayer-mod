@@ -133,3 +133,58 @@ TEST("date_text") {
     CHECK_EQ(date_text(now - 400 * 86400, now).substr(date_text(now - 400 * 86400, now).size() - 4), std::string("2025"));
     CHECK(date_text(0, now).empty());
 }
+
+TEST("unshared_volumes: partitions the TV mounted but kept out of the app's jail") {
+    using wnk::platform::parse_removable_volumes;
+    // The TV's own table (/proc/1/mounts), as on an OLED65C1 (webOS 6.5.3) with two disks: sda with
+    // two partitions (the exFAT one as the TV mounted it there, root only), sdb with one. The TV
+    // copied only sdb1 into the app's jail.
+    const std::string tv_table =
+        "tmpfs /tmp tmpfs rw,relatime 0 0\n"
+        "/dev/sda1 /tmp/usb/sda/sda1 exfat rw,noatime,nodiratime,fmask=0022,dmask=0022,allow_utime=177777,"
+        "iocharset=utf8,errors=remount-ro 0 0\n"
+        "/dev/sda2 /tmp/usb/sda/sda2 tntfs rw,relatime,uid=0,gid=5000,umask=0002 0 0\n"
+        "/dev/sdb1 /tmp/usb/sdb/sdb1 tfat rw,relatime,uid=0,gid=5000,umask=0002 0 0\n"
+        "tmpfs /var/palm/jail/com.sostk.vplayer/tmp tmpfs rw,relatime 0 0\n"
+        "/dev/sdb1 /var/palm/jail/com.sostk.vplayer/tmp/usb/sdb/sdb1 tfat rw,relatime 0 0\n";
+    // The same mounts from inside the jail (/proc/self/mounts): only the copy.
+    const std::string jail_table =
+        "tmpfs /tmp tmpfs rw,relatime 0 0\n"
+        "/dev/sdb1 /tmp/usb/sdb/sdb1 tfat rw,relatime 0 0\n";
+    const auto tv = parse_removable_volumes(tv_table, true);
+    CHECK_EQ(tv.size(), size_t{3});  // the jail's copy is not counted again
+    const auto visible = parse_removable_volumes(jail_table, true);
+    const auto u = unshared_volumes(tv, visible);
+    CHECK_EQ(u.size(), size_t{2});
+    CHECK_EQ(u[0].path, std::string("/tmp/usb/sda/sda1"));
+    CHECK_EQ(u[1].path, std::string("/tmp/usb/sda/sda2"));
+    CHECK_EQ(unshared_title(u), std::string("2 USB drives are connected"));
+    CHECK_EQ(unshared_names(u), std::string("sda1, sda2"));
+    CHECK_EQ(unshared_text(u),
+             std::string("2 USB drives are connected (sda1, sda2), but the TV did not share them with apps"));
+    CHECK_EQ(unshared_hint(u), std::string("A rooted TV can share them: see the documentation."));
+
+    // Shared by a script (a copy of each partition in the jail): nothing is left.
+    CHECK(unshared_volumes(tv, tv).empty());
+    // Nothing plugged in, or off the TV.
+    CHECK(unshared_volumes({}, visible).empty());
+}
+
+TEST("unshared texts: one partition, three on two disks") {
+    auto vol = [](const std::string &path) {
+        wnk::platform::RemovableVolume v;
+        v.path = path;
+        return v;
+    };
+    const std::vector<wnk::platform::RemovableVolume> one = {vol("/tmp/usb/sda/sda1")};
+    CHECK_EQ(unshared_title(one), std::string("USB drive sda1 is connected"));
+    CHECK_EQ(unshared_text(one), std::string("USB drive sda1 is connected, but the TV did not share it with apps"));
+    CHECK_EQ(unshared_hint(one), std::string("A rooted TV can share it: see the documentation."));
+
+    const std::vector<wnk::platform::RemovableVolume> three = {vol("/tmp/usb/sda/sda1"), vol("/tmp/usb/sda/sda2"),
+                                                               vol("/tmp/usb/sdb/sdb1")};
+    CHECK_EQ(unshared_title(three), std::string("3 USB drives are connected"));
+    CHECK_EQ(unshared_text(three),
+             std::string("3 USB drives are connected (sda1, sda2, sdb1), but the TV did not share them with apps"));
+    CHECK(unshared_text({}).empty());
+}

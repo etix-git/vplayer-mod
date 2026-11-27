@@ -69,6 +69,10 @@ inline void store_view_prefs(Services &s, const std::string &key, bool list, Sor
     s.update_settings([key, list, sort](AppSettings &a) { a.views[key] = ViewPrefs{list, static_cast<int>(sort)}; });
 }
 
+// Logs the partitions the TV mounted but did not share with the app (library.hpp unshared_volumes),
+// each with the TV's mount line, once per change of the set. Main thread.
+void log_unshared(const std::vector<wnk::platform::RemovableVolume> &unshared);
+
 class Page : public wnk::ui::View {
  public:
     // The tab became visible.
@@ -87,10 +91,12 @@ class HomePage : public Page {
     void refresh_volumes(wnk::ui::Ui &ui, bool force);
     void show_recent(wnk::ui::Ui &ui, std::vector<wnk::platform::FileEntry> files);
     void show_rail(wnk::ui::Ui &ui);  // the selected list: continue watching, or recently added
+    std::string no_drive_text() const;  // the rail's note when no drive can be read
 
     Services &s_;
     wnk::async::Lifetime lifetime_;
     std::vector<wnk::platform::RemovableVolume> volumes_;
+    std::vector<wnk::platform::RemovableVolume> unshared_;  // mounted by the TV, not shared with the app
     std::vector<wnk::platform::FileEntry> recent_;
     std::vector<HistoryEntry> continue_;
     uint64_t history_gen_ = ~uint64_t{0};
@@ -134,6 +140,7 @@ class BrowsePage : public Page {
     wnk::async::Lifetime lifetime_;
     wnk::async::CancellationSource listing_;
     std::vector<wnk::platform::RemovableVolume> volumes_;
+    std::vector<wnk::platform::RemovableVolume> unshared_;  // mounted by the TV, not shared with the app
     std::vector<wnk::platform::FileEntry> entries_;
     std::string folder_;  // empty: the list of drives
     float poll_ = 0;

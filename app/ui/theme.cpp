@@ -280,6 +280,7 @@ HeroCard::HeroCard(std::string icon_url, std::string kicker, std::string title, 
     detail_ = &text.add<Label>(std::move(detail));
     detail_->set_font_size(compact ? 19 : 20);
     detail_->set_color(col::text_soft);
+    if (!compact) detail_->set_max_lines(2);  // the hero's longer notes (a drive the TV did not share)
 }
 
 void HeroCard::set_texts(const std::string &kicker, const std::string &title, const std::string &detail) {

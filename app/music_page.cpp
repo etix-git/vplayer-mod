@@ -105,6 +105,8 @@ void MusicPage::on_shown(Ui &ui) {
     if (!scanned_) {
         scanned_ = true;
         volumes_ = media_volumes();
+        unshared_ = unshared_volumes(tv_volumes(), volumes_);
+        log_unshared(unshared_);
         count_->set_text("Looking for music…");
         scan();
     }
@@ -117,7 +119,15 @@ void MusicPage::update(Ui &ui, float dt) {
     if (poll_ < kPollSeconds || !scanned_) return;
     poll_ = 0;
     auto vols = media_volumes();
-    if (same_volumes(vols, volumes_)) return;
+    auto unshared = unshared_volumes(tv_volumes(), vols);
+    log_unshared(unshared);
+    const bool same = same_volumes(vols, volumes_);
+    if (same && same_volumes(unshared, unshared_)) return;
+    unshared_ = std::move(unshared);
+    if (same) {  // only the note about drives the TV did not share changed
+        message_->set_text(empty_text());
+        return;
+    }
     volumes_ = std::move(vols);
     show_albums(ui, 0);
     scan();
@@ -205,10 +215,15 @@ void MusicPage::show_albums(Ui &ui, size_t focus, int artist) {
         t.tint = ui::tint_for(a.folder);
         return t;
     }, view_ctl_->list());
-    message_->set_text(volumes_.empty() ? "Plug in a USB drive with music: each folder of songs shows up as an album."
-                                        : scanning_ ? "Looking for music…" : "No music found on the drives.");
+    message_->set_text(empty_text());
     message_->set_visible(n == 0);
     if (n > 0 && ui.has_focus_within(this)) items_->focus_index(ui, std::min(focus, n - 1));
+}
+
+std::string MusicPage::empty_text() const {
+    if (volumes_.empty() && !unshared_.empty()) return unshared_text(unshared_) + ".\n" + unshared_hint(unshared_);
+    if (volumes_.empty()) return "Plug in a USB drive with music: each folder of songs shows up as an album.";
+    return scanning_ ? "Looking for music…" : "No music found on the drives.";
 }
 
 void MusicPage::show_artists(Ui &ui, size_t focus) {

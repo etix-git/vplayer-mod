@@ -32,10 +32,12 @@ class MusicPage : public Page {
     void show_album(wnk::ui::Ui &ui, size_t album);
     void show_tracks(wnk::ui::Ui &ui);
     void activate(wnk::ui::Ui &ui, size_t i);
+    std::string empty_text() const;  // the note when no album shows
 
     Services &s_;
     wnk::async::Lifetime lifetime_;
     std::vector<wnk::platform::RemovableVolume> volumes_;
+    std::vector<wnk::platform::RemovableVolume> unshared_;  // mounted by the TV, not shared with the app
     std::vector<Album> albums_;
     bool scanned_ = false, scanning_ = false;
     enum class Level : uint8_t { Albums, Artists, Album };

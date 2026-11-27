@@ -236,6 +236,20 @@ Continue watching) are done.
 | 9.8 | `sync.mkv` | Cue label within a frame of the burned-in clock |
 | 9.9 | Home, Browse with the USB drive | As before |
 
+## 10. USB drives the TV does not share with apps ([USB-DRIVES.md](USB-DRIVES.md))
+
+With a drive the TV does not share, such as the 1 TB exFAT disk (check with the page's three
+commands). Log: `not shared with the app by the TV: /tmp/usb/sda/sda1 (/dev/sda1 … exfat …)`.
+
+| # | Test | Expected |
+|---|---|---|
+| 10.1 | Without the script: Home, Browse, Music | "USB drive sda1 is connected, but the TV did not share it with apps" and "see the documentation"; log `TV mount table (/proc/1/mounts) readable` |
+| 10.2 | Two disks, one with two partitions | Each unshared partition is named (sda1, sda2, sdb1) |
+| 10.3 | `sh ~/pylon-usb-share.sh` while Pylon is on Home | Within about 2 s the hero shows the drive with its size; Browse lists every partition, Music finds albums, a file plays |
+| 10.4 | The script before Pylon was started (after a reboot) | "Start Pylon first, then run this again"; nothing mounted |
+| 10.5 | The script again; then after plugging in a second disk | Prints nothing; then `shared` only for the new disk's partitions, which appear in Pylon |
+| 10.6 | `umount` the copy (page's "Removing a drive"), then eject the drive | Browse says "The drive was removed"; plugged back and the script run again, Pylon sees it |
+
 ## Not built yet
 
 - Teletext pages as a viewer (subtitle pages only).
