@@ -13,6 +13,7 @@
 #include "thumbnails.hpp"
 
 #include "library.hpp"
+#include "player/clock_view.hpp"
 #include "ui/theme.hpp"
 
 #include "wnk/log.hpp"
@@ -40,7 +41,6 @@ namespace col = vplayer::ui::col;
 namespace {
 
 constexpr const char *kCat = "player";
-constexpr float kHideAfterS = 4;
 constexpr int64_t kSkipMs = 10000, kJumpMs = 30000;
 constexpr Color kPanel = Color::hex(0x121216D9);
 constexpr Color kSheet = Color::hex(0x121216EB);
@@ -795,7 +795,11 @@ class PlayerPanel : public View {
                                               screen_.set_bar_look(screen_.bar_opacity(), static_cast<int>(std::lround(v)));
                                           });
         margin.set_format(pixels);
-        bar_rows_ = {&opacity, &margin};
+        auto &hide = rows_->add<Slider>("Hide after", 1, 10, 1, static_cast<float>(screen_.bar_hide_s()),
+                                        [this](Ui &, float v) { screen_.set_bar_hide_s(static_cast<int>(std::lround(v))); });
+        hide.set_format([](float v) { return std::to_string(std::lround(v)) + " s"; });
+        hide.set_description("Idle, while a video plays");
+        bar_rows_ = {&opacity, &margin, &hide};
 
         const SubtitleLook &l = screen_.subtitle_look();
         section("SUBTITLES");
@@ -830,23 +834,64 @@ class PlayerPanel : public View {
                   look(ui, [v](SubtitleLook &s) { s.box_transparency = static_cast<int>(std::lround(v)); });
               }).set_format([](float v) { return v >= 100 ? std::string("None") : percent(v); });
 
-        // Both looks back to the defaults, after a question (the dialog goes before its handler runs,
+        build_clock();
+
+        // The looks back to the defaults, after a question (the dialog goes before its handler runs,
         // so the rebuilt rows keep the focus on this one).
         section("RESET");
-        rows_->add<ValueRow>("Reset to defaults", "Control bar and subtitles", [this](Ui &ui) {
+        rows_->add<ValueRow>("Reset to defaults", "Control bar, subtitles and clock", [this](Ui &ui) {
             auto d = std::make_unique<Dialog>("Reset to defaults",
-                                              "The control bar and the subtitles go back to how they first looked.");
+                                              "The control bar, the subtitles and the clock go back to how they first looked.");
             d->add_button("Reset", [this](Ui &u) {
                 screen_.reset_player_look(u);
                 refresh(u);
-                u.toast("Control bar and subtitles reset");
+                u.toast("Control bar, subtitles and clock reset");
             });
             d->add_button("Cancel");
             ui.show_dialog(std::move(d));
         });
     }
 
+    // The clock in a corner over the video: on or off, where, and how it looks (the subtitles'
+    // choices). It stays put: the control bar and this panel are drawn over it.
+    void build_clock() {
+        const ClockLook &c = screen_.clock_look();
+        section("CLOCK");
+        rows_->add<Toggle>("Show", c.show, [this](Ui &, bool on) { clock([on](ClockLook &k) { k.show = on; }); });
+        rows_->add<Choice>("Corner", std::vector<std::string>{"Top left", "Top right", "Bottom left", "Bottom right"},
+                           c.corner, [this](Ui &, int i) { clock([i](ClockLook &k) { k.corner = i; }); });
+        std::vector<std::string> distances;
+        for (const int px : clock_margins()) distances.push_back(std::to_string(px) + " px");
+        rows_->add<Choice>("Horizontal distance", distances, clock_margin_index(c.margin_x), [this](Ui &, int i) {
+            clock([i](ClockLook &k) { k.margin_x = clock_margins()[static_cast<size_t>(i)]; });
+        });
+        rows_->add<Choice>("Vertical distance", distances, clock_margin_index(c.margin_y), [this](Ui &, int i) {
+            clock([i](ClockLook &k) { k.margin_y = clock_margins()[static_cast<size_t>(i)]; });
+        });
+        rows_->add<Choice>("Size", std::vector<std::string>{"XS", "S", "M", "L", "XL"}, c.size,
+                           [this](Ui &, int i) { clock([i](ClockLook &k) { k.size = i; }); });
+        rows_->add<Choice>("Format", std::vector<std::string>{"HH:MM", "H:MM"}, c.leading_zero ? 0 : 1,
+                           [this](Ui &, int i) { clock([i](ClockLook &k) { k.leading_zero = i == 0; }); });
+        rows_->add<Toggle>("AM/PM", c.ampm, [this](Ui &, bool on) { clock([on](ClockLook &k) { k.ampm = on; }); })
+            .set_description("12-hour time");
+        rows_->add<ColourChoice>("Colour", c.colour,
+                                 [this](Ui &, uint32_t v) { clock([v](ClockLook &k) { k.colour = v; }); });
+        rows_->add<Slider>("Transparency", 0, 90, 10, static_cast<float>(c.transparency), [this](Ui &, float v) {
+                  clock([v](ClockLook &k) { k.transparency = static_cast<int>(std::lround(v)); });
+              }).set_format(percent);
+
+        section("CLOCK OUTLINE");
+        rows_->add<Choice>("Width", std::vector<std::string>{"None", "Thin", "Normal", "Thick", "Heavy"}, c.outline,
+                           [this](Ui &, int i) { clock([i](ClockLook &k) { k.outline = i; }); });
+        rows_->add<ColourChoice>("Colour", c.outline_colour,
+                                 [this](Ui &, uint32_t v) { clock([v](ClockLook &k) { k.outline_colour = v; }); });
+        rows_->add<Slider>("Transparency", 0, 90, 10, static_cast<float>(c.outline_transparency), [this](Ui &, float v) {
+                  clock([v](ClockLook &k) { k.outline_transparency = static_cast<int>(std::lround(v)); });
+              }).set_format(percent);
+    }
+
     void look(Ui &ui, const std::function<void(SubtitleLook &)> &change) { screen_.change_subtitle_look(ui, change); }
+    void clock(const std::function<void(ClockLook &)> &change) { screen_.change_clock_look(change); }
     static std::string percent(float v) { return std::to_string(std::lround(v)) + " %"; }
     static std::string pixels(float v) { return std::to_string(std::lround(v)) + " px"; }
 
@@ -906,6 +951,11 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
     catcher_->set_enabled(false);
 
     spinner_ = &add<Spinner>(72);
+
+    // The clock in a corner (the panel's Player tab), on or off: under the controls and the panel,
+    // which cover it while they show.
+    clock_view_ = &add<ClockView>(s_.ctx->launch().app_dir + "/fonts/Inter-SemiBold.ttf");
+    clock_view_->name = "player.clock";
 
     overlay_ = &add<View>();
     overlay_->set_padding(Insets{ui::metric::screen_x, ui::metric::screen_y, ui::metric::screen_x, ui::metric::screen_y});
@@ -1005,13 +1055,16 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
     leave_cover_ = &add<ui::SplashCover>();
     leave_cover_->set_visible(false);
 
-    // The bar's and the subtitles' look from the settings (the panel's Player tab).
+    // The bar's, the subtitles' and the clock's look from the settings (the panel's Player tab).
     if (s_.settings != nullptr) {
         bar_opacity_ = s_.settings->bar_opacity;
         bar_margin_ = s_.settings->bar_margin;
+        bar_hide_s_ = s_.settings->bar_hide_s;
         look_ = s_.settings->subtitles;
+        clock_ = s_.settings->clock;
     }
     apply_bar_look();
+    apply_clock_look();
 }
 
 void PlayerScreen::apply_bar_look() {
@@ -1036,26 +1089,60 @@ void PlayerScreen::set_bar_look(int opacity, int margin) {
     apply_bar_look();
 }
 
+void PlayerScreen::set_bar_hide_s(int seconds) {
+    seconds = std::clamp(seconds, 1, 10);
+    if (seconds == bar_hide_s_) return;
+    bar_hide_s_ = seconds;
+    bar_dirty_ = true;  // stored when the panel closes, with the bar's look
+}
+
 void PlayerScreen::reset_player_look(Ui &ui) {
     const AppSettings defaults;
     bar_opacity_ = defaults.bar_opacity;
     bar_margin_ = defaults.bar_margin;
+    bar_hide_s_ = defaults.bar_hide_s;
     look_ = defaults.subtitles;
-    bar_dirty_ = look_dirty_ = true;
+    clock_ = defaults.clock;
+    bar_dirty_ = look_dirty_ = clock_dirty_ = true;
     apply_bar_look();
     apply_subtitle_look(ui);
+    apply_clock_look();
     store_player_look();  // at once: the panel may stay open
-    WNK_LOGI(kCat, "control bar and subtitle look reset to the defaults");
+    WNK_LOGI(kCat, "control bar, subtitle and clock look reset to the defaults");
 }
 
 void PlayerScreen::store_player_look() {
-    if ((!bar_dirty_ && !look_dirty_) || !s_.update_settings) return;
-    bar_dirty_ = look_dirty_ = false;
-    s_.update_settings([opacity = bar_opacity_, margin = bar_margin_, look = look_](AppSettings &a) {
+    if ((!bar_dirty_ && !look_dirty_ && !clock_dirty_) || !s_.update_settings) return;
+    bar_dirty_ = look_dirty_ = clock_dirty_ = false;
+    s_.update_settings([opacity = bar_opacity_, margin = bar_margin_, hide = bar_hide_s_, look = look_,
+                        clock = clock_](AppSettings &a) {
         a.bar_opacity = opacity;
         a.bar_margin = margin;
+        a.bar_hide_s = hide;
         a.subtitles = look;
+        a.clock = clock;
     });
+}
+
+void PlayerScreen::change_clock_look(const std::function<void(ClockLook &)> &change) {
+    ClockLook c = clock_;
+    change(c);
+    if (c == clock_) return;
+    clock_ = c;
+    clock_dirty_ = true;  // stored when the panel closes (not at every step of a held key)
+    apply_clock_look();
+    static const char *const corners[] = {"top-left", "top-right", "bottom-left", "bottom-right"};
+    static const char *const sizes[] = {"XS", "S", "M", "L", "XL"};
+    WNK_LOGI(kCat, "clock look: %s, corner %s, distance %d/%d px, size %s, %s%s, colour %06X %d %%, outline %d %06X %d %%",
+             c.show ? "on" : "off", corners[std::clamp(c.corner, 0, 3)], c.margin_x, c.margin_y,
+             sizes[std::clamp(c.size, 0, 4)], c.leading_zero ? "HH:MM" : "H:MM", c.ampm ? " AM/PM" : "",
+             static_cast<unsigned>(c.colour), c.transparency, c.outline, static_cast<unsigned>(c.outline_colour),
+             c.outline_transparency);
+}
+
+void PlayerScreen::apply_clock_look() {
+    clock_view_->set_look(clock_);
+    clock_view_->set_visible(clock_.show);
 }
 
 void PlayerScreen::change_subtitle_look(Ui &ui, const std::function<void(SubtitleLook &)> &change) {
@@ -1604,7 +1691,8 @@ void PlayerScreen::close(Ui &ui) {
         remember_position();
         auto held = std::make_shared<std::shared_ptr<Playback>>(std::move(playback_));
         for (View *v : {static_cast<View *>(video_), static_cast<View *>(art_), static_cast<View *>(subs_),
-                        static_cast<View *>(spinner_), overlay_, static_cast<View *>(panel_)})
+                        static_cast<View *>(spinner_), static_cast<View *>(clock_view_), overlay_,
+                        static_cast<View *>(panel_)})
             v->set_visible(false);
         set_background(render::kBlack);
         ui.set_clear_color(render::kBlack);
@@ -1942,7 +2030,7 @@ void PlayerScreen::update(Ui &ui, float dt) {
     // Auto-hide while playing video; audio-only, paused and an open panel keep the controls.
     if (controls_ && !panel_->visible() && state == PlayState::Playing && shown) {
         idle_s_ += dt;
-        if (idle_s_ >= kHideAfterS) hide_controls(ui, "idle");
+        if (idle_s_ >= static_cast<float>(bar_hide_s_)) hide_controls(ui, "idle");
     }
     const float speed = dt * 5;  // ~200 ms fades
     overlay_alpha_ += std::clamp(overlay_target_ - overlay_alpha_, -speed, speed);

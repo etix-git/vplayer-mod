@@ -98,6 +98,46 @@ SubtitleLook subtitles_from_json(const nlohmann::json &j) {
     return l;
 }
 
+nlohmann::json clock_json(const ClockLook &c) {
+    return {{"show", c.show},
+            {"corner", c.corner},
+            {"margin_x", c.margin_x},
+            {"margin_y", c.margin_y},
+            {"size", c.size},
+            {"leading_zero", c.leading_zero},
+            {"ampm", c.ampm},
+            {"colour", c.colour},
+            {"transparency", c.transparency},
+            {"outline", c.outline},
+            {"outline_colour", c.outline_colour},
+            {"outline_transparency", c.outline_transparency}};
+}
+
+void read_bool(const nlohmann::json &j, const char *key, bool *out) {
+    if (auto it = j.find(key); it != j.end() && it->is_boolean()) *out = it->get<bool>();
+}
+
+// The "clock" object; without it (settings from before the clock), the defaults.
+ClockLook clock_from_json(const nlohmann::json &j) {
+    ClockLook c;
+    auto it = j.find("clock");
+    if (it == j.end() || !it->is_object()) return c;
+    const auto &o = *it;
+    read_bool(o, "show", &c.show);
+    read_int(o, "corner", 0, 3, &c.corner);
+    read_int(o, "margin_x", 0, 100, &c.margin_x);
+    read_int(o, "margin_y", 0, 100, &c.margin_y);
+    read_int(o, "size", 0, 4, &c.size);
+    read_bool(o, "leading_zero", &c.leading_zero);
+    read_bool(o, "ampm", &c.ampm);
+    read_colour(o, "colour", &c.colour);
+    read_int(o, "transparency", 0, 90, &c.transparency);
+    read_int(o, "outline", 0, 4, &c.outline);
+    read_colour(o, "outline_colour", &c.outline_colour);
+    read_int(o, "outline_transparency", 0, 90, &c.outline_transparency);
+    return c;
+}
+
 }  // namespace
 
 std::string settings_json(const AppSettings &s) {
@@ -107,7 +147,9 @@ std::string settings_json(const AppSettings &s) {
                           {"subtitles", subtitles_json(s.subtitles)}, {"audio_pcm", s.audio_pcm},
                           {"disc_menus", s.disc_menus},
                           {"audio_language", s.audio_language}, {"subtitle_language", s.subtitle_language},
-                          {"views", views}, {"bar_opacity", s.bar_opacity}, {"bar_margin", s.bar_margin}}
+                          {"views", views}, {"bar_opacity", s.bar_opacity}, {"bar_margin", s.bar_margin},
+                          {"bar_hide_s", s.bar_hide_s},
+                          {"clock", clock_json(s.clock)}}
         .dump();
 }
 
@@ -136,6 +178,9 @@ AppSettings settings_from_json(const std::string &text) {
         s.bar_opacity = std::clamp(it->get<int>(), 40, 100);
     if (auto it = j.find("bar_margin"); it != j.end() && it->is_number_integer())
         s.bar_margin = std::clamp(it->get<int>(), 0, 160);
+    if (auto it = j.find("bar_hide_s"); it != j.end() && it->is_number_integer())
+        s.bar_hide_s = std::clamp(it->get<int>(), 1, 10);
+    s.clock = clock_from_json(j);
     return s;
 }
 

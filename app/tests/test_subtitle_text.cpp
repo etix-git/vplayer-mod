@@ -109,6 +109,23 @@ TEST("look_style_line") {
     CHECK(subtitle_ass_header(none).find(",0,0,1,0,0,2,") != std::string::npos);  // no outline at all
 }
 
+// The clock's style line: its colours and outline as the subtitles have them, at the size given, top
+// left 100 px in, no box.
+TEST("clock_style_line") {
+    CHECK(clock_ass_header(ClockLook{}, 60).find("Style: Default,Inter,60,&H00FFFFFF,&H000000FF,&H00000000,&HFF000000,"
+                                                 "-1,0,0,0,100,100,0,0,1,3,0,7,100,100,100,1\n") != std::string::npos);
+    ClockLook c;
+    c.colour = 0xFFFF00;          // yellow: BGR
+    c.transparency = 50;
+    c.outline_transparency = 50;  // 0.5 * 0.5: 75 % transparent, 191
+    c.outline = 4;                // 0.11 * 60 = 6.6
+    CHECK(clock_ass_header(c, 60).find("Style: Default,Inter,60,&H8000FFFF,&H000000FF,&HBF000000,&HFF000000,"
+                                       "-1,0,0,0,100,100,0,0,1,6.6,0,7,100,100,100,1\n") != std::string::npos);
+    ClockLook none;
+    none.outline = 0;
+    CHECK(clock_ass_header(none, 60).find(",0,0,1,0,0,7,") != std::string::npos);  // no outline at all
+}
+
 // Bottom and top centre, the middle of either side (wrapping in that half); the controls' room.
 TEST("look_positions") {
     SubtitleLook l;

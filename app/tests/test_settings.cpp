@@ -65,17 +65,23 @@ TEST("settings_json_bar") {
     AppSettings s;
     CHECK_EQ(s.bar_opacity, 85);
     CHECK_EQ(s.bar_margin, 56);
+    CHECK_EQ(s.bar_hide_s, 4);
     s.bar_opacity = 60;
     s.bar_margin = 104;
+    s.bar_hide_s = 7;
     const AppSettings back = settings_from_json(settings_json(s));
     CHECK_EQ(back.bar_opacity, 60);
     CHECK_EQ(back.bar_margin, 104);
+    CHECK_EQ(back.bar_hide_s, 7);
     const AppSettings old = settings_from_json("{}");
     CHECK_EQ(old.bar_opacity, 85);
     CHECK_EQ(old.bar_margin, 56);
-    const AppSettings out = settings_from_json("{\"bar_opacity\":5,\"bar_margin\":999}");
+    CHECK_EQ(old.bar_hide_s, 4);
+    const AppSettings out = settings_from_json("{\"bar_opacity\":5,\"bar_margin\":999,\"bar_hide_s\":0}");
     CHECK_EQ(out.bar_opacity, 40);
     CHECK_EQ(out.bar_margin, 160);
+    CHECK_EQ(out.bar_hide_s, 1);
+    CHECK_EQ(settings_from_json("{\"bar_hide_s\":99}").bar_hide_s, 10);
 }
 
 // How subtitles look: the defaults (white, a normal black outline, no box, bottom), a round trip,
@@ -120,6 +126,50 @@ TEST("settings_json_subtitles") {
     CHECK_EQ(before.outline, 0);
     // The old keys are not written any more.
     CHECK(settings_json(s).find("subtitle_box") == std::string::npos);
+}
+
+// The clock: the defaults (off, top right, 5 px in, M, HH:MM, white with a normal black outline),
+// the settings before it, a round trip and clamping.
+TEST("settings_json_clock") {
+    const ClockLook d;
+    CHECK(!d.show);
+    CHECK_EQ(d.corner, static_cast<int>(ClockLook::TopRight));
+    CHECK_EQ(d.margin_x, 5);
+    CHECK_EQ(d.margin_y, 5);
+    CHECK_EQ(d.size, 2);
+    CHECK(d.leading_zero);
+    CHECK(!d.ampm);
+    CHECK_EQ(d.colour, 0xFFFFFFu);
+    CHECK_EQ(d.outline, 2);
+    CHECK(settings_from_json("{}").clock == d);
+
+    AppSettings s;
+    s.clock.show = true;
+    s.clock.corner = ClockLook::BottomLeft;
+    s.clock.margin_x = 40;
+    s.clock.margin_y = 100;
+    s.clock.size = 4;
+    s.clock.leading_zero = false;
+    s.clock.ampm = true;
+    s.clock.colour = 0xFFFF00;
+    s.clock.transparency = 30;
+    s.clock.outline = 0;
+    s.clock.outline_colour = 0x000080;
+    s.clock.outline_transparency = 50;
+    CHECK(settings_from_json(settings_json(s)).clock == s.clock);
+
+    const ClockLook out = settings_from_json(
+        "{\"clock\":{\"show\":1,\"corner\":-1,\"margin_x\":500,\"margin_y\":-3,\"size\":9,\"ampm\":1,"
+        "\"colour\":-5,\"transparency\":95,\"outline\":7}}").clock;
+    CHECK(!out.show);  // not a boolean: the default
+    CHECK_EQ(out.corner, 0);
+    CHECK_EQ(out.margin_x, 100);
+    CHECK_EQ(out.margin_y, 0);
+    CHECK_EQ(out.size, 4);
+    CHECK(!out.ampm);
+    CHECK_EQ(out.colour, 0u);
+    CHECK_EQ(out.transparency, 90);
+    CHECK_EQ(out.outline, 4);
 }
 
 TEST("subtitle_colours") {

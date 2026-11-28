@@ -246,6 +246,22 @@ std::string subtitle_ass_header(const SubtitleLook &look, float room) {
            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
 }
 
+std::string clock_ass_header(const ClockLook &look, int font_px) {
+    const int size = std::max(1, font_px);
+    // The outline as the subtitles have it: a fraction of the text size, none when it would not show.
+    const float outline = look.outline_opacity() > 0 ? std::round(size * outline_fraction(look.outline) * 10) / 10 : 0;
+    char outline_text[16];
+    std::snprintf(outline_text, sizeof outline_text, "%g", outline);
+    return "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nScaledBorderAndShadow: yes\n\n"
+           "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+           "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
+           "MarginL, MarginR, MarginV, Encoding\n"
+           "Style: Default,Inter," + std::to_string(size) + "," + ass_colour(look.colour, look.text_opacity()) +
+           ",&H000000FF," + ass_colour(look.outline_colour, look.outline_opacity()) + ",&HFF000000,-1,0,0,0,100,100,0,0,1," +
+           outline_text + ",0,7,100,100,100,1\n\n"
+           "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+}
+
 std::string plain_ass_event(const std::string &text, int read_order) {
     std::string out;
     for (size_t i = 0; i < text.size(); ++i) {

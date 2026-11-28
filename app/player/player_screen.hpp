@@ -10,9 +10,10 @@
 //          Video     aspect ratio, zoom, deinterlace, picture adjustments, video track
 //          Playback  speed, chapters, A-B repeat, repeat, play next automatically, sleep timer
 //          Info      codecs, sizes, bitrates, frames shown and dropped
-//          Player    the control bar's opacity and distance from the screen's edge, how text
-//                    subtitles look (kept in the settings for every file), and a reset of both to
-//                    the defaults
+//          Player    the control bar's opacity, distance from the screen's edge and how long it
+//                    stays (1..10 s with nothing pressed), how text subtitles look, the clock in a
+//                    corner (on or off, where, how it looks; all kept in the settings for every
+//                    file), and a reset of them to the defaults
 //
 // Remote, controls hidden: Left/Right skip 10 s, OK pauses, Up/Down show the controls. Controls
 // shown: Up from the seek bar (their top) hides them.
@@ -21,6 +22,7 @@
 // first). There is no Back button on screen.
 #pragma once
 
+#include "clock_look.hpp"
 #include "pages.hpp"
 #include "player/playback.hpp"
 #include "player/video_view.hpp"
@@ -42,6 +44,7 @@ class SeekBar;
 class PlayPauseButton;
 class PlayerPanel;
 class PillButton;
+class ClockView;
 
 // Settings that stay for the whole player session (they carry over to the next file).
 struct PlayerSettings {
@@ -147,13 +150,21 @@ class PlayerScreen : public wnk::ui::Screen {
     int bar_opacity() const { return bar_opacity_; }
     int bar_margin() const { return bar_margin_; }
     void set_bar_look(int opacity, int margin);
+    // How long the bar stays while a video plays and nothing is pressed (1..10 s): stored as its look.
+    int bar_hide_s() const { return bar_hide_s_; }
+    void set_bar_hide_s(int seconds);
     // The bar shows behind the open panel (its Player tab), to see the change; off: hidden again.
     void set_bar_preview(bool on);
     // How text subtitles look (the same tab): applied at once, while the file plays, and stored with
     // the bar's look.
     const SubtitleLook &subtitle_look() const { return look_; }
     void change_subtitle_look(wnk::ui::Ui &ui, const std::function<void(SubtitleLook &)> &change);
-    // The bar's and the subtitles' look back to the defaults (the same tab), applied and stored at once.
+    // The clock in a corner (the same tab): on or off, applied at once, stored with the bar's look.
+    // It stays put: the control bar and the panel are drawn over it.
+    const ClockLook &clock_look() const { return clock_; }
+    void change_clock_look(const std::function<void(ClockLook &)> &change);
+    // The bar's, the subtitles' and the clock's look back to the defaults (the same tab), applied and
+    // stored at once.
     void reset_player_look(wnk::ui::Ui &ui);
     // Opens the panel on `tab` (0 audio … 4 info, 5 player) once the file plays: launch parameter "panel".
     void open_panel_when_playing(int tab) { pending_panel_ = tab; }
@@ -171,7 +182,8 @@ class PlayerScreen : public wnk::ui::Screen {
     void hide_controls(wnk::ui::Ui &ui, const char *why);  // `why` for the log
     void apply_bar_look();
     void apply_subtitle_look(wnk::ui::Ui &ui);  // look_ to the subtitles on screen (both paths)
-    void store_player_look();  // the bar's and the subtitles' look into the settings, if changed
+    void store_player_look();  // the bar's, the subtitles' and the clock's look into the settings, if changed
+    void apply_clock_look();
     void ended(wnk::ui::Ui &ui);
     void remember_position();              // resume point and history, from the current playback
     void update_subtitles(float dt);             // hardware path: styled ASS, the picture's rectangle
@@ -200,10 +212,14 @@ class PlayerScreen : public wnk::ui::Screen {
     View *bar_ = nullptr;         // the floating control bar
     View *titles_box_ = nullptr;  // the title line's background
     int bar_opacity_ = 85, bar_margin_ = 56;
+    int bar_hide_s_ = 4;          // idle seconds before the bar hides (set_bar_hide_s)
     bool bar_dirty_ = false;      // changed since stored
     SubtitleLook look_;
     bool look_dirty_ = false;     // changed since stored
     bool bar_preview_ = false;    // the bar shows behind the open panel (set_bar_preview)
+    ClockView *clock_view_ = nullptr;
+    ClockLook clock_;
+    bool clock_dirty_ = false;    // changed since stored
     PlayerPanel *panel_ = nullptr;
     View *panel_opener_ = nullptr;  // focus returns here when the panel closes
     wnk::ui::Label *title_ = nullptr, *subtitle_ = nullptr;

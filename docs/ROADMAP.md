@@ -118,6 +118,10 @@ release and date.
 - [x] Subtitle look in the player (panel → Player): size, 16 colours and transparency, outline width,
       colour and transparency, a background box's colour and transparency, position (bottom, top,
       left, right) and distance; live on both paths (VLC patches 0011, 0012). Host-tested
+- [x] A clock in the player (panel → Player → CLOCK): on or off (off by default); any corner, its
+      distance from the edges (0–100 px), five sizes, HH:MM or H:MM with AM/PM, the subtitles'
+      colours, transparency and outline; drawn by libass; it stays put under the controls and the
+      panel. Host-tested
 - [x] Audio effects on both paths (equalizer presets, volume boost, normalise, wider stereo; the TV
       decoder path runs them in VLC's transcode and reopens the file). Host-tested
 - [x] Closed captions (CEA-608 CC1 from H.264/HEVC SEI) on the TV decoder path. Host-tested

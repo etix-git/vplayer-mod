@@ -29,3 +29,6 @@ shot 12-subs     "$open,Up,Right,wait@700,wait@10"
 shot 13-video    "$open,Up,Right,Right,wait@500,Down,Down,Down,Down,Return,wait@700,wait@10"
 shot 14-playback "$open,Up,Right,Right,Right,wait@700,wait@10"
 shot 15-info     "$open,Up,Right,Right,Right,Right,wait@700,wait@10"
+# The Player tab on its clock rows (Down from the tabs to the first row, then past the bar's 3 and
+# the subtitles' 10 to Show).
+shot 16-player   "$open,Up,Right,Right,Right,Right,Right,wait@500,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,wait@700,wait@10"

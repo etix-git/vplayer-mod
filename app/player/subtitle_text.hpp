@@ -16,6 +16,7 @@
 // subtitle decoder does by default. Everything here is pure: no libVLC, testable on the host.
 #pragma once
 
+#include "clock_look.hpp"
 #include "subtitle_look.hpp"
 
 #include "wnk/media/media.hpp"
@@ -44,6 +45,10 @@ std::shared_ptr<const wnk::media::SubtitleCue> text_subtitle_cue(uint32_t vlc_fo
 // while they show, a fraction of the height (the bar under Bottom, the title line over Top); the
 // distance from the edge is at least that.
 std::string subtitle_ass_header(const SubtitleLook &look = {}, float room = 0);
+// The script the player's clock is drawn with: one "Default" style from its look, `font_px` high on
+// a 1920x1080 script, top-left aligned 100 pixels in (the caller places the drawn text; the margin
+// keeps the outline from being cut). No box.
+std::string clock_ass_header(const ClockLook &look, int font_px);
 // A SubRip line as an ASS event: its tags (<i>, <font color>) as overrides, its own {\an8}... kept.
 // `always`: also lines without tags (empty otherwise). `read_order`: unique per event of a track
 // (libass drops a packet whose ReadOrder it has seen).

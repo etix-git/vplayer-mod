@@ -17,10 +17,10 @@ endif ()
 # set(WNK_FFMPEG ON)  # media playback: see the kit's docs/AGENT-APP-GUIDE.md, "Media playback"
 include("${_kit}/cmake/WnkApp.cmake")
 
-add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cpp network.cpp network_page.cpp vlc_dialogs.cpp history.cpp app_settings.cpp subtitle_look.cpp playlist.cpp playlists_page.cpp music.cpp music_page.cpp search.cpp thumbnails.cpp opensubtitles.cpp
+add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cpp network.cpp network_page.cpp vlc_dialogs.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp playlist.cpp playlists_page.cpp music.cpp music_page.cpp search.cpp thumbnails.cpp opensubtitles.cpp
         player/frame_sink.cpp player/vlc_playback.cpp player/vlc_vars.cpp player/demo_playback.cpp player/video_view.cpp
         player/player_screen.cpp player/vlc_source.cpp player/hw_playback.cpp player/subtitle_text.cpp
-        player/subtitle_bitmap.cpp player/dovi_detect.cpp
+        player/subtitle_bitmap.cpp player/dovi_detect.cpp player/clock_view.cpp
         player/ebml.cpp player/mkv_attachments.cpp player/teletext.cpp player/cea608.cpp player/cea708.cpp)
 # ../modules: the wnk_bridge contract (wnk_bridge/wnk_bridge.h) shared with our VLC stream output.
 target_include_directories(vplayer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../modules")
@@ -133,22 +133,47 @@ wnk_add_app_test(NAME e2e.vplayer.player_up_hides TARGET vplayer PREFIX APP_VPLA
 wnk_add_app_test(NAME e2e.vplayer.panel_player_tab TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
         KEYS "wait@3000" PASS "panel tab player")
-# The subtitles' look on that tab: Down past the bar's two rows and Size to Colour, Right picks the next
+# The subtitles' look on that tab: Down past the bar's three rows and Size to Colour, Right picks the next
 # colour (White → Silver), applied to the playing file at once.
 wnk_add_app_test(NAME e2e.vplayer.subtitle_look TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
-        KEYS "wait@3000,Down,Down,Down,Right,wait@300" PASS "subtitle look: colour C0C0C0")
-# The bar behind that tab shows for its own rows and fades out on the subtitles' (Down twice: Distance,
-# then Size), to come back on them (Up: Distance again).
+        KEYS "wait@3000,Down,Down,Down,Down,Right,wait@300" PASS "subtitle look: colour C0C0C0")
+# The bar behind that tab shows for its own rows and fades out on the subtitles' (Down three times:
+# Distance, Hide after, then Size), to come back on them (Up: Hide after again).
 wnk_add_app_test(NAME e2e.vplayer.bar_preview_fades TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
-        KEYS "wait@3000,Down,Down,wait@500,Up,wait@500"
+        KEYS "wait@3000,Down,Down,Down,wait@500,Up,wait@500"
         PASS "control bar behind the panel: hidden[^~]*control bar behind the panel: shown")
 # Only the bar's rows show it: Up from Opacity to the tabs fades it out.
 wnk_add_app_test(NAME e2e.vplayer.bar_preview_not_on_tabs TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
         KEYS "wait@3000,Up,wait@500"
         PASS "control bar behind the panel: shown[^~]*control bar behind the panel: hidden")
+# The clock, off by default: Down past the bar's 3 and the subtitles' 10 rows to Show, OK turns it
+# on; Down to Corner, Right picks the next one (Top right → Bottom left). Applied at once.
+wnk_add_app_test(NAME e2e.vplayer.clock_look TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
+        KEYS "wait@3000,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Return,wait@300,Down,Right,wait@300"
+        PASS "clock look: on, corner top-right[^~]*clock look: on, corner bottom-left")
+# It starts from the stored defaults: the look a previous run stored is removed first.
+if (WNK_HOST)
+    add_test(NAME e2e.vplayer.clock_look.reset
+            COMMAND "${CMAKE_COMMAND}" -E rm -rf "${CMAKE_CURRENT_BINARY_DIR}/test-data/e2e.vplayer.clock_look")
+    set_tests_properties(e2e.vplayer.clock_look.reset PROPERTIES FIXTURES_SETUP vplayer_clock_fresh)
+    set_tests_properties(e2e.vplayer.clock_look PROPERTIES FIXTURES_REQUIRED vplayer_clock_fresh)
+endif ()
+# How long the bar stays: Down twice to Hide after, Left three times (4 → 1 s), Back closes the panel;
+# the bar hides a second later (with the default 4 s it would still show when the script ends).
+wnk_add_app_test(NAME e2e.vplayer.bar_hide_after TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
+        KEYS "wait@3000,Down,Down,Left,Left,Left,Escape,wait@1500" PASS "player controls hidden by idle")
+# From the default: the time a previous run stored is removed first.
+if (WNK_HOST)
+    add_test(NAME e2e.vplayer.bar_hide_after.reset
+            COMMAND "${CMAKE_COMMAND}" -E rm -rf "${CMAKE_CURRENT_BINARY_DIR}/test-data/e2e.vplayer.bar_hide_after")
+    set_tests_properties(e2e.vplayer.bar_hide_after.reset PROPERTIES FIXTURES_SETUP vplayer_bar_hide_fresh)
+    set_tests_properties(e2e.vplayer.bar_hide_after PROPERTIES FIXTURES_REQUIRED vplayer_bar_hide_fresh)
+endif ()
 # One file: previous/next are off, so Back 10 seconds is the leftmost button; Left from it stays there
 # (the hidden controls' catcher in the top-left corner took it, and the ring flew to the corner).
 wnk_add_app_test(NAME e2e.vplayer.left_edge_keeps_focus TARGET vplayer PREFIX APP_VPLAYER
@@ -183,7 +208,7 @@ endif ()
 
 # Host unit tests (the kit's tiny harness): pure parts of the player.
 if (NOT WNK_WEBOS)
-    add_executable(test_subtitle_text tests/test_subtitle_text.cpp player/subtitle_text.cpp subtitle_look.cpp)
+    add_executable(test_subtitle_text tests/test_subtitle_text.cpp player/subtitle_text.cpp subtitle_look.cpp clock_look.cpp)
     target_include_directories(test_subtitle_text PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_subtitle_text PRIVATE wnk_media wnk_media_ui)
     target_compile_definitions(test_subtitle_text PRIVATE VPLAYER_TEST_FONT="${VPLAYER_FONT_DIR}/Inter-SemiBold.ttf")
@@ -225,16 +250,19 @@ if (NOT WNK_WEBOS)
     target_link_libraries(test_library PRIVATE wnk_platform wnk_media)  # wnk_media: player/playback.hpp
     add_test(NAME unit.vplayer.library COMMAND test_library)
     # search.cpp's matcher only; the screen needs the whole app.
-    add_executable(test_search tests/test_search.cpp search.cpp library.cpp network.cpp history.cpp app_settings.cpp subtitle_look.cpp ui/theme.cpp)
+    add_executable(test_search tests/test_search.cpp search.cpp library.cpp network.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp ui/theme.cpp)
     target_include_directories(test_search PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_search SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_search PRIVATE wnk_app wnk_media)
     add_test(NAME unit.vplayer.search COMMAND test_search)
-    add_executable(test_settings tests/test_settings.cpp app_settings.cpp subtitle_look.cpp)
+    add_executable(test_settings tests/test_settings.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp)
     target_include_directories(test_settings PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_settings SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_settings PRIVATE wnk_app wnk_media)
     add_test(NAME unit.vplayer.settings COMMAND test_settings)
+    add_executable(test_clock tests/test_clock.cpp clock_look.cpp)
+    target_include_directories(test_clock PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
+    add_test(NAME unit.vplayer.clock COMMAND test_clock)
     add_executable(test_opensubtitles tests/test_opensubtitles.cpp opensubtitles.cpp)
     target_include_directories(test_opensubtitles PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_opensubtitles SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
