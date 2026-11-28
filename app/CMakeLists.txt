@@ -64,6 +64,16 @@ add_custom_command(TARGET vplayer POST_BUILD
 set(VPLAYER_APPID com.sostk.vplayer)
 set(VPLAYER_TITLE "Pylon")
 set(VPLAYER_VERSION 0.1.1)
+# Named in the package's licenses/SOURCE.txt: where this build's corresponding source is published
+# (-DVPLAYER_SOURCE_URL=... for another release).
+if (NOT VPLAYER_SOURCE_URL)
+    set(VPLAYER_SOURCE_URL "https://github.com/etix-git/vplayer-mod/releases/tag/v${VPLAYER_VERSION}")
+endif ()
+# VLC's licence texts, next to the executable as vlc-licenses/ (only with libVLC in the package).
+set(VPLAYER_VLC_LICENSE_DIRS)
+if (VPLAYER_LIBVLC_PACKAGE_DIRS)
+    set(VPLAYER_VLC_LICENSE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/vlc-licenses")
+endif ()
 set(VPLAYER_VENDOR "sostk")
 set(VPLAYER_ICON_COLOR "#e85d04")
 set(VPLAYER_PERMISSIONS database.operation securitykey.operation)
@@ -104,7 +114,8 @@ wnk_add_webos_package(
         EXPECTED_NEEDED "${CMAKE_CURRENT_SOURCE_DIR}/expected-needed.txt"
         REQUIRED_PERMISSIONS ${VPLAYER_PERMISSIONS}
         EXTRA_FILES "${VPLAYER_SPLASH}" "${VPLAYER_APPINFO}"
-        EXTRA_DIRS "${VPLAYER_FONT_DIR}" "${VPLAYER_ICON_DIR}" ${VPLAYER_LIBVLC_PACKAGE_DIRS})
+        SOURCE_URL "${VPLAYER_SOURCE_URL}"
+        EXTRA_DIRS "${VPLAYER_FONT_DIR}" "${VPLAYER_ICON_DIR}" ${VPLAYER_LIBVLC_PACKAGE_DIRS} ${VPLAYER_VLC_LICENSE_DIRS})
 
 # Host: the player opens (demo engine), shows its first frame and closes with Back: the first hides the
 # controls, the second leaves ("onClose": "back": back to Pylon's screens, not out of the app as after

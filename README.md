@@ -143,8 +143,9 @@ make source-tarball TAG=vX.Y.Z   # GPL corresponding source: the repo, the kit, 
 ```
 
 Attach `dist/com.sostk.vplayer_X.Y.Z_arm.ipk`, `dist/com.sostk.vplayer.manifest.json` and
-`dist/Pylon-vX.Y.Z-source.tar.gz` to the release. The source archive has VLC's own `COPYING` and
-`COPYING.LIB` under `third_party/vlc-3.0.24/`. The Homebrew Channel registration points at the
+`dist/Pylon-vX.Y.Z-source.tar.gz` to the release. The package names that release as its source
+(`licenses/SOURCE.txt`, `VPLAYER_SOURCE_URL` in `app/CMakeLists.txt`) and carries VLC's licence texts
+(`vlc-licenses/`, from `app/packaging/vlc-licenses/`). The Homebrew Channel registration points at the
 original repository, so the fork's releases do not reach the channel.
 
 ## Licence
