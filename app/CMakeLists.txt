@@ -67,7 +67,7 @@ set(VPLAYER_VERSION 0.1.1)
 # Named in the package's licenses/SOURCE.txt: where this build's corresponding source is published
 # (-DVPLAYER_SOURCE_URL=... for another release).
 if (NOT VPLAYER_SOURCE_URL)
-    set(VPLAYER_SOURCE_URL "https://github.com/etix-git/vplayer-mod/releases/tag/v${VPLAYER_VERSION}")
+    set(VPLAYER_SOURCE_URL "https://github.com/etix-git/vplayer-mod/blob/v${VPLAYER_VERSION}/docs/SOURCES.md")
 endif ()
 # VLC's licence texts, next to the executable as vlc-licenses/ (only with libVLC in the package).
 set(VPLAYER_VLC_LICENSE_DIRS)

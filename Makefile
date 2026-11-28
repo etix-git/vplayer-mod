@@ -38,9 +38,13 @@ UID_GID     := $(shell id -u):$(shell id -g)
 TTY         := $(shell [ -t 0 ] && echo -it)
 
 # The webOS native app kit, pinned. KIT=/abs/path mounts a local checkout instead.
-KIT_REPO    := https://github.com/Native-Webos/webos-native-app-kit.git
+KIT_REPO    ?= https://github.com/Native-Webos/webos-native-app-kit.git
 KIT_REF     ?= 10d4b7a907f24f18649e8c8cd8e36cc7bc71d7f7
 VLC_VERSION ?= 3.0.24
+# Where VLC comes from (github.com/videolan/vlc.git is VideoLAN's own copy), and the release holding
+# every contrib tarball, tried first (docs/SOURCES.md; CONTRIB_MIRROR= for VLC's own sites only).
+VLC_REPO    ?= https://code.videolan.org/videolan/vlc.git
+CONTRIB_MIRROR ?= https://github.com/etix-git/vplayer-mod/releases/download/contribs-vlc-$(VLC_VERSION)
 ifdef KIT
   KIT_DIR   := $(abspath $(KIT))
   KIT_MOUNT := -v $(KIT_DIR):$(KIT_DIR)
@@ -82,12 +86,13 @@ $(TV_TARGETS): private HOME_IN := /home/vplayer
 $(TV_TARGETS): private HOME_MOUNT := -v $(VOL_HOME):/home/vplayer
 
 # libvlc/build.sh runs its own containers (and mounts build/'s target itself).
-LIBVLC = IMAGE=$(IMAGE) JOBS=$(JOBS) VLC_VERSION=$(VLC_VERSION) libvlc/build.sh
+LIBVLC = IMAGE=$(IMAGE) JOBS=$(JOBS) VLC_VERSION=$(VLC_VERSION) VLC_REPO=$(VLC_REPO) \
+	CONTRIB_MIRROR=$(CONTRIB_MIRROR) libvlc/build.sh
 
 ipk_latest = $(shell ls -t $(DIST)/$(APP_ID)_*_arm.ipk 2>/dev/null | head -n 1)
 
-.PHONY: help image volumes kit sources test host asan run shots libvlc contribs libvlc-rebuild modules \
-	ipk webos install launch close deploy tv-add tv-key tv-list tv-remove manifest source-tarball shell doctor \
+.PHONY: help image volumes kit sources full-sources test host asan run shots libvlc contribs libvlc-rebuild modules \
+	ipk webos install launch close deploy tv-add tv-key tv-list tv-remove manifest contrib-mirror source-tarball shell doctor \
 	clean distclean purge
 
 help: ## this list
@@ -115,6 +120,9 @@ build/.stamps/kit-%: | $(IMG)
 
 sources: kit | $(IMG) ## fetch the kit and VLC (with our patches) into third_party/
 	$(LIBVLC) fetch
+
+full-sources: sources ## also the contribs' source tarballs: the whole corresponding source, no build
+	$(LIBVLC) tarballs
 
 doctor: kit volumes ## what the build image has (the kit's tools/doctor.sh)
 	$(RUN) $(KIT_DIR)/tools/doctor.sh
@@ -221,9 +229,19 @@ manifest: | $(IMG) ## Homebrew Channel manifest for the newest ipk in dist/: TAG
 	@echo $(DIST)/$(APP_ID).manifest.json
 manifest: private EXTRA = $(if $(REPO),-e REPO=$(REPO))
 
-# GPL corresponding source for a release: the repo at TAG plus third_party/ as the build used it
-# (the kit at KIT_REF, VLC with our patches applied, VLC's contrib tarballs). Run after make ipk.
-source-tarball: ## release source archive → dist/Pylon-<TAG>-source.tar.gz: TAG=vX.Y.Z
+# An offline copy of a release's corresponding source (docs/SOURCES.md says where it is otherwise):
+# the repo at TAG plus third_party/ as make full-sources leaves it. Optional, ~400 MB.
+# The contrib mirror's release assets: every tarball in third_party/ and tarballs.txt naming them.
+# Upload once per VLC version (docs/SOURCES.md).
+MIRROR_DIR := $(DIST)/contribs-vlc-$(VLC_VERSION)
+contrib-mirror: full-sources ## the contrib mirror release's files → dist/contribs-vlc-<VLC_VERSION>/
+	@mkdir -p $(MIRROR_DIR)
+	cp -lf third_party/vlc-$(VLC_VERSION)/contrib/tarballs/* $(MIRROR_DIR)/ 2>/dev/null || \
+		cp -f third_party/vlc-$(VLC_VERSION)/contrib/tarballs/* $(MIRROR_DIR)/
+	ls third_party/vlc-$(VLC_VERSION)/contrib/tarballs > $(MIRROR_DIR)/tarballs.txt
+	@echo "$(MIRROR_DIR): $$(wc -l < $(MIRROR_DIR)/tarballs.txt) files"
+
+source-tarball: full-sources ## offline source archive → dist/Pylon-<TAG>-source.tar.gz: TAG=vX.Y.Z
 	@[ -n "$(TAG)" ] || { echo "usage: make source-tarball TAG=vX.Y.Z" >&2; exit 2; }
 	@[ -d third_party/webos-native-app-kit ] && [ -d third_party/vlc-$(VLC_VERSION) ] || \
 		{ echo "third_party/ is not fetched: make sources" >&2; exit 1; }

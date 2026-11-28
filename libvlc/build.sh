@@ -5,6 +5,7 @@
 #
 #   libvlc/build.sh image        build the Docker image (once; the NDK is inside it)
 #   libvlc/build.sh fetch        clone VLC into third_party/ and apply libvlc/patches/vlc
+#   libvlc/build.sh tarballs     fetch + download the contribs' source tarballs only (no build)
 #   libvlc/build.sh contribs     fetch + build VLC's third-party libraries (static, -fPIC)
 #   libvlc/build.sh vlc          configure + build libvlc, libvlccore and the plugins (then modules)
 #   libvlc/build.sh modules      our own VLC modules (../modules) into the runtime
@@ -44,17 +45,18 @@ run() {
         --user "$(id -u):$(id -g)" \
         -v "$ROOT:$ROOT" "${BUILD_MOUNT[@]}" "${NDK_MOUNT[@]}" \
         -e NDK="$NDK" -e ROOT="$ROOT" -e VLC_SRC="$VLC_SRC" -e VLC_VERSION="$VLC_VERSION" \
-        -e JOBS="${JOBS:-$(nproc)}" \
+        -e JOBS="${JOBS:-$(nproc)}" -e VLC_REPO="${VLC_REPO:-}" -e CONTRIB_MIRROR="${CONTRIB_MIRROR:-}" \
         -w "$ROOT" "$IMAGE" "$@"
 }
 
 case "${1:-all}" in
     image)    docker build -t "$IMAGE" "$ROOT/libvlc" ;;
     fetch)    run bash libvlc/inside/fetch.sh ;;
+    tarballs) "$0" fetch && run env FETCH_ONLY=1 bash libvlc/inside/contribs.sh ;;
     contribs) "$0" fetch && run bash libvlc/inside/contribs.sh 2>&1 | tee "$ROOT/build/libvlc/logs/contribs.log" ;;
     vlc)      "$0" fetch && run bash libvlc/inside/vlc.sh 2>&1 | tee "$ROOT/build/libvlc/logs/vlc.log" && "$0" modules ;;
     modules)  run bash libvlc/inside/modules.sh 2>&1 | tee "$ROOT/build/libvlc/logs/modules.log" ;;
     all)      "$0" image && "$0" contribs && "$0" vlc ;;
     shell)    DOCKER_TTY=-it run bash ;;
-    *)        echo "usage: $0 [image|fetch|contribs|vlc|modules|all|shell]" >&2; exit 2 ;;
+    *)        echo "usage: $0 [image|fetch|tarballs|contribs|vlc|modules|all|shell]" >&2; exit 2 ;;
 esac

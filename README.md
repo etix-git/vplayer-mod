@@ -22,6 +22,7 @@ Like the original, it is free software under GPL-3.0-or-later (see [Licence](#li
 - Design and evidence: [docs/RESEARCH.md](docs/RESEARCH.md)
 - Plan and status: [docs/ROADMAP.md](docs/ROADMAP.md)
 - A USB drive the TV does not share with apps: [docs/USB-DRIVES.md](docs/USB-DRIVES.md)
+- The source of a release, VLC and the kit included: [docs/SOURCES.md](docs/SOURCES.md)
 
 ## What it does
 
@@ -139,11 +140,12 @@ A release of this fork (the tag must be `v` + `VPLAYER_VERSION` from `app/CMakeL
 ```sh
 make ipk
 make manifest TAG=vX.Y.Z REPO=https://github.com/etix-git/vplayer-mod
-make source-tarball TAG=vX.Y.Z   # GPL corresponding source: the repo, the kit, patched VLC, contribs
 ```
 
-Attach `dist/com.sostk.vplayer_X.Y.Z_arm.ipk`, `dist/com.sostk.vplayer.manifest.json` and
-`dist/Pylon-vX.Y.Z-source.tar.gz` to the release. The package names that release as its source
+Attach `dist/com.sostk.vplayer_X.Y.Z_arm.ipk` and `dist/com.sostk.vplayer.manifest.json` to the
+release. The source is not attached: [docs/SOURCES.md](docs/SOURCES.md) says where each part is
+(the tag, the kit's pinned commit, VLC's tag, the `contribs-vlc-3.0.24` release with every contrib
+tarball) and `make full-sources` fetches all of it. The package names that page as its source
 (`licenses/SOURCE.txt`, `VPLAYER_SOURCE_URL` in `app/CMakeLists.txt`) and carries VLC's licence texts
 (`vlc-licenses/`, from `app/packaging/vlc-licenses/`). The Homebrew Channel registration points at the
 original repository, so the fork's releases do not reach the channel.

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Fetch the VLC source into third_party/ and apply our patches (libvlc/patches/vlc), once.
-# Runs in the build container (needs only git): ROOT, VLC_SRC and VLC_VERSION come from the caller.
+# Runs in the build container (needs only git): ROOT, VLC_SRC and VLC_VERSION come from the caller;
+# VLC_REPO (optional) another copy of VLC's repository, e.g. https://github.com/videolan/vlc.git.
 set -euo pipefail
 : "${ROOT:?}" "${VLC_SRC:?}" "${VLC_VERSION:?}"
 
 if [[ ! -d "$VLC_SRC" ]]; then
-    git clone --depth 1 --branch "$VLC_VERSION" https://code.videolan.org/videolan/vlc.git "$VLC_SRC.tmp"
+    git clone --depth 1 --branch "$VLC_VERSION" "${VLC_REPO:-https://code.videolan.org/videolan/vlc.git}" "$VLC_SRC.tmp"
     mv "$VLC_SRC.tmp" "$VLC_SRC"
 fi
 
