@@ -104,6 +104,7 @@ class PlayerScreen : public wnk::ui::Screen {
 
     // ---- used by the controls and the panel ----
     Playback *playback() { return playback_.get(); }
+    uint64_t opened() const { return opened_; }  // another value: another file (or the same reopened)
     PlayerSettings &settings() { return settings_; }
     VideoView &video() { return *video_; }
     const wnk::platform::FileEntry &current() const { return queue_[index_]; }

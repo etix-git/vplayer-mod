@@ -329,9 +329,11 @@ class PlayerPanel : public View {
 
     int tab() const { return tab_; }
 
-    // The Info tab's numbers (frames, bitrate) change while it is open: rebuild it every second.
+    // The Info tab's numbers (frames, bitrate) change while it is open: rebuild it every second. The
+    // track tabs follow the engine, which switches tracks on its own threads.
     void update(Ui &ui, float dt) override {
         View::update(ui, dt);
+        follow_tracks(ui, dt);
         if (!visible() || tab_ != TabInfo) return;
         info_s_ += dt;
         if (info_s_ >= 1) {
@@ -405,22 +407,94 @@ class PlayerPanel : public View {
         }
     }
 
-    // Re-shows the tab, keeping focus on the same row (after a choice that changes the list).
+    // Re-shows the tab, keeping focus on the same row (after a choice that changes the list). Focus
+    // outside the rows (on the tabs) stays where it is.
     void refresh(Ui &ui) {
-        size_t index = 0;
+        size_t index = rows_->children().size();
         for (size_t i = 0; i < rows_->children().size(); ++i)
             if (ui.has_focus_within(rows_->children()[i].get())) index = i;
         rebuild(ui);
         if (index < rows_->children().size()) ui.focus(rows_->children()[index].get());
     }
 
+    // A track the viewer picked that the engine has not taken yet (it switches on its own thread: the
+    // TV decoder reloads, libVLC passes through "none" first). Shown as the current one until the
+    // engine has reported it for kConfirmS, or kPendingS passes (refused: the engine's own shows).
+    struct Pick {
+        uint64_t of = 0;  // PlayerScreen::opened(): another file forgets it
+        int id = 0;
+        float age = -1, match = 0;  // age < 0: nothing pending
+    };
+    static constexpr float kPollS = 0.25f, kConfirmS = 1.0f, kPendingS = 8.0f;
+
+    bool active(const Pick &k) const { return k.age >= 0 && k.of == screen_.opened(); }
+    void pick(Pick &k, const char *what, int id) {
+        k = Pick{screen_.opened(), id, 0, 0};
+        WNK_LOGI(kCat, "panel: %s track %d picked", what, id);
+    }
+    int current(const Pick &k, int engine) const { return active(k) ? k.id : engine; }
+
+    // What the track rows were built from: another current track or list size re-shows the tab.
+    struct Shown {
+        int audio = -2, spu = -2, video = -2;
+        size_t audio_n = 0, spu_n = 0, video_n = 0;
+        bool operator==(const Shown &o) const {
+            return audio == o.audio && spu == o.spu && video == o.video && audio_n == o.audio_n && spu_n == o.spu_n &&
+                   video_n == o.video_n;
+        }
+    };
+
+    // Ages the picks (also while the panel is hidden) and re-shows a track tab whose rows no longer
+    // say what the engine has: a pick taken or refused, a subtitle file loaded and selected.
+    void follow_tracks(Ui &ui, float dt) {
+        track_s_ += dt;
+        if (track_s_ < kPollS) return;
+        const float step = track_s_;
+        track_s_ = 0;
+        Playback *p = screen_.playback();
+        if (p == nullptr) return;
+        auto age = [&](Pick &k, const char *what, int engine) {
+            k.age += step;
+            k.match = engine == k.id ? k.match + step : 0;
+            if (k.match >= kConfirmS) {
+                k.age = -1;
+            } else if (k.age >= kPendingS) {
+                WNK_LOGW(kCat, "panel: %s track %d not taken, showing %d", what, k.id, engine);
+                k.age = -1;
+            }
+        };
+        if (active(audio_pick_)) age(audio_pick_, "audio", p->audio_track());
+        if (active(spu_pick_)) age(spu_pick_, "subtitle", p->subtitle_track());
+        if (active(video_pick_)) age(video_pick_, "video", p->video_track());
+        const bool track_tab = tab_ == TabAudio || tab_ == TabSubtitles || tab_ == TabVideo;
+        if (!visible() || !track_tab || ui.top_dialog() != nullptr) return;
+        Shown now = shown_;
+        if (tab_ == TabAudio) {
+            now.audio = current(audio_pick_, p->audio_track());
+            now.audio_n = p->audio_tracks().size();
+        } else if (tab_ == TabSubtitles) {
+            now.spu = current(spu_pick_, p->subtitle_track());
+            now.spu_n = p->subtitle_tracks().size();
+        } else if (show_video_tracks(*p)) {
+            now.video = current(video_pick_, p->video_track());
+            now.video_n = p->video_tracks().size();
+        }
+        if (!(now == shown_)) refresh(ui);
+    }
+
+    // The TV decoder plays the video track it opened with: no choice there.
+    static bool show_video_tracks(const Playback &p) { return !p.video_plane() && p.video_tracks().size() > 1; }
+
     void build_audio(Ui &, Playback &p, PlayerSettings &st) {
         section("TRACK");
         const auto tracks = p.audio_tracks();
-        const int cur = p.audio_track();
+        const int cur = current(audio_pick_, p.audio_track());
+        shown_.audio = cur;
+        shown_.audio_n = tracks.size();
         if (tracks.empty()) rows_->add<ValueRow>("No audio track", "");
         for (const auto &t : tracks) {
             rows_->add<OptionRow>(t.name, t.id == cur, [this, id = t.id](Ui &ui) {
+                pick(audio_pick_, "audio", id);
                 screen_.playback()->set_audio_track(id);
                 refresh(ui);
             });
@@ -485,9 +559,13 @@ class PlayerPanel : public View {
 
     void build_subtitles(Ui &, Playback &p, PlayerSettings &st) {
         section("TRACK");
-        const int cur = p.subtitle_track();
-        for (const auto &t : p.subtitle_tracks()) {
+        const int cur = current(spu_pick_, p.subtitle_track());
+        const auto tracks = p.subtitle_tracks();
+        shown_.spu = cur;
+        shown_.spu_n = tracks.size();
+        for (const auto &t : tracks) {
             rows_->add<OptionRow>(t.name, t.id == cur, [this, id = t.id](Ui &ui) {
+                pick(spu_pick_, "subtitle", id);
                 screen_.playback()->set_subtitle_track(id);
                 refresh(ui);
             });
@@ -662,12 +740,15 @@ class PlayerPanel : public View {
                 slider("Hue", -180, 180, 5, &PictureAdjust::hue);
             }
         }
-        const auto tracks = p.video_tracks();
-        if (tracks.size() > 1) {
+        if (show_video_tracks(p)) {
+            const auto tracks = p.video_tracks();
             section("VIDEO TRACK");
-            const int cur = p.video_track();
+            const int cur = current(video_pick_, p.video_track());
+            shown_.video = cur;
+            shown_.video_n = tracks.size();
             for (const auto &t : tracks) {
                 rows_->add<OptionRow>(t.name, t.id == cur, [this, id = t.id](Ui &ui) {
+                    pick(video_pick_, "video", id);
                     screen_.playback()->set_video_track(id);
                     refresh(ui);
                 });
@@ -911,6 +992,9 @@ class PlayerPanel : public View {
     std::vector<View *> bar_rows_;  // the Player tab's control bar rows
     int tab_ = 0;
     float info_s_ = 0;
+    Pick audio_pick_, spu_pick_, video_pick_;
+    Shown shown_;
+    float track_s_ = 0;
 };
 
 // ==== PlayerScreen ===================================================================================

@@ -5,6 +5,7 @@
 #include "player/playback.hpp"
 
 #include <chrono>
+#include <utility>
 
 namespace vplayer {
 
@@ -66,13 +67,23 @@ class DemoPlayback final : public Playback {
     std::vector<TrackOption> audio_tracks() const override {
         return {{1, "English · E-AC-3 5.1"}, {2, "Commentary · AAC stereo"}};
     }
+    // A track change lands a moment later, as with the TV decoder (it reloads on its own thread).
     int audio_track() const override { return audio_; }
-    void set_audio_track(int id) override { audio_ = id; }
+    void set_audio_track(int id) override { want_audio_ = {id, Clock::now() + kSwitch}; }
     std::vector<TrackOption> subtitle_tracks() const override {
         return {{-1, "Off"}, {3, "English · SRT (file next to the video)"}, {4, "English SDH · PGS"}, {5, "Spanish · ASS"}};
     }
     int subtitle_track() const override { return spu_; }
-    void set_subtitle_track(int id) override { spu_ = id; }
+    void set_subtitle_track(int id) override { want_spu_ = {id, Clock::now() + kSwitch}; }
+    void tick() override {
+        const auto now = Clock::now();
+        for (auto [want, track] : {std::pair{&want_audio_, &audio_}, std::pair{&want_spu_, &spu_}}) {
+            if (want->second != Clock::time_point{} && now >= want->second) {
+                *track = want->first;
+                want->second = {};
+            }
+        }
+    }
     float rate() const override { return rate_; }
     void set_rate(float r) override { rate_ = r; }
     std::vector<Chapter> chapters() const override {
@@ -105,6 +116,8 @@ class DemoPlayback final : public Playback {
 
  private:
     int audio_ = 1, spu_ = 3;
+    static constexpr std::chrono::milliseconds kSwitch{1200};
+    std::pair<int, Clock::time_point> want_audio_{}, want_spu_{};  // time {}: none
     float rate_ = 1;
     static constexpr int64_t kLength = 2 * 3600 * 1000 + 14 * 60 * 1000 + 5 * 1000;
     std::shared_ptr<FrameSink> sink_;

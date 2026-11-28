@@ -26,6 +26,12 @@ open="wait@1200,Right,Right,Return,wait@500"
 shot 10-bar      "wait@1500,wait@10"
 shot 11-audio    "$open,wait@700,wait@10"
 shot 12-subs     "$open,Up,Right,wait@700,wait@10"
+# A track picked: its mark at once (the demo engine takes the change 1.2 s later, as the TV decoder
+# does), and still there once the engine has it.
+shot 11a-audio-picked     "$open,Down,Return,wait@200,wait@10"
+shot 11b-audio-taken      "$open,Down,Return,wait@2500,wait@10"
+shot 12a-subs-picked      "$open,Up,Right,wait@500,Down,Down,Down,Return,wait@200,wait@10"
+shot 12b-subs-taken       "$open,Up,Right,wait@500,Down,Down,Down,Return,wait@2500,wait@10"
 shot 13-video    "$open,Up,Right,Right,wait@500,Down,Down,Down,Down,Return,wait@700,wait@10"
 shot 14-playback "$open,Up,Right,Right,Right,wait@700,wait@10"
 shot 15-info     "$open,Up,Right,Right,Right,Right,wait@700,wait@10"
