@@ -63,7 +63,7 @@ add_custom_command(TARGET vplayer POST_BUILD
 
 set(VPLAYER_APPID com.sostk.vplayer)
 set(VPLAYER_TITLE "Pylon")
-set(VPLAYER_VERSION 0.1.0)
+set(VPLAYER_VERSION 0.1.1)
 set(VPLAYER_VENDOR "sostk")
 set(VPLAYER_ICON_COLOR "#e85d04")
 set(VPLAYER_PERMISSIONS database.operation securitykey.operation)

@@ -15,7 +15,8 @@ import os
 import sys
 import tarfile
 
-REPO = "https://github.com/Native-Webos/vplayer"
+# REPO=https://github.com/OWNER/NAME in the environment for a fork's own releases.
+REPO = os.environ.get("REPO", "https://github.com/Native-Webos/vplayer")
 
 
 def ar_members(data):

@@ -40,6 +40,7 @@ TTY         := $(shell [ -t 0 ] && echo -it)
 # The webOS native app kit, pinned. KIT=/abs/path mounts a local checkout instead.
 KIT_REPO    := https://github.com/Native-Webos/webos-native-app-kit.git
 KIT_REF     ?= 10d4b7a907f24f18649e8c8cd8e36cc7bc71d7f7
+VLC_VERSION ?= 3.0.24
 ifdef KIT
   KIT_DIR   := $(abspath $(KIT))
   KIT_MOUNT := -v $(KIT_DIR):$(KIT_DIR)
@@ -81,12 +82,12 @@ $(TV_TARGETS): private HOME_IN := /home/vplayer
 $(TV_TARGETS): private HOME_MOUNT := -v $(VOL_HOME):/home/vplayer
 
 # libvlc/build.sh runs its own containers (and mounts build/'s target itself).
-LIBVLC = IMAGE=$(IMAGE) JOBS=$(JOBS) libvlc/build.sh
+LIBVLC = IMAGE=$(IMAGE) JOBS=$(JOBS) VLC_VERSION=$(VLC_VERSION) libvlc/build.sh
 
 ipk_latest = $(shell ls -t $(DIST)/$(APP_ID)_*_arm.ipk 2>/dev/null | head -n 1)
 
 .PHONY: help image volumes kit sources test host asan run shots libvlc contribs libvlc-rebuild modules \
-	ipk webos install launch close deploy tv-add tv-key tv-list tv-remove manifest shell doctor \
+	ipk webos install launch close deploy tv-add tv-key tv-list tv-remove manifest source-tarball shell doctor \
 	clean distclean purge
 
 help: ## this list
@@ -218,6 +219,20 @@ manifest: | $(IMG) ## Homebrew Channel manifest for the newest ipk in dist/: TAG
 	@[ -n "$(ipk_latest)" ] || { echo "no package yet: make ipk" >&2; exit 1; }
 	$(RUN) python3 app/tools/make-manifest.py $(ipk_latest) $(TAG) $(DIST)/$(APP_ID).manifest.json
 	@echo $(DIST)/$(APP_ID).manifest.json
+manifest: private EXTRA = $(if $(REPO),-e REPO=$(REPO))
+
+# GPL corresponding source for a release: the repo at TAG plus third_party/ as the build used it
+# (the kit at KIT_REF, VLC with our patches applied, VLC's contrib tarballs). Run after make ipk.
+source-tarball: ## release source archive → dist/Pylon-<TAG>-source.tar.gz: TAG=vX.Y.Z
+	@[ -n "$(TAG)" ] || { echo "usage: make source-tarball TAG=vX.Y.Z" >&2; exit 2; }
+	@[ -d third_party/webos-native-app-kit ] && [ -d third_party/vlc-$(VLC_VERSION) ] || \
+		{ echo "third_party/ is not fetched: make sources" >&2; exit 1; }
+	@mkdir -p $(DIST)
+	git archive --format=tar --prefix=Pylon-$(TAG)/ $(TAG) > $(DIST)/.src.tar
+	tar -rf $(DIST)/.src.tar --exclude=.git --exclude=autom4te.cache \
+		--transform='s,^,Pylon-$(TAG)/,' third_party/webos-native-app-kit third_party/vlc-$(VLC_VERSION)
+	gzip -f $(DIST)/.src.tar && mv $(DIST)/.src.tar.gz $(DIST)/Pylon-$(TAG)-source.tar.gz
+	@echo $(DIST)/Pylon-$(TAG)-source.tar.gz
 
 # --- cleaning -----------------------------------------------------------------------------------
 
