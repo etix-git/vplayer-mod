@@ -38,7 +38,8 @@ struct SubtitleLook {
     bool operator!=(const SubtitleLook &o) const { return !(*this == o); }
 };
 
-// The colours offered: the 16 basic (VGA, CSS) colours, VLC's own list, in the order shown.
+// The colours offered: the 16 basic (VGA, CSS) colours, VLC's own list, and the app's orange accent
+// (col::accent, the seek bar's), in the order shown.
 struct NamedColour {
     const char *name;
     uint32_t rgb;

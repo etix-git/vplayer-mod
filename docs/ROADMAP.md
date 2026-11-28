@@ -115,9 +115,10 @@ release and date.
       size and background (Settings); search. Host-tested
 - [x] Subtitle colour, audio to the TV (decoded PCM option), audio delay on the hardware path,
       snapshots (software path), your own playlists, video thumbnails. Host-tested
-- [x] Subtitle look in the player (panel → Player): size, 16 colours and transparency, outline width,
-      colour and transparency, a background box's colour and transparency, position (bottom, top,
-      left, right) and distance; live on both paths (VLC patches 0011, 0012). Host-tested
+- [x] Subtitle look in the player (panel → Player): size, 17 colours (the basic 16 and the accent
+      orange) and transparency, outline width, colour and transparency, a background box's colour
+      and transparency, position (bottom, top, left, right) and distance; live on both paths (VLC
+      patches 0011, 0012). Host-tested
 - [x] A clock in the player (panel → Player → CLOCK): on or off (off by default); any corner, its
       distance from the edges (0–100 px), five sizes, HH:MM or H:MM with AM/PM, the subtitles'
       colours, transparency and outline; drawn by libass; it stays put under the controls and the

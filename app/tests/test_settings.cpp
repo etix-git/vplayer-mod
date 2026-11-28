@@ -173,8 +173,11 @@ TEST("settings_json_clock") {
 }
 
 TEST("subtitle_colours") {
-    CHECK_EQ(subtitle_colours().size(), size_t{16});
+    CHECK_EQ(subtitle_colours().size(), size_t{17});
     CHECK_EQ(subtitle_colours()[0].rgb, 0xFFFFFFu);  // white first
+    bool orange = false;  // the accent (col::accent, the seek bar's)
+    for (const auto &c : subtitle_colours()) orange |= std::string(c.name) == "Orange" && c.rgb == 0xFF8A00u;
+    CHECK(orange);
     CHECK_EQ(outline_fraction(0), 0.0f);
     CHECK(outline_fraction(4) > outline_fraction(2));
 }
