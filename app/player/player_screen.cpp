@@ -44,8 +44,9 @@ namespace {
 
 constexpr const char *kCat = "player";
 constexpr int64_t kSkipMs = 10000, kJumpMs = 30000;
-constexpr Color kPanel = Color::hex(0x121216D9);
-constexpr Color kSheet = Color::hex(0x121216EB);
+// The theme's (Settings → Appearance), set before any player opens.
+const Color &kPanel = col::panel;
+const Color &kSheet = col::sheet;
 constexpr Color kButton = Color::hex(0xFFFFFF14);
 
 const float kSpeeds[] = {0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 3.0f, 4.0f};
@@ -135,7 +136,7 @@ class SeekBar : public View {
         r.fill_rect({track.x, track.y, track.w * p, h}, ui.fade(col::accent), h / 2);
         for (float m : marks) {
             if (m <= 0.001f) continue;
-            r.fill_rect({track.x + track.w * m - 1.5f, track.y, 3, h}, ui.fade(Color::hex(0x121216E6)));
+            r.fill_rect({track.x + track.w * m - 1.5f, track.y, 3, h}, ui.fade(col::panel_mark));
         }
         const float knob = focused ? 30 : 20;
         r.fill_rect({track.x + track.w * p - knob / 2, f.y + (f.h - knob) / 2, knob, knob}, ui.fade(render::kWhite),

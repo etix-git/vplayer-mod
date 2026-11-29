@@ -647,5 +647,21 @@
   "few": "{n} файла",
   "many": "{n} файлов",
   "other": "{n} файла"
- }
+ },
+ "APPEARANCE": "ВНЕШНИЙ ВИД",
+ "Theme": "Тема",
+ "Theme colour": "Цвет темы",
+ "The new theme shows the next time Pylon starts.": "Новая тема появится при следующем запуске Pylon.",
+ "Pylon shows this theme now.": "Эта тема уже включена.",
+ "The colours of the screens and the player's panel": "Цвета экранов и панели плеера",
+ "Graphite": "Графит",
+ "Midnight": "Полночь",
+ "Emerald": "Изумруд",
+ "Amethyst": "Аметист",
+ "Crimson": "Рубин",
+ "Ocean": "Океан",
+ "Gold": "Золото",
+ "Sakura": "Сакура",
+ "Pure black (OLED)": "Чёрная (OLED)",
+ "Citrus": "Цитрус"
 }

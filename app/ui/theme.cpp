@@ -20,18 +20,49 @@ using wnk::Size;
 namespace input = wnk::input;
 namespace render = wnk::render;
 
+namespace {
+const Palette *g_palette = nullptr;
+
+Color rgba(uint32_t rgb, uint32_t alpha = 0xFF) { return Color::hex((rgb << 8) | (alpha & 0xFF)); }
+}  // namespace
+
+void set_palette(const std::string &id) {
+    const Palette &p = find_palette(id);
+    g_palette = &p;
+    col::background = rgba(p.background);
+    col::surface = rgba(p.surface);
+    col::raised = rgba(p.raised);
+    col::raised_focused = rgba(p.raised_focused);
+    col::text = rgba(kText);
+    col::text_soft = rgba(kTextSoft);
+    col::muted = rgba(kMuted);
+    col::text_disabled = rgba(kTextDisabled);
+    col::accent = rgba(p.accent);
+    col::on_accent = rgba(p.on_accent);
+    col::chip = rgba(p.background, 0xC0);
+    col::scrim = rgba(mix_rgb(p.background, 0x000000, 0.5f), 0xB8);
+    col::crumb = rgba(mix_rgb(kText, p.surface, 0.09f));
+    col::accent_tint = rgba(mix_rgb(p.accent, p.background, 0.2f));
+    col::over_thumb = rgba(mix_rgb(p.background, p.surface, 0.5f), 0xD0);
+    col::panel = rgba(p.panel, 0xD9);
+    col::sheet = rgba(p.panel, 0xEB);
+    col::panel_mark = rgba(p.panel, 0xE6);
+}
+
+const Palette &palette() { return g_palette != nullptr ? *g_palette : palettes().front(); }
+
 Theme make_theme() {
     Theme t;
     t.background = col::background;
     t.surface = col::surface;
     t.raised = col::raised;
-    t.raised_focused = Color::hex(0x2E2E35FF);
+    t.raised_focused = col::raised_focused;
     t.text = col::text;
     t.text_muted = col::muted;
-    t.text_disabled = Color::hex(0x52525BFF);
+    t.text_disabled = col::text_disabled;
     t.accent = col::accent;
     t.focus_ring = Color::hex(0xFFFFFFFF);  // white ring, as in the mockups
-    t.scrim = Color::hex(0x050507B8);
+    t.scrim = col::scrim;
     t.placeholder = col::raised;
     t.radius = 20;
     t.ring_width = 4;
@@ -218,7 +249,7 @@ Tile::Tile(const TileSpec &spec) : Column(12), title_(spec.title), subtitle_(spe
     if (!spec.badge.empty()) chips->add<Chip>(spec.badge).set_align(Align::Start, Align::Start);
     if (spec.on_menu) {
         auto &more = chips->add<IconButton>(icon("more"), tr("Options"), spec.on_menu, 44);
-        more.set_background(Color::hex(0x101014D0), 22);
+        more.set_background(col::over_thumb, 22);
         more.set_align(Align::End, Align::Start);
     }
     if (spec.progress >= 0) {
@@ -307,7 +338,6 @@ bool HeroCard::on_action(Ui &ui, const input::ActionEvent &e) {
 
 namespace {
 constexpr float kRowThumbW = 150, kRowThumbH = 84, kRowRadius = 18;
-constexpr Color kRowFocused = Color::hex(0x2E2E35FF);
 }  // namespace
 
 ListRow::ListRow(const TileSpec &spec)
@@ -381,7 +411,7 @@ ListRow::ListRow(const TileSpec &spec)
     }
 }
 
-void ListRow::on_focus_changed(Ui &, bool focused) { set_background(focused ? kRowFocused : col::surface, kRowRadius); }
+void ListRow::on_focus_changed(Ui &, bool focused) { set_background(focused ? col::raised_focused : col::surface, kRowRadius); }
 
 // ---- ItemsView --------------------------------------------------------------------------------------
 

@@ -160,7 +160,7 @@ void MusicPage::add_crumb(Ui &ui, const std::string &text, bool current) {
         chev.set_fit(ImageFit::Contain);
         chev.set_align(Align::Start, Align::Center);
     }
-    auto &c = crumbs_->add<Chip>(text, current ? ui::Color::hex(0x2A2A31FF) : col::surface, 21, current);
+    auto &c = crumbs_->add<Chip>(text, current ? col::crumb : col::surface, 21, current);
     c.set_color(current ? col::text : col::text_soft);
     c.set_align(Align::Start, Align::Center);
 }
@@ -204,7 +204,7 @@ void MusicPage::show_albums(Ui &ui, size_t focus, int artist) {
                 t.subtitle = trn("{n} artist", "{n} artists", static_cast<int64_t>(artists_.size()));
                 t.icon_url = ui::icon("music");
             }
-            t.tint = ui::Color::hex(0x3A2410FF);
+            t.tint = col::accent_tint;
             return t;
         }
         const Album &a = albums_[listed_[i - lead_]];

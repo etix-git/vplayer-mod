@@ -27,6 +27,7 @@
 #include "wnk/async/async.hpp"
 #include "wnk/log.hpp"
 #include "wnk/media/device_caps.hpp"
+#include "wnk/platform/process.hpp"
 #include "wnk/ui/forms.hpp"
 #include "wnk/ui/navigation.hpp"
 #include "wnk/ui/widgets.hpp"
@@ -38,6 +39,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
+#include <dirent.h>
+#include <fstream>
+#include <sstream>
 #include <sys/stat.h>
 #include <memory>
 #include <optional>
@@ -53,6 +57,85 @@ namespace input = wnk::input;
 
 constexpr const char *kCat = "vplayer";
 constexpr uint32_t kDoubleBackMs = 1500;  // as the shell's
+
+// A writable folder of the app's own (`name` under its state folder; /tmp when that is not writable),
+// created; empty when none is. `app_dir` and `app_id`: the launch's.
+std::string app_dir_for(const std::string &app_dir, const std::string &app_id, const std::string &name) {
+    std::vector<std::string> dirs;
+    if constexpr (wnk::platform::kIsWebOS) {
+        dirs.push_back(app_dir + "/.wnk-state/" + name);
+        dirs.push_back("/tmp/" + app_id + "/" + name);
+    } else {
+        const char *xdg = std::getenv("XDG_CACHE_HOME");
+        const char *home = std::getenv("HOME");
+        const std::string base = xdg && xdg[0] == '/' ? xdg : home ? std::string(home) + "/.cache" : "/tmp";
+        dirs.push_back(base + "/" + app_id + "/" + name);
+    }
+    for (const auto &d : dirs) {
+        for (size_t i = 1; i != std::string::npos; i = d.find('/', i + 1)) ::mkdir(d.substr(0, i).c_str(), 0755);
+        ::mkdir(d.c_str(), 0755);
+        const std::string probe = d + "/.probe";
+        if (std::FILE *f = std::fopen(probe.c_str(), "w")) {
+            std::fclose(f);
+            std::remove(probe.c_str());
+            return d;
+        }
+    }
+    return {};
+}
+
+// Where the theme's copy for the next start is kept (ui/palette.hpp: read_theme_cache).
+std::string theme_cache_dir(const std::string &app_dir, const std::string &app_id) {
+    return app_dir_for(app_dir, app_id, "prefs");
+}
+
+std::string read_file(const std::string &path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return {};
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+// The icons in the theme's accent: the app's SVGs with its orange replaced, in a folder of the app's
+// own (written where they differ). The app's own folder for the default theme, or when that fails.
+std::string themed_icon_dir(const std::string &app_dir, const std::string &app_id) {
+    const std::string src = app_dir + "/icons";
+    const vui::Palette &p = vui::palette();
+    if (p.accent == vui::kIconAccent) return src;
+    const std::string dst = app_dir_for(app_dir, app_id, std::string("icons/") + p.id);
+    if (dst.empty()) return src;
+    DIR *d = ::opendir(src.c_str());
+    if (d == nullptr) return src;
+    bool ok = true;
+    int written = 0;
+    while (const dirent *e = ::readdir(d)) {
+        const std::string name = e->d_name;
+        if (name.size() < 5 || name.compare(name.size() - 4, 4, ".svg") != 0) continue;
+        const std::string svg = read_file(src + "/" + name);
+        if (svg.empty()) {
+            ok = false;
+            break;
+        }
+        // The app's mark keeps its own orange (the brand, as on the launcher).
+        const std::string out = name == "logo-pylon.svg" ? svg : vui::recolor_svg(svg, p.accent, vui::accent_dim(p.accent));
+        const std::string path = dst + "/" + name;
+        if (read_file(path) == out) continue;
+        std::ofstream f(path, std::ios::binary | std::ios::trunc);
+        if (!(f << out) || !f.flush()) {
+            ok = false;
+            break;
+        }
+        ++written;
+    }
+    ::closedir(d);
+    if (!ok) {
+        WNK_LOGW(kCat, "theme %s: icons not written to %s, the default ones show", p.id, dst.c_str());
+        return src;
+    }
+    if (written > 0) WNK_LOGI(kCat, "theme %s: %d icons written to %s", p.id, written, dst.c_str());
+    return dst;
+}
 
 struct EngineResult {
     std::shared_ptr<vplayer::VlcEngine> engine;
@@ -266,11 +349,20 @@ class MainScreen : public Screen {
 class App : public wnk::app::Delegate {
  public:
     void on_start(wnk::app::Context &ctx) override {
-        vui::set_icon_dir(ctx.launch().app_dir + "/icons");
+        vui::set_icon_dir(themed_icon_dir(ctx.launch().app_dir, ctx.launch().app_id));
         auto &ui = ctx.ui();
         // The UI language, before any text is made: the one picked in Settings (one blocking read of
         // the stored settings; the rest of them are read again on a worker below), else the TV's.
-        vplayer::init_language(ctx.i18n().locale(), vplayer::read_settings(ctx.store()).ui_language);
+        const auto stored = vplayer::read_settings_checked(ctx.store());
+        vplayer::init_language(ctx.i18n().locale(), stored ? stored->ui_language : std::string());
+        // The theme was set in main() from its copy in a file; the stored one wins from the next start
+        // (a copy lost with /tmp, or never written). Not when the store could not be read.
+        WNK_LOGI(kCat, "theme %s", vui::palette().id);
+        if (stored && vui::find_palette(stored->theme).id != std::string(vui::palette().id)) {
+            const std::string id = vui::find_palette(stored->theme).id;
+            const bool ok = vui::write_theme_cache(theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id), id);
+            WNK_LOGI(kCat, "theme %s stored: %s for the next start", id.c_str(), ok ? "copied" : "not copied");
+        }
 
         services_.ctx = &ctx;
         services_.history = &history_;
@@ -634,28 +726,7 @@ class App : public wnk::app::Delegate {
     // A writable folder of the app's own (`name` under its state folder; /tmp when that is not
     // writable), created; empty when none is.
     static std::string app_dir_for(wnk::app::Context &ctx, const std::string &name) {
-        std::vector<std::string> dirs;
-        if constexpr (wnk::platform::kIsWebOS) {
-            dirs.push_back(ctx.launch().app_dir + "/.wnk-state/" + name);
-            dirs.push_back("/tmp/" + ctx.launch().app_id + "/" + name);
-        } else {
-            const char *xdg = std::getenv("XDG_CACHE_HOME");
-            const char *home = std::getenv("HOME");
-            const std::string base = xdg && xdg[0] == '/' ? xdg : home ? std::string(home) + "/.cache" : "/tmp";
-            dirs.push_back(base + "/" + ctx.launch().app_id + "/" + name);
-        }
-        for (const auto &d : dirs) {
-            std::string p;
-            for (size_t i = 1; i != std::string::npos; i = d.find('/', i + 1)) ::mkdir(d.substr(0, i).c_str(), 0755);
-            ::mkdir(d.c_str(), 0755);
-            const std::string probe = d + "/.probe";
-            if (std::FILE *f = std::fopen(probe.c_str(), "w")) {
-                std::fclose(f);
-                std::remove(probe.c_str());
-                return d;
-            }
-        }
-        return {};
+        return ::app_dir_for(ctx.launch().app_dir, ctx.launch().app_id, name);
     }
 
     // Settings → Subtitle downloads: the OpenSubtitles API key and account.
@@ -732,6 +803,24 @@ class App : public wnk::app::Delegate {
                 u.toast(tr("The new language shows the next time Pylon starts."));
             });
         }
+        section(N_("APPEARANCE"));
+        // The colour theme: built-in, all dark. Applied at the next start, as the language: the kit
+        // takes its theme once and the screens take their colours when they are built.
+        {
+            std::vector<std::string> names;
+            for (const auto &p : vui::palettes()) names.push_back(tr(p.name));
+            body.add<wnk::ui::Choice>(tr("Theme"), names, vui::palette_index(settings_.theme), [this](Ui &u, int i) {
+                const std::string id = vui::palettes()[static_cast<size_t>(i)].id;
+                if (id == vui::find_palette(settings_.theme).id) return;
+                settings_.theme = id;
+                vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+                const auto &launch = services_.ctx->launch();
+                const bool copied = vui::write_theme_cache(theme_cache_dir(launch.app_dir, launch.app_id), id);
+                WNK_LOGI(kCat, "theme set to %s (%s)", id.c_str(), copied ? "copied for the next start" : "copy not written");
+                u.toast(id == vui::palette().id ? tr("Pylon shows this theme now.")
+                                                : tr("The new theme shows the next time Pylon starts."));
+            }).set_description(tr("The colours of the screens and the player's panel"));
+        }
         section(N_("PLAYBACK"));
         const std::vector<std::string> decoders = {tr("Automatic (the TV's decoder when it can)"), tr("Software (VLC) only")};
         body.add<wnk::ui::Choice>(tr("Decoder"), decoders, settings_.software_only ? 1 : 0, [this](Ui &, int i) {
@@ -793,7 +882,7 @@ class App : public wnk::app::Delegate {
             vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
         };
         const vplayer::UiClock &uc = settings_.ui_clock;
-        body.add<wnk::ui::Choice>(tr("Clock"), std::vector<std::string>{tr("Off"), tr("White"), tr("Orange")}, uc.mode,
+        body.add<wnk::ui::Choice>(tr("Clock"), std::vector<std::string>{tr("Off"), tr("White"), tr("Theme colour")}, uc.mode,
                                   [clock_changed](Ui &, int i) { clock_changed([i](vplayer::UiClock &c) { c.mode = i; }); });
         body.add<wnk::ui::Choice>(tr("Clock position"),
                                   std::vector<std::string>{tr("Top left"), tr("Top right"), tr("Bottom left"), tr("Bottom right")},
@@ -900,6 +989,12 @@ int main(int argc, char **argv) {
     config.fallback_app_id = "com.sostk.vplayer";  // used when $APPID is unset (host runs)
     config.title = "Pylon";
     config.script_env_prefix = "APP_VPLAYER";  // APP_VPLAYER_KEYS=Return,Escape drives the host smoke test
+    // The colour theme, before the UI exists: the kit takes its Theme once, before the stored settings
+    // can be read (DB8 needs the app registered on the bus first), so from the copy in a file.
+    {
+        const auto launch = wnk::platform::read_launch_info(argc, argv, config.fallback_app_id);
+        vplayer::ui::set_palette(vplayer::ui::read_theme_cache(theme_cache_dir(launch.app_dir, launch.app_id)));
+    }
     config.theme = vplayer::ui::make_theme();
     config.storage = true;
     config.http = true;     // IPTV and playlist addresses, channel logos  // saved servers and addresses, resume points (DB8 on the TV)

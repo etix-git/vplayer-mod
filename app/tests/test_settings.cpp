@@ -246,3 +246,12 @@ TEST("settings_json_ui_language") {
     CHECK_EQ(settings_from_json(settings_json(s)).ui_language, std::string("uk"));
     CHECK(settings_from_json("{\"ui_language\":3}").ui_language.empty());  // not a string
 }
+
+TEST("settings_json_theme") {
+    CHECK(AppSettings{}.theme.empty());                        // the default theme
+    CHECK(settings_from_json("{\"resume\":true}").theme.empty());  // saved before it existed
+    AppSettings s;
+    s.theme = "midnight";
+    CHECK_EQ(settings_from_json(settings_json(s)).theme, std::string("midnight"));
+    CHECK(settings_from_json("{\"theme\":7}").theme.empty());  // not a string
+}

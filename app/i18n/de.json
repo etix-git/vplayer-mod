@@ -611,5 +611,21 @@
   "{n} file": {
     "one": "{n} Datei",
     "other": "{n} Dateien"
-  }
+  },
+  "APPEARANCE": "DARSTELLUNG",
+  "Theme": "Design",
+  "Theme colour": "Designfarbe",
+  "The new theme shows the next time Pylon starts.": "Das neue Design gilt ab dem nächsten Start von Pylon.",
+  "Pylon shows this theme now.": "Dieses Design ist bereits aktiv.",
+  "The colours of the screens and the player's panel": "Die Farben der Bildschirme und des Player-Bedienfelds",
+  "Graphite": "Graphit",
+  "Midnight": "Mitternacht",
+  "Emerald": "Smaragd",
+  "Amethyst": "Amethyst",
+  "Crimson": "Rubin",
+  "Ocean": "Ozean",
+  "Gold": "Gold",
+  "Sakura": "Sakura",
+  "Pure black (OLED)": "Reines Schwarz (OLED)",
+  "Citrus": "Zitrus"
 }

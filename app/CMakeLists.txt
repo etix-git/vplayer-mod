@@ -32,7 +32,7 @@ add_library(vplayer_tr STATIC tr.cpp "${VPLAYER_I18N_CPP}")
 target_include_directories(vplayer_tr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(vplayer_tr PUBLIC wnk_i18n wnk_logging)
 
-add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cpp network.cpp network_page.cpp vlc_dialogs.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp playlist.cpp playlists_page.cpp music.cpp music_page.cpp search.cpp thumbnails.cpp opensubtitles.cpp root_usb.cpp
+add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cpp ui/palette.cpp network.cpp network_page.cpp vlc_dialogs.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp playlist.cpp playlists_page.cpp music.cpp music_page.cpp search.cpp thumbnails.cpp opensubtitles.cpp root_usb.cpp
         player/frame_sink.cpp player/vlc_playback.cpp player/vlc_vars.cpp player/demo_playback.cpp player/video_view.cpp
         player/player_screen.cpp player/vlc_source.cpp player/hw_playback.cpp player/subtitle_text.cpp
         player/subtitle_bitmap.cpp player/dovi_detect.cpp player/clock_view.cpp
@@ -293,7 +293,7 @@ if (NOT WNK_WEBOS)
     target_link_libraries(test_root_usb PRIVATE wnk_app wnk_media)
     add_test(NAME unit.vplayer.root_usb COMMAND test_root_usb)
     # search.cpp's matcher only; the screen needs the whole app.
-    add_executable(test_search tests/test_search.cpp search.cpp library.cpp network.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp ui/theme.cpp)
+    add_executable(test_search tests/test_search.cpp search.cpp library.cpp network.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp ui/theme.cpp ui/palette.cpp)
     target_link_libraries(test_search PRIVATE vplayer_tr)
     target_include_directories(test_search PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_search SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
@@ -305,6 +305,10 @@ if (NOT WNK_WEBOS)
     target_include_directories(test_settings SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_settings PRIVATE wnk_app wnk_media)
     add_test(NAME unit.vplayer.settings COMMAND test_settings)
+    add_executable(test_theme tests/test_theme.cpp ui/palette.cpp)
+    target_link_libraries(test_theme PRIVATE vplayer_tr)
+    target_include_directories(test_theme PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
+    add_test(NAME unit.vplayer.theme COMMAND test_theme)
     add_executable(test_clock tests/test_clock.cpp clock_look.cpp)
     target_link_libraries(test_clock PRIVATE vplayer_tr)
     target_include_directories(test_clock PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")

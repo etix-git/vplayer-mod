@@ -176,7 +176,7 @@ std::string settings_json(const AppSettings &s) {
                           {"views", views}, {"bar_opacity", s.bar_opacity}, {"bar_margin", s.bar_margin},
                           {"bar_hide_s", s.bar_hide_s},
                           {"clock", clock_json(s.clock)}, {"ui_clock", ui_clock_json(s.ui_clock)},
-                          {"root_usb_share", s.root_usb_share}, {"ui_language", s.ui_language}}
+                          {"root_usb_share", s.root_usb_share}, {"ui_language", s.ui_language}, {"theme", s.theme}}
         .dump();
 }
 
@@ -211,15 +211,20 @@ AppSettings settings_from_json(const std::string &text) {
     s.ui_clock = ui_clock_from_json(j);
     if (auto it = j.find("root_usb_share"); it != j.end() && it->is_boolean()) s.root_usb_share = it->get<bool>();
     if (auto it = j.find("ui_language"); it != j.end() && it->is_string()) s.ui_language = it->get<std::string>();
+    if (auto it = j.find("theme"); it != j.end() && it->is_string()) s.theme = it->get<std::string>();
     return s;
 }
 
-AppSettings read_settings(wnk::storage::KeyValueStore *store) {
-    if (store == nullptr) return {};
+std::optional<AppSettings> read_settings_checked(wnk::storage::KeyValueStore *store) {
+    if (store == nullptr) return std::nullopt;
     wnk::storage::Entry e;
-    if (store->get(kKey, &e) != wnk::storage::Status::Ok) return {};
+    const auto st = store->get(kKey, &e);
+    if (st == wnk::storage::Status::NotFound) return AppSettings{};
+    if (st != wnk::storage::Status::Ok) return std::nullopt;
     return settings_from_json(e.value);
 }
+
+AppSettings read_settings(wnk::storage::KeyValueStore *store) { return read_settings_checked(store).value_or(AppSettings{}); }
 
 void save_settings(wnk::storage::KeyValueStore *store, const AppSettings &s, wnk::async::WorkerPool &pool) {
     if (store == nullptr) return;

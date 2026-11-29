@@ -8,6 +8,7 @@
 #include "clock_look.hpp"
 #include "library.hpp"
 #include "tr.hpp"
+#include "ui/palette.hpp"
 
 #include "wnk/input/input.hpp"
 #include "wnk/render/color.hpp"
@@ -26,17 +27,34 @@ namespace vplayer::ui {
 using wnk::render::Color;
 
 // ---- design tokens ---------------------------------------------------------------------------------
+// The colour theme's (ui/palette.hpp), set once by set_palette before the UI is built: views take
+// them when they are made. The defaults are the default theme's.
 namespace col {
-inline constexpr Color background = Color::hex(0x0A0A0CFF);
-inline constexpr Color surface = Color::hex(0x16161AFF);      // cards, tab bar, icon buttons
-inline constexpr Color raised = Color::hex(0x202026FF);
-inline constexpr Color text = Color::hex(0xF5F5F7FF);
-inline constexpr Color text_soft = Color::hex(0xD4D4D8FF);    // inactive tabs
-inline constexpr Color muted = Color::hex(0xA1A1AAFF);        // 8:1 on background
-inline constexpr Color accent = Color::hex(0xFF8A00FF);
-inline constexpr Color on_accent = Color::hex(0x121212FF);
-inline constexpr Color chip = Color::hex(0x0A0A0CC0);         // badges over thumbnails
+inline Color background = Color::hex(0x0A0A0CFF);
+inline Color surface = Color::hex(0x16161AFF);      // cards, tab bar, icon buttons
+inline Color raised = Color::hex(0x202026FF);
+inline Color raised_focused = Color::hex(0x2E2E35FF);  // a focused list row
+inline Color text = Color::hex(0xF5F5F7FF);
+inline Color text_soft = Color::hex(0xD4D4D8FF);    // inactive tabs
+inline Color muted = Color::hex(0xA1A1AAFF);        // 8:1 on background
+inline Color text_disabled = Color::hex(0x52525BFF);
+inline Color accent = Color::hex(0xFF8A00FF);
+inline Color on_accent = Color::hex(0x121212FF);
+inline Color chip = Color::hex(0x0A0A0CC0);         // badges over thumbnails
+inline Color scrim = Color::hex(0x050507B8);        // behind dialogs
+inline Color crumb = Color::hex(0x2A2A31FF);        // the current breadcrumb segment
+inline Color accent_tint = Color::hex(0x3A2410FF);  // a warm tint of the accent (folders, lists)
+inline Color over_thumb = Color::hex(0x101014D0);   // the options button over a thumbnail
+inline Color panel = Color::hex(0x121216D9);        // the player's control bar and titles
+inline Color sheet = Color::hex(0x121216EB);       // the player's panel (tabs and settings)
+inline Color panel_mark = Color::hex(0x121216E6);   // a chapter mark on the seek bar
 }  // namespace col
+
+// Sets the colours above from the theme with that id (the default for an unknown one). Before the UI
+// is made: make_theme and the views read them.
+void set_palette(const std::string &id);
+// The theme set.
+const Palette &palette();
 
 namespace metric {
 inline constexpr float screen_x = 96, screen_y = 56;  // TV-safe margins

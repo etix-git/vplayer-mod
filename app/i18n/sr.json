@@ -629,5 +629,21 @@
     "one": "{n} datoteka",
     "few": "{n} datoteke",
     "other": "{n} datoteka"
-  }
+  },
+  "APPEARANCE": "IZGLED",
+  "Theme": "Tema",
+  "Theme colour": "Boja teme",
+  "The new theme shows the next time Pylon starts.": "Nova tema će se prikazati pri sledećem pokretanju aplikacije Pylon.",
+  "Pylon shows this theme now.": "Ova tema je već aktivna.",
+  "The colours of the screens and the player's panel": "Boje ekrana i panela plejera",
+  "Graphite": "Grafit",
+  "Midnight": "Ponoć",
+  "Emerald": "Smaragd",
+  "Amethyst": "Ametist",
+  "Crimson": "Rubin",
+  "Ocean": "Okean",
+  "Gold": "Zlato",
+  "Sakura": "Sakura",
+  "Pure black (OLED)": "Čisto crna (OLED)",
+  "Citrus": "Citrus"
 }

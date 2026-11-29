@@ -505,7 +505,7 @@ void BrowsePage::set_crumbs(const std::string &folder) {
         c.set_align(Align::Start, Align::Center);
     };
     auto crumb = [this](const std::string &text, bool last) {
-        auto &c = crumbs_->add<Chip>(text, last ? ui::Color::hex(0x2A2A31FF) : col::surface, 21, last);
+        auto &c = crumbs_->add<Chip>(text, last ? col::crumb : col::surface, 21, last);
         c.set_color(last ? col::text : col::text_soft);
         c.set_align(Align::Start, Align::Center);
     };

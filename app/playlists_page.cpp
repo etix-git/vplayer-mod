@@ -105,7 +105,7 @@ void PlaylistsPage::apply_view_prefs(Ui &ui) {
 void PlaylistsPage::set_header(const std::string &crumb2, const std::string &crumb3, const std::string &count) {
     crumbs_->clear_children();
     auto crumb = [this](const std::string &text, bool last) {
-        auto &c = crumbs_->add<Chip>(text, last ? ui::Color::hex(0x2A2A31FF) : col::surface, 21, last);
+        auto &c = crumbs_->add<Chip>(text, last ? col::crumb : col::surface, 21, last);
         c.set_color(last ? col::text : col::text_soft);
         c.set_align(Align::Start, Align::Center);
     };
@@ -177,7 +177,7 @@ void PlaylistsPage::show_root(Ui &ui, bool focus) {
         if (has_menu(i)) t.on_menu = [this, i](Ui &u) { item_menu(u, i); };
         if (r.kind == RootItem::Kind::Add) {
             t.subtitle = tr("M3U, M3U8, PLS or XSPF address");
-            t.tint = ui::Color::hex(0x3A2410FF);
+            t.tint = col::accent_tint;
         } else if (r.kind == RootItem::Kind::Mine) {
             size_t n = 0;
             for (const auto &l : *s_.my_playlists)

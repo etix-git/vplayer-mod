@@ -157,7 +157,7 @@ void NetworkPage::show_items() {
                 t.title = tr("Open a network stream");
                 t.subtitle = tr("An address: https://, rtsp://, smb://…");
                 t.icon_url = ui::icon("link");
-                t.tint = ui::Color::hex(0x3A2410FF);  // a warm tint of the accent
+                t.tint = col::accent_tint;  // a warm tint of the accent
                 break;
             case Item::AddServer:
                 t.title = tr("Add a server");
@@ -211,7 +211,7 @@ void NetworkPage::set_crumbs() {
         c.set_align(Align::Start, Align::Center);
     };
     auto crumb = [this](const std::string &text, bool last) {
-        auto &c = crumbs_->add<Chip>(text, last ? ui::Color::hex(0x2A2A31FF) : col::surface, 21, last);
+        auto &c = crumbs_->add<Chip>(text, last ? col::crumb : col::surface, 21, last);
         c.set_color(last ? col::text : col::text_soft);
         c.set_align(Align::Start, Align::Center);
     };
