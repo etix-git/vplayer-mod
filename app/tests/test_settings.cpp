@@ -181,3 +181,12 @@ TEST("subtitle_colours") {
     CHECK_EQ(outline_fraction(0), 0.0f);
     CHECK(outline_fraction(4) > outline_fraction(2));
 }
+
+TEST("settings_json_root_usb_share") {
+    CHECK(!AppSettings{}.root_usb_share);                         // off by default
+    CHECK(!settings_from_json("{\"resume\":true}").root_usb_share);  // saved before it existed
+    AppSettings s;
+    s.root_usb_share = true;
+    CHECK(settings_from_json(settings_json(s)).root_usb_share);
+    CHECK(!settings_from_json("{\"root_usb_share\":\"yes\"}").root_usb_share);  // not a boolean
+}

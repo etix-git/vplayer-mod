@@ -140,7 +140,8 @@ std::string unshared_text(const std::vector<platform::RemovableVolume> &unshared
 }
 
 std::string unshared_hint(const std::vector<platform::RemovableVolume> &unshared) {
-    return std::string("A rooted TV can share ") + (unshared.size() == 1 ? "it" : "them") + ": see the documentation.";
+    return std::string("A rooted TV can share ") + (unshared.size() == 1 ? "it" : "them") +
+           ": turn on Settings → Share USB drives with root.";
 }
 
 std::vector<platform::FileEntry> recent_videos(const std::vector<platform::RemovableVolume> &volumes, size_t count,

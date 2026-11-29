@@ -40,7 +40,7 @@ std::string unshared_names(const std::vector<wnk::platform::RemovableVolume> &un
 // The whole sentence: "USB drive sda1 is connected, but the TV did not share it with apps", or
 // "3 USB drives are connected (sda1, sda2, sdb1), but the TV did not share them with apps".
 std::string unshared_text(const std::vector<wnk::platform::RemovableVolume> &unshared);
-// "A rooted TV can share it: see the documentation." ("them" for several).
+// "A rooted TV can share it: turn on Settings → Share USB drives with root." ("them" for several).
 std::string unshared_hint(const std::vector<wnk::platform::RemovableVolume> &unshared);
 
 // The newest video files on `volumes`, newest first. Walks at most `max_depth` folders deep and

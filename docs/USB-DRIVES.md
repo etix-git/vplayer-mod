@@ -52,10 +52,29 @@ command 1 has a line in command 2 for the same partition, and command 3 lists th
 If command 3 says `No such file or directory`, Pylon has not been started since the TV was switched
 on: its jail is made at its first start. Start Pylon, then check again.
 
+## Automatic: Settings → Share USB drives with root
+
+On a rooted TV with Homebrew Channel, Pylon can run the script below by itself. Turn on
+**Settings → ROOT → Share USB drives with root** (off by default). While it is on, Pylon looks for
+partitions the TV mounted but did not share every couple of seconds. For each new one it asks Homebrew
+Channel's root service (`luna://org.webosbrew.hbchannel.service/exec`) once to run the copy that
+comes in the package:
+
+```
+/bin/sh /media/developer/apps/usr/palm/applications/com.sostk.vplayer/scripts/usb-mount.sh
+```
+
+The drive then shows up within a few seconds. A partition gets one try: if the script fails (no
+root, Homebrew Channel missing, a mount refused), Pylon shows a notification and does not try that
+partition again until it is plugged in again or the setting is turned off and on. Drives the TV
+shared itself never start the script. What happened is in Pylon's log (`root USB share: ...`).
+
 ## The script
 
-Save it on the TV as `pylon-usb-share.sh` (plain POSIX sh for the TV's BusyBox shell). It mounts a
-copy of every partition the TV mounted into Pylon's jail, unless one is already there, and exits.
+The package carries it as `scripts/usb-mount.sh` ([app/scripts/usb-mount.sh](../app/scripts/usb-mount.sh)),
+which also exits with an error when a mount fails. To run it by hand, save it on the TV as
+`pylon-usb-share.sh` (plain POSIX sh for the TV's BusyBox shell). It mounts a copy of every
+partition the TV mounted into Pylon's jail, unless one is already there, and exits.
 
 ```sh
 #!/bin/sh

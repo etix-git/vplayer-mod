@@ -149,7 +149,7 @@ std::string settings_json(const AppSettings &s) {
                           {"audio_language", s.audio_language}, {"subtitle_language", s.subtitle_language},
                           {"views", views}, {"bar_opacity", s.bar_opacity}, {"bar_margin", s.bar_margin},
                           {"bar_hide_s", s.bar_hide_s},
-                          {"clock", clock_json(s.clock)}}
+                          {"clock", clock_json(s.clock)}, {"root_usb_share", s.root_usb_share}}
         .dump();
 }
 
@@ -181,6 +181,7 @@ AppSettings settings_from_json(const std::string &text) {
     if (auto it = j.find("bar_hide_s"); it != j.end() && it->is_number_integer())
         s.bar_hide_s = std::clamp(it->get<int>(), 1, 10);
     s.clock = clock_from_json(j);
+    if (auto it = j.find("root_usb_share"); it != j.end() && it->is_boolean()) s.root_usb_share = it->get<bool>();
     return s;
 }
 

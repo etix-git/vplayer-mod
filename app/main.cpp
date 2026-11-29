@@ -12,6 +12,7 @@
 #include "music_page.hpp"
 #include "network_page.hpp"
 #include "playlists_page.hpp"
+#include "root_usb.hpp"
 #include "search.hpp"
 #include "thumbnails.hpp"
 #include "pages.hpp"
@@ -375,6 +376,11 @@ class App : public wnk::app::Delegate {
         apply_launch_params(ctx, params_json);
     }
 
+    // Settings → "Share USB drives with root": drives the TV did not share, on any screen.
+    void on_frame(wnk::app::Context &ctx, float dt) override {
+        root_usb_.poll(ctx, settings_loaded_ && settings_.root_usb_share, dt);
+    }
+
     void on_stop(wnk::app::Context &) override {
         cancel_.cancel();
         services_.thumbnails = nullptr;
@@ -727,6 +733,13 @@ class App : public wnk::app::Delegate {
                                                    : vplayer::languages()[static_cast<size_t>(i - 2)].code;
             vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
         });
+        section("ROOT");
+        body.add<wnk::ui::Toggle>("Share USB drives with root", settings_.root_usb_share, [this](Ui &, bool on) {
+                settings_.root_usb_share = on;
+                vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+            })
+            .set_description("Rooted TV with Homebrew Channel: runs scripts/usb-mount.sh once when the TV does not "
+                             "share a USB drive with Pylon");
         d->add_button("About Pylon", [this](Ui &u) { show_about(u); });
         d->add_button("Close");
         ui.show_dialog(std::move(d));
@@ -758,6 +771,7 @@ class App : public wnk::app::Delegate {
     std::unique_ptr<vplayer::VlcDialogs> dialogs_;
     std::unique_ptr<vplayer::Thumbnails> thumbnails_;
     vplayer::PlayHistory history_;
+    vplayer::RootUsbShare root_usb_;
     vplayer::AppSettings settings_;
     bool settings_loaded_ = false;
     std::vector<std::function<void(vplayer::AppSettings &)>> early_changes_;  // made before they were read

@@ -162,7 +162,7 @@ TEST("unshared_volumes: partitions the TV mounted but kept out of the app's jail
     CHECK_EQ(unshared_names(u), std::string("sda1, sda2"));
     CHECK_EQ(unshared_text(u),
              std::string("2 USB drives are connected (sda1, sda2), but the TV did not share them with apps"));
-    CHECK_EQ(unshared_hint(u), std::string("A rooted TV can share them: see the documentation."));
+    CHECK_EQ(unshared_hint(u), std::string("A rooted TV can share them: turn on Settings → Share USB drives with root."));
 
     // Shared by a script (a copy of each partition in the jail): nothing is left.
     CHECK(unshared_volumes(tv, tv).empty());
@@ -179,7 +179,7 @@ TEST("unshared texts: one partition, three on two disks") {
     const std::vector<wnk::platform::RemovableVolume> one = {vol("/tmp/usb/sda/sda1")};
     CHECK_EQ(unshared_title(one), std::string("USB drive sda1 is connected"));
     CHECK_EQ(unshared_text(one), std::string("USB drive sda1 is connected, but the TV did not share it with apps"));
-    CHECK_EQ(unshared_hint(one), std::string("A rooted TV can share it: see the documentation."));
+    CHECK_EQ(unshared_hint(one), std::string("A rooted TV can share it: turn on Settings → Share USB drives with root."));
 
     const std::vector<wnk::platform::RemovableVolume> three = {vol("/tmp/usb/sda/sda1"), vol("/tmp/usb/sda/sda2"),
                                                                vol("/tmp/usb/sdb/sdb1")};
