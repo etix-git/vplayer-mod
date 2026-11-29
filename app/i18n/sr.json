@@ -453,7 +453,7 @@
   "Pylon cannot play this file.": "Pylon ne može da pusti ovu datoteku.",
   "Pylon cannot play this file: {error}": "Pylon ne može da pusti ovu datoteku: {error}",
   "Disc menu: arrows and OK choose. Back shows the controls.": "Meni diska: strelice i OK biraju. Nazad prikazuje kontrole.",
-  "Continuing from {time}. To start over: Playback, then Start from the beginning.": "Nastavlja se od {time}. Za početak iznova: Reprodukcija, zatim Pusti od početka.",
+  "Continuing from {time}": "Nastavlja se od {time}",
   "Sleep timer: playback stopped.": "Tajmer za spavanje: reprodukcija zaustavljena.",
   "{speed} is too fast for this video here; playing at {actual}.": "{speed} je prebrzo za ovaj video ovde; reprodukuje se na {actual}.",
   "Disc menu": "Meni diska",

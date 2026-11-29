@@ -453,7 +453,7 @@
  "Pylon cannot play this file.": "Pylon не може відтворити цей файл.",
  "Pylon cannot play this file: {error}": "Pylon не може відтворити цей файл: {error}",
  "Disc menu: arrows and OK choose. Back shows the controls.": "Меню диска: вибір стрілками та OK. «Назад» показує керування.",
- "Continuing from {time}. To start over: Playback, then Start from the beginning.": "Продовження з {time}. Щоб почати знову: «Перегляд» → «Почати спочатку».",
+ "Continuing from {time}": "Продовження з {time}",
  "Sleep timer: playback stopped.": "Таймер сну: відтворення зупинено.",
  "{speed} is too fast for this video here; playing at {actual}.": "{speed} — надто швидко для цього відео; відтворення на {actual}.",
  "Disc menu": "Меню диска",

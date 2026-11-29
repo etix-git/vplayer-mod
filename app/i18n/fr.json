@@ -453,7 +453,7 @@
   "Pylon cannot play this file.": "Pylon ne peut pas lire ce fichier.",
   "Pylon cannot play this file: {error}": "Pylon ne peut pas lire ce fichier : {error}",
   "Disc menu: arrows and OK choose. Back shows the controls.": "Menu du disque : flèches et OK pour choisir. Retour affiche les commandes.",
-  "Continuing from {time}. To start over: Playback, then Start from the beginning.": "Reprise à {time}. Pour recommencer : Lecture, puis Reprendre du début.",
+  "Continuing from {time}": "Reprise à {time}",
   "Sleep timer: playback stopped.": "Minuterie de veille : lecture arrêtée.",
   "{speed} is too fast for this video here; playing at {actual}.": "{speed} est trop rapide pour cette vidéo ici ; lecture à {actual}.",
   "Disc menu": "Menu du disque",

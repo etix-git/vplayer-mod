@@ -453,7 +453,7 @@
  "Pylon cannot play this file.": "Pylon не может воспроизвести этот файл.",
  "Pylon cannot play this file: {error}": "Pylon не может воспроизвести этот файл: {error}",
  "Disc menu: arrows and OK choose. Back shows the controls.": "Меню диска: выбор стрелками и OK. «Назад» показывает управление.",
- "Continuing from {time}. To start over: Playback, then Start from the beginning.": "Продолжение с {time}. Чтобы начать заново: «Просмотр» → «Начать сначала».",
+ "Continuing from {time}": "Продолжение с {time}",
  "Sleep timer: playback stopped.": "Таймер сна: воспроизведение остановлено.",
  "{speed} is too fast for this video here; playing at {actual}.": "{speed} — слишком быстро для этого видео; воспроизведение на {actual}.",
  "Disc menu": "Меню диска",

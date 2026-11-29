@@ -2103,8 +2103,7 @@ void PlayerScreen::update(Ui &ui, float dt) {
         WNK_LOGI(kCat, "starting at %lld ms", static_cast<long long>(start_at_ms_));
         playback_->seek_ms(start_at_ms_);
         if (resume_note_)
-            ui.toast(tr("Continuing from {time}. To start over: Playback, then Start from the beginning.",
-                        {{"time", clock_text(start_at_ms_)}}),
+            ui.toast(tr("Continuing from {time}", {{"time", clock_text(start_at_ms_)}}),
                      5000);
         resume_note_ = false;
         start_at_ms_ = -1;
