@@ -37,14 +37,16 @@ JOBS        ?= $(shell nproc)
 UID_GID     := $(shell id -u):$(shell id -g)
 TTY         := $(shell [ -t 0 ] && echo -it)
 
-# The webOS native app kit, pinned. KIT=/abs/path mounts a local checkout instead.
-KIT_REPO    ?= https://github.com/Native-Webos/webos-native-app-kit.git
+# The webOS native app kit, pinned. KIT=/abs/path mounts a local checkout instead. Our fork keeps the
+# pinned commit; the original is https://github.com/Native-Webos/webos-native-app-kit.git.
+KIT_REPO    ?= https://github.com/etix-git/webos-native-app-kit.git
 KIT_REF     ?= 10d4b7a907f24f18649e8c8cd8e36cc7bc71d7f7
 VLC_VERSION ?= 3.0.24
-# Where VLC comes from (github.com/videolan/vlc.git is VideoLAN's own copy), and the release holding
-# every contrib tarball, tried first (docs/SOURCES.md; CONTRIB_MIRROR= for VLC's own sites only).
+# Where VLC comes from (github.com/videolan/vlc.git is VideoLAN's own copy). The contribs' tarballs
+# come from VideoLAN's mirror or each project's site, as VLC's build fetches them; CONTRIB_MIRROR=<URL>
+# names a folder with tarballs.txt and the files it lists, tried first (docs/SOURCES.md).
 VLC_REPO    ?= https://code.videolan.org/videolan/vlc.git
-CONTRIB_MIRROR ?= https://github.com/etix-git/vplayer-mod/releases/download/contribs-vlc-$(VLC_VERSION)
+CONTRIB_MIRROR ?=
 ifdef KIT
   KIT_DIR   := $(abspath $(KIT))
   KIT_MOUNT := -v $(KIT_DIR):$(KIT_DIR)
@@ -89,10 +91,13 @@ $(TV_TARGETS): private HOME_MOUNT := -v $(VOL_HOME):/home/vplayer
 LIBVLC = IMAGE=$(IMAGE) JOBS=$(JOBS) VLC_VERSION=$(VLC_VERSION) VLC_REPO=$(VLC_REPO) \
 	CONTRIB_MIRROR=$(CONTRIB_MIRROR) libvlc/build.sh
 
+# The repository whose releases the manifest points at (app/tools/make-manifest.py).
+REPO        ?= https://github.com/etix-git/vplayer-mod
+
 ipk_latest = $(shell ls -t $(DIST)/$(APP_ID)_*_arm.ipk 2>/dev/null | head -n 1)
 
 .PHONY: help image volumes kit sources full-sources test host asan run shots libvlc contribs libvlc-rebuild modules \
-	ipk webos install launch close deploy tv-add tv-key tv-list tv-remove manifest contrib-mirror source-tarball shell doctor \
+	ipk webos install launch close deploy tv-add tv-key tv-list tv-remove manifest source-tarball shell doctor \
 	clean distclean purge
 
 help: ## this list
@@ -114,6 +119,7 @@ kit: $(KIT_STAMP) ## fetch the kit at KIT_REF into third_party/
 build/.stamps/kit-%: | $(IMG)
 	$(RUN) bash -c 'set -e; d=$(KIT_DIR); \
 		[ -d "$$d/.git" ] || git clone --filter=blob:none --no-checkout $(KIT_REPO) "$$d"; \
+		git -C "$$d" remote set-url origin $(KIT_REPO); \
 		git -C "$$d" cat-file -e "$*^{commit}" 2>/dev/null || git -C "$$d" fetch origin; \
 		git -C "$$d" checkout --detach "$*"'
 	@rm -f $(STAMPS)/kit-* && touch $@
@@ -227,20 +233,10 @@ manifest: | $(IMG) ## Homebrew Channel manifest for the newest ipk in dist/: TAG
 	@[ -n "$(ipk_latest)" ] || { echo "no package yet: make ipk" >&2; exit 1; }
 	$(RUN) python3 app/tools/make-manifest.py $(ipk_latest) $(TAG) $(DIST)/$(APP_ID).manifest.json
 	@echo $(DIST)/$(APP_ID).manifest.json
-manifest: private EXTRA = $(if $(REPO),-e REPO=$(REPO))
+manifest: private EXTRA = -e REPO=$(REPO)
 
 # An offline copy of a release's corresponding source (docs/SOURCES.md says where it is otherwise):
 # the repo at TAG plus third_party/ as make full-sources leaves it. Optional, ~400 MB.
-# The contrib mirror's release assets: every tarball in third_party/ and tarballs.txt naming them.
-# Upload once per VLC version (docs/SOURCES.md).
-MIRROR_DIR := $(DIST)/contribs-vlc-$(VLC_VERSION)
-contrib-mirror: full-sources ## the contrib mirror release's files → dist/contribs-vlc-<VLC_VERSION>/
-	@mkdir -p $(MIRROR_DIR)
-	cp -lf third_party/vlc-$(VLC_VERSION)/contrib/tarballs/* $(MIRROR_DIR)/ 2>/dev/null || \
-		cp -f third_party/vlc-$(VLC_VERSION)/contrib/tarballs/* $(MIRROR_DIR)/
-	ls third_party/vlc-$(VLC_VERSION)/contrib/tarballs > $(MIRROR_DIR)/tarballs.txt
-	@echo "$(MIRROR_DIR): $$(wc -l < $(MIRROR_DIR)/tarballs.txt) files"
-
 source-tarball: full-sources ## offline source archive → dist/Pylon-<TAG>-source.tar.gz: TAG=vX.Y.Z
 	@[ -n "$(TAG)" ] || { echo "usage: make source-tarball TAG=vX.Y.Z" >&2; exit 2; }
 	@[ -d third_party/webos-native-app-kit ] && [ -d third_party/vlc-$(VLC_VERSION) ] || \
