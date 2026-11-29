@@ -22,6 +22,7 @@
 #include "wnk/ui/forms.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -93,12 +94,14 @@ class SeekBar : public View {
     float progress = 0;               // 0..1
     std::vector<float> marks;         // chapter starts, 0..1
     float a = -1, b = -1;             // A-B repeat, 0..1
+    int64_t length_ms = 0;            // 0: unknown (a stream), no time balloon
 
     bool on_action(Ui &ui, const input::ActionEvent &e) override {
         if (e.action == input::Action::Left || e.action == input::Action::Right) {
             if (!is_press_or_repeat(e)) return true;
             const int64_t step = e.held_ms > 3000 ? 60000 : e.held_ms > 1000 ? kJumpMs : kSkipMs;
             screen_.skip(ui, e.action == input::Action::Left ? -step : step);
+            flash_until_ = Clock::now() + std::chrono::milliseconds(kFlashMs);
             return true;
         }
         if (e.action == input::Action::Confirm) {
@@ -145,17 +148,59 @@ class SeekBar : public View {
             r.stroke_rect({track.x + track.w * p - knob / 2 - 6, f.y + (f.h - knob) / 2 - 6, knob + 12, knob + 12},
                           ui.fade(Color::hex(0xFFFFFF66)), 3, knob / 2 + 6);
         }
-        // The pointer resting on the bar: a line where a click goes.
+        // The pointer resting on the bar: a line where a click goes, and its time in a balloon.
         const Rect s = screen_rect();
         const wnk::Point at = ui.pointer_position();
+        const float knob_top = f.y + (f.h - knob) / 2 - (focused ? 6 : 0);
         if (focused && ui.pointer_active() && s.w > 0 && s.contains(at)) {
-            const float x = track.x + track.w * std::clamp((at.x - s.x) / s.w, 0.0f, 1.0f);
+            const float frac = std::clamp((at.x - s.x) / s.w, 0.0f, 1.0f);
+            const float x = track.x + track.w * frac;
             r.fill_rect({x - 1.5f, f.y, 3, f.h}, ui.fade(render::kWhite), 1.5f);
+            draw_balloon(ui, x, knob_top, frac, 1);
+        } else if (focused) {
+            // From the arrows: the position over the knob, fading out after the last press (wall
+            // time: the frame rate does not matter).
+            const float left_ms = std::chrono::duration<float, std::milli>(flash_until_ - Clock::now()).count();
+            if (left_ms > 0) draw_balloon(ui, track.x + track.w * p, knob_top, p, std::min(1.0f, left_ms / kFadeMs));
         }
     }
 
  private:
+    using Clock = std::chrono::steady_clock;
+    static constexpr int kFlashMs = 1500;
+    static constexpr float kFadeMs = 300;
+
+    // A rounded balloon in the theme's accent with the time at `frac`, its tail pointing down at `x`,
+    // its bottom above `top`. The body stays within the bar.
+    void draw_balloon(Ui &ui, float x, float top, float frac, float alpha) {
+        if (length_ms <= 0 || alpha <= 0) return;
+        render::Renderer &r = ui.renderer();
+        const Rect f = frame();
+        render::TextStyle ts;
+        ts.font = ui.theme().bold != render::kNoFont ? ui.theme().bold : ui.theme().regular;
+        ts.size = 20;
+        const std::string text = clock_text(static_cast<int64_t>(frac * static_cast<float>(length_ms)));
+        const float tw = r.measure_text(ts, text);
+        const float w = tw + 28, h = r.line_height(ts) + 12, radius = 12, tail = 8;
+        const float bottom = top - 6 - tail;
+        const float bx = std::clamp(x - w / 2, f.x, std::max(f.x, f.x + f.w - w));
+        const Rect body{bx, bottom - h, w, h};
+        // The theme's colours, read each frame (Settings → Appearance → Theme).
+        auto tone = [&](Color c) { return ui.fade(c.with_alpha(c.a * alpha)); };
+        r.fill_rect(body, tone(col::accent), radius);
+        r.stroke_rect(body, tone(col::panel), 1.5f, radius);
+        // The tail: narrowing strips (the renderer has no triangles), kept off the rounded corners.
+        const float tx = std::clamp(x, body.x + radius, body.x + body.w - radius);
+        for (int i = 0; i < 4; ++i) {
+            const float sw = 12.0f - 3.0f * static_cast<float>(i);
+            r.fill_rect({tx - sw / 2, bottom + 2.0f * static_cast<float>(i), sw, 2}, tone(col::accent));
+        }
+        ts.color = tone(col::on_accent);
+        r.draw_text(ts, {body.x + (w - tw) / 2, body.y + 6 + r.ascent(ts)}, text);
+    }
+
     PlayerScreen &screen_;
+    Clock::time_point flash_until_{};  // the arrows' balloon shows until then
 };
 
 // The big white play/pause button.
@@ -902,7 +947,10 @@ class PlayerPanel : public View {
                                         [this](Ui &, float v) { screen_.set_bar_hide_s(static_cast<int>(std::lround(v))); });
         hide.set_format([](float v) { return tr("{seconds} s", {{"seconds", std::to_string(std::lround(v))}}); });
         hide.set_description(tr("Idle, while a video plays"));
-        bar_rows_ = {&opacity, &margin, &hide};
+        auto &skips = rows_->add<Toggle>(tr("Skip buttons"), screen_.skip_buttons(),
+                                         [this](Ui &, bool on) { screen_.set_skip_buttons(on); });
+        skips.set_description(tr("−10 s and +10 s beside play"));
+        bar_rows_ = {&opacity, &margin, &hide, &skips};
 
         const SubtitleLook &l = screen_.subtitle_look();
         section(tr("SUBTITLES"));
@@ -1134,11 +1182,11 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
     next_btn_ = &round(left, "next", tr("Next file"), [this](Ui &u) { go_to(u, +1); });
 
     auto &center = buttons.add<Row>(20);
-    round(center, "back10", tr("Back 10 seconds"), [this](Ui &u) { skip(u, -kSkipMs); });
+    back10_btn_ = &round(center, "back10", tr("Back 10 seconds"), [this](Ui &u) { skip(u, -kSkipMs); });
     play_ = &center.add<PlayPauseButton>(*this);
     play_->set_align(Align::Start, Align::Center);
     play_->name = "player.play";
-    round(center, "fwd10", tr("Forward 10 seconds"), [this](Ui &u) { skip(u, kSkipMs); });
+    fwd10_btn_ = &round(center, "fwd10", tr("Forward 10 seconds"), [this](Ui &u) { skip(u, kSkipMs); });
 
     auto &right = buttons.add<Row>(16);
     right.set_width(Dim::fill());
@@ -1166,6 +1214,7 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
         bar_opacity_ = s_.settings->bar_opacity;
         bar_margin_ = s_.settings->bar_margin;
         bar_hide_s_ = s_.settings->bar_hide_s;
+        skip_buttons_ = s_.settings->skip_buttons;
         look_ = s_.settings->subtitles;
         clock_ = s_.settings->clock;
     }
@@ -1185,6 +1234,9 @@ void PlayerScreen::apply_bar_look() {
     // The bar's distance from the bottom edge; its sides follow 40 further in (56 → 96, as designed).
     const float m = static_cast<float>(std::clamp(bar_margin_, 0, 160));
     overlay_->set_padding(Insets{m + 40, ui::metric::screen_y, m + 40, m});
+    // The −10 s / +10 s buttons (play stays centred: the rows either side fill the rest).
+    back10_btn_->set_visible(skip_buttons_);
+    fwd10_btn_->set_visible(skip_buttons_);
 }
 
 void PlayerScreen::set_bar_look(int opacity, int margin) {
@@ -1202,11 +1254,20 @@ void PlayerScreen::set_bar_hide_s(int seconds) {
     bar_dirty_ = true;  // stored when the panel closes, with the bar's look
 }
 
+void PlayerScreen::set_skip_buttons(bool on) {
+    if (on == skip_buttons_) return;
+    skip_buttons_ = on;
+    bar_dirty_ = true;  // stored when the panel closes, with the bar's look
+    apply_bar_look();
+    WNK_LOGI(kCat, "skip buttons: %s", on ? "on" : "off");
+}
+
 void PlayerScreen::reset_player_look(Ui &ui) {
     const AppSettings defaults;
     bar_opacity_ = defaults.bar_opacity;
     bar_margin_ = defaults.bar_margin;
     bar_hide_s_ = defaults.bar_hide_s;
+    skip_buttons_ = defaults.skip_buttons;
     look_ = defaults.subtitles;
     clock_ = defaults.clock;
     bar_dirty_ = look_dirty_ = clock_dirty_ = true;
@@ -1220,11 +1281,12 @@ void PlayerScreen::reset_player_look(Ui &ui) {
 void PlayerScreen::store_player_look() {
     if ((!bar_dirty_ && !look_dirty_ && !clock_dirty_) || !s_.update_settings) return;
     bar_dirty_ = look_dirty_ = clock_dirty_ = false;
-    s_.update_settings([opacity = bar_opacity_, margin = bar_margin_, hide = bar_hide_s_, look = look_,
-                        clock = clock_](AppSettings &a) {
+    s_.update_settings([opacity = bar_opacity_, margin = bar_margin_, hide = bar_hide_s_, skip = skip_buttons_,
+                        look = look_, clock = clock_](AppSettings &a) {
         a.bar_opacity = opacity;
         a.bar_margin = margin;
         a.bar_hide_s = hide;
+        a.skip_buttons = skip;
         a.subtitles = look;
         a.clock = clock;
     });
@@ -2073,6 +2135,7 @@ void PlayerScreen::update(Ui &ui, float dt) {
     time_->set_text(clock_text(t));
     length_->set_text(len > 0 ? clock_text(len) : "");
     seek_->progress = len > 0 ? static_cast<float>(t) / static_cast<float>(len) : 0;
+    seek_->length_ms = len;
     seek_->a = settings_.a_ms >= 0 && len > 0 ? static_cast<float>(settings_.a_ms) / len : -1;
     seek_->b = settings_.b_ms >= 0 && len > 0 ? static_cast<float>(settings_.b_ms) / len : -1;
     play_->set_paused(state == PlayState::Paused);

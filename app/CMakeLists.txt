@@ -161,27 +161,27 @@ wnk_add_app_test(NAME e2e.vplayer.player_up_hides TARGET vplayer PREFIX APP_VPLA
 wnk_add_app_test(NAME e2e.vplayer.panel_player_tab TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
         KEYS "wait@3000" PASS "panel tab player")
-# The subtitles' look on that tab: Down past the bar's three rows and Size to Colour, Right picks the next
+# The subtitles' look on that tab: Down past the bar's four rows and Size to Colour, Right picks the next
 # colour (White → Silver), applied to the playing file at once.
 wnk_add_app_test(NAME e2e.vplayer.subtitle_look TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
-        KEYS "wait@3000,Down,Down,Down,Down,Right,wait@300" PASS "subtitle look: colour C0C0C0")
-# The bar behind that tab shows for its own rows and fades out on the subtitles' (Down three times:
-# Distance, Hide after, then Size), to come back on them (Up: Hide after again).
+        KEYS "wait@3000,Down,Down,Down,Down,Down,Right,wait@300" PASS "subtitle look: colour C0C0C0")
+# The bar behind that tab shows for its own rows and fades out on the subtitles' (Down four times:
+# Distance, Hide after, Skip buttons, then Size), to come back on them (Up: Skip buttons again).
 wnk_add_app_test(NAME e2e.vplayer.bar_preview_fades TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
-        KEYS "wait@3000,Down,Down,Down,wait@500,Up,wait@500"
+        KEYS "wait@3000,Down,Down,Down,Down,wait@500,Up,wait@500"
         PASS "control bar behind the panel: hidden[^~]*control bar behind the panel: shown")
 # Only the bar's rows show it: Up from Opacity to the tabs fades it out.
 wnk_add_app_test(NAME e2e.vplayer.bar_preview_not_on_tabs TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
         KEYS "wait@3000,Up,wait@500"
         PASS "control bar behind the panel: shown[^~]*control bar behind the panel: hidden")
-# The clock, off by default: Down past the bar's 3 and the subtitles' 10 rows to Show, OK turns it
+# The clock, off by default: Down past the bar's 4 and the subtitles' 10 rows to Show, OK turns it
 # on; Down to Corner, Right picks the next one (Top right → Bottom left). Applied at once.
 wnk_add_app_test(NAME e2e.vplayer.clock_look TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
-        KEYS "wait@3000,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Return,wait@300,Down,Right,wait@300"
+        KEYS "wait@3000,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Return,wait@300,Down,Right,wait@300"
         PASS "clock look: on, corner top-right[^~]*clock look: on, corner bottom-left")
 # It starts from the stored defaults: the look a previous run stored is removed first.
 if (WNK_HOST)
@@ -202,7 +202,19 @@ if (WNK_HOST)
     set_tests_properties(e2e.vplayer.bar_hide_after.reset PROPERTIES FIXTURES_SETUP vplayer_bar_hide_fresh)
     set_tests_properties(e2e.vplayer.bar_hide_after PROPERTIES FIXTURES_REQUIRED vplayer_bar_hide_fresh)
 endif ()
-# One file: previous/next are off, so Back 10 seconds is the leftmost button; Left from it stays there
+# The −10 s / +10 s buttons, hidden by default: Down three times to Skip buttons, OK shows them.
+wnk_add_app_test(NAME e2e.vplayer.skip_buttons_toggle TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
+        KEYS "wait@3000,Down,Down,Down,Return,wait@300" PASS "skip buttons: on")
+# From the default: the choice a previous run stored is removed first.
+if (WNK_HOST)
+    add_test(NAME e2e.vplayer.skip_buttons_toggle.reset
+            COMMAND "${CMAKE_COMMAND}" -E rm -rf "${CMAKE_CURRENT_BINARY_DIR}/test-data/e2e.vplayer.skip_buttons_toggle")
+    set_tests_properties(e2e.vplayer.skip_buttons_toggle.reset PROPERTIES FIXTURES_SETUP vplayer_skip_fresh)
+    set_tests_properties(e2e.vplayer.skip_buttons_toggle PROPERTIES FIXTURES_REQUIRED vplayer_skip_fresh)
+endif ()
+# One file: previous/next are off and the skip buttons hidden (their default), so play is the leftmost
+# button; Left from it stays there
 # (the hidden controls' catcher in the top-left corner took it, and the ring flew to the corner).
 wnk_add_app_test(NAME e2e.vplayer.left_edge_keeps_focus TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"onClose\":\"back\"}"

@@ -20,9 +20,10 @@ shot() {  # name keys
     echo "$name: $(grep -cE ' ERROR ' "${out:?}/$name.log" || true) errors"
 }
 
-# Focus starts on play/pause; Right twice reaches Audio, which opens the panel on its first row.
+# Focus starts on play/pause; Right reaches Audio (the skip buttons are hidden by default), which
+# opens the panel on its first row.
 # In the panel, Up reaches the tabs and Right moves between them (and selects).
-open="wait@1200,Right,Right,Return,wait@500"
+open="wait@1200,Right,Return,wait@500"
 shot 10-bar      "wait@1500,wait@10"
 shot 11-audio    "$open,wait@700,wait@10"
 shot 12-subs     "$open,Up,Right,wait@700,wait@10"
@@ -35,6 +36,6 @@ shot 12b-subs-taken       "$open,Up,Right,wait@500,Down,Down,Down,Return,wait@25
 shot 13-video    "$open,Up,Right,Right,wait@500,Down,Down,Down,Down,Return,wait@700,wait@10"
 shot 14-playback "$open,Up,Right,Right,Right,wait@700,wait@10"
 shot 15-info     "$open,Up,Right,Right,Right,Right,wait@700,wait@10"
-# The Player tab on its clock rows (Down from the tabs to the first row, then past the bar's 3 and
+# The Player tab on its clock rows (Down from the tabs to the first row, then past the bar's 4 and
 # the subtitles' 10 to Show).
-shot 16-player   "$open,Up,Right,Right,Right,Right,Right,wait@500,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,wait@700,wait@10"
+shot 16-player   "$open,Up,Right,Right,Right,Right,Right,wait@500,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,wait@700,wait@10"

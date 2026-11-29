@@ -174,7 +174,7 @@ std::string settings_json(const AppSettings &s) {
                           {"disc_menus", s.disc_menus},
                           {"audio_language", s.audio_language}, {"subtitle_language", s.subtitle_language},
                           {"views", views}, {"bar_opacity", s.bar_opacity}, {"bar_margin", s.bar_margin},
-                          {"bar_hide_s", s.bar_hide_s},
+                          {"bar_hide_s", s.bar_hide_s}, {"skip_buttons", s.skip_buttons},
                           {"clock", clock_json(s.clock)}, {"ui_clock", ui_clock_json(s.ui_clock)},
                           {"root_usb_share", s.root_usb_share}, {"ui_language", s.ui_language}, {"theme", s.theme}}
         .dump();
@@ -207,6 +207,7 @@ AppSettings settings_from_json(const std::string &text) {
         s.bar_margin = std::clamp(it->get<int>(), 0, 160);
     if (auto it = j.find("bar_hide_s"); it != j.end() && it->is_number_integer())
         s.bar_hide_s = std::clamp(it->get<int>(), 1, 10);
+    if (auto it = j.find("skip_buttons"); it != j.end() && it->is_boolean()) s.skip_buttons = it->get<bool>();
     s.clock = clock_from_json(j);
     s.ui_clock = ui_clock_from_json(j);
     if (auto it = j.find("root_usb_share"); it != j.end() && it->is_boolean()) s.root_usb_share = it->get<bool>();

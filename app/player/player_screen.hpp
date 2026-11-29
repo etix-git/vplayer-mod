@@ -154,6 +154,9 @@ class PlayerScreen : public wnk::ui::Screen {
     // How long the bar stays while a video plays and nothing is pressed (1..10 s): stored as its look.
     int bar_hide_s() const { return bar_hide_s_; }
     void set_bar_hide_s(int seconds);
+    // The −10 s / +10 s buttons beside play (off by default): stored as the bar's look.
+    bool skip_buttons() const { return skip_buttons_; }
+    void set_skip_buttons(bool on);
     // The bar shows behind the open panel (its Player tab), to see the change; off: hidden again.
     void set_bar_preview(bool on);
     // How text subtitles look (the same tab): applied at once, while the file plays, and stored with
@@ -214,6 +217,8 @@ class PlayerScreen : public wnk::ui::Screen {
     View *titles_box_ = nullptr;  // the title line's background
     int bar_opacity_ = 85, bar_margin_ = 56;
     int bar_hide_s_ = 4;          // idle seconds before the bar hides (set_bar_hide_s)
+    bool skip_buttons_ = false;   // the −10 s / +10 s buttons show (set_skip_buttons)
+    View *back10_btn_ = nullptr, *fwd10_btn_ = nullptr;
     bool bar_dirty_ = false;      // changed since stored
     SubtitleLook look_;
     bool look_dirty_ = false;     // changed since stored

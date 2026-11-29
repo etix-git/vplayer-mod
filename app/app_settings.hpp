@@ -5,7 +5,7 @@
 //   resume          start files where they stopped ("Continue where I stopped")
 //   subtitles       how text subtitles look, on both decoding paths (the player panel's "Player" tab)
 //   views           each screen's list or grid view and sort order ("browse", "network", ...)
-//   bar_opacity, bar_margin, bar_hide_s   the player's control bar (the same tab)
+//   bar_opacity, bar_margin, bar_hide_s, skip_buttons   the player's control bar (the same tab)
 //   clock           the clock over the playing video (the same tab)
 //   ui_clock        the clock in the app's own screens, in a corner ("Clock" in Settings)
 //   root_usb_share  share USB drives the TV kept from the app, through Homebrew Channel's root
@@ -48,6 +48,7 @@ struct AppSettings {
     int bar_opacity = 85;  // the player's control bar background, percent (40..100)
     int bar_margin = 56;   // its distance from the screen's bottom edge (0..160; the sides: +40)
     int bar_hide_s = 4;    // it hides after this many idle seconds of playing video (1..10)
+    bool skip_buttons = false;  // its −10 s / +10 s buttons beside play
     ClockLook clock;
     UiClock ui_clock;
     bool root_usb_share = false;  // run scripts/usb-mount.sh as root for unshared drives (root_usb.hpp)
