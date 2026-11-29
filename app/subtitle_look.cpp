@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subtitle_look.hpp"
 
+#include "tr.hpp"
+
 namespace vplayer {
 
 const std::vector<NamedColour> &subtitle_colours() {
     static const std::vector<NamedColour> list = {
-        {"White", 0xFFFFFF},   {"Silver", 0xC0C0C0}, {"Gray", 0x808080},   {"Black", 0x000000},
-        {"Yellow", 0xFFFF00},  {"Orange", 0xFF8A00}, {"Olive", 0x808000},  {"Lime", 0x00FF00},
-        {"Green", 0x008000},   {"Aqua", 0x00FFFF},   {"Teal", 0x008080},   {"Blue", 0x0000FF},
-        {"Navy", 0x000080},    {"Fuchsia", 0xFF00FF}, {"Purple", 0x800080}, {"Red", 0xFF0000},
-        {"Maroon", 0x800000},
+        {N_("White"), 0xFFFFFF}, {N_("Silver"), 0xC0C0C0}, {N_("Gray"), 0x808080}, {N_("Black"), 0x000000},
+        {N_("Yellow"), 0xFFFF00}, {N_("Orange"), 0xFF8A00}, {N_("Olive"), 0x808000}, {N_("Lime"), 0x00FF00},
+        {N_("Green"), 0x008000}, {N_("Aqua"), 0x00FFFF}, {N_("Teal"), 0x008080}, {N_("Blue"), 0x0000FF},
+        {N_("Navy"), 0x000080}, {N_("Fuchsia"), 0xFF00FF}, {N_("Purple"), 0x800080}, {N_("Red"), 0xFF0000},
+        {N_("Maroon"), 0x800000},
     };
     return list;
 }

@@ -98,19 +98,19 @@ VlcDialogs::~VlcDialogs() {
 void VlcDialogs::show_login(libvlc_dialog_id *id, const std::string &title, const std::string &text,
                             const std::string &user, bool ask_store) {
     using namespace wnk::ui;
-    auto d = std::make_unique<Dialog>(title.empty() ? "Sign in" : title, text);
-    auto &name = d->body().add<TextField>("User name");
+    auto d = std::make_unique<Dialog>(title.empty() ? tr("Sign in") : title, text);
+    auto &name = d->body().add<TextField>(tr("User name"));
     name.set_text(user);
-    auto &pass = d->body().add<TextField>("Password");
+    auto &pass = d->body().add<TextField>(tr("Password"));
     pass.set_password(true);
     Toggle *remember = ask_store ? &d->body().add<Toggle>(remember_label, true) : nullptr;
     auto answered = std::make_shared<bool>(false);
-    d->add_button("Sign in", [this, id, answered, &name, &pass, remember](Ui &) {
+    d->add_button(tr("Sign in"), [this, id, answered, &name, &pass, remember](Ui &) {
         *answered = true;
         libvlc_dialog_post_login(id, name.text().c_str(), pass.text().c_str(), remember != nullptr && remember->on());
         WNK_LOGI(kCat, "sign-in sent for %s", name.text().c_str());
     });
-    d->add_button("Cancel", [this, answered, id](Ui &) {
+    d->add_button(tr("Cancel"), [this, answered, id](Ui &) {
         *answered = true;
         libvlc_dialog_dismiss(id);
         if (on_login_cancelled) on_login_cancelled();
@@ -140,7 +140,7 @@ void VlcDialogs::show_question(libvlc_dialog_id *id, const std::string &title, c
             *answered = true;
             libvlc_dialog_post_action(id, 2);
         });
-    d->add_button(cancel_text.empty() ? "Cancel" : cancel_text, [id, answered](Ui &) {
+    d->add_button(cancel_text.empty() ? tr("Cancel") : cancel_text, [id, answered](Ui &) {
         *answered = true;
         libvlc_dialog_dismiss(id);
     });

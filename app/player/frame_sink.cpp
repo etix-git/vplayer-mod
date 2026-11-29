@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "player/playback.hpp"
+#include "tr.hpp"
 
 #include <iterator>
 #include <algorithm>
@@ -11,7 +12,8 @@ int align(int v, int a) { return (v + a - 1) / a * a; }
 }  // namespace
 
 const std::vector<std::string> &visual_effect_names() {
-    static const std::vector<std::string> names{"Off", "Spectrum", "Oscilloscope", "VU meter", "Spectrometer"};
+    static const std::vector<std::string> names{N_("Off"), N_("Spectrum"), N_("Oscilloscope"), N_("VU meter"),
+                                                N_("Spectrometer")};
     return names;
 }
 
@@ -21,8 +23,10 @@ const char *visual_effect(int index) {
 }
 
 std::vector<std::string> equalizer_preset_labels() {
-    return {"Flat", "Classical", "Club", "Dance", "Full bass", "Full bass and treble", "Full treble", "Headphones",
-            "Large hall", "Live", "Party", "Pop", "Reggae", "Rock", "Ska", "Soft", "Soft rock", "Techno"};
+    // English, as libVLC names them; the panel translates them (N_: tools/i18n-check.py's keys).
+    return {N_("Flat"),       N_("Classical"), N_("Club"),  N_("Dance"), N_("Full bass"), N_("Full bass and treble"),
+            N_("Full treble"), N_("Headphones"), N_("Large hall"), N_("Live"), N_("Party"), N_("Pop"),
+            N_("Reggae"),     N_("Rock"),      N_("Ska"),   N_("Soft"),  N_("Soft rock"), N_("Techno")};
 }
 
 void FrameSink::configure(Format &fmt) {

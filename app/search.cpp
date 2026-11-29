@@ -3,6 +3,7 @@
 
 #include "library.hpp"
 #include "network.hpp"
+#include "tr.hpp"
 
 #include "wnk/log.hpp"
 
@@ -107,7 +108,7 @@ SearchScreen::SearchScreen(Services &services) : Screen("search"), s_(services) 
     icon.set_size(44, 44);
     icon.set_fit(ImageFit::Contain);
     icon.set_align(Align::Start, Align::Center);
-    field_ = &top.add<TextField>("Search your drives and what you played");
+    field_ = &top.add<TextField>(tr("Search your drives and what you played"));
     field_->set_width(Dim::fill());
     field_->set_align(Align::Start, Align::Center);
     field_->set_on_change([this](Ui &u, const std::string &text) {
@@ -129,7 +130,7 @@ SearchScreen::SearchScreen(Services &services) : Screen("search"), s_(services) 
             store_view_prefs(s_, "search", list, sort);
             show_results(u);
         },
-        std::vector<std::string>{"Best match", "Newest", "Oldest"});
+        std::vector<std::string>{tr("Best match"), tr("Newest"), tr("Oldest")});
     const ViewPrefs prefs = view_prefs(s_, "search");
     view_ctl_->set_state(prefs.list, static_cast<SortMode>(prefs.sort));
     view_ctl_->set_dates_available(false);  // until results with dates show
@@ -138,11 +139,16 @@ SearchScreen::SearchScreen(Services &services) : Screen("search"), s_(services) 
     body.set_height(Dim::fill());
     items_ = &body.add<ui::ItemsView>("search");
     items_->on_activate = [this](Ui &ui, size_t i) { activate(ui, i); };
-    message_ = &body.add<Label>("Type a name: a film, a series, a song, a playlist.");
+    message_ = &body.add<Label>(tr("Type a name: a film, a series, a song, a playlist."));
     message_->set_font_size(24);
     message_->set_muted(true);
     message_->set_text_align(Align::Center);
     message_->set_align(Align::Center, Align::Center);
+
+    // The clock in its corner, above the top row or below the results, as on the main screen
+    // (Settings → Clock).
+    if (s_.settings != nullptr)
+        add<ui::ScreenClock>().set_look(s_.settings->ui_clock);
 }
 
 void SearchScreen::on_show(Ui &ui) {
@@ -153,7 +159,7 @@ void SearchScreen::on_show(Ui &ui) {
 
 void SearchScreen::index() {
     indexed_ = true;
-    count_->set_text("Indexing…");
+    count_->set_text(tr("Indexing…"));
     // History first (network files included), then the drives.
     std::vector<platform::FileEntry> hist;
     if (s_.history != nullptr) {
@@ -234,8 +240,12 @@ void SearchScreen::show_results(Ui &ui) {
         for (size_t i = 0; i < results_.size(); ++i)
             if (results_[i].path == path) items_->focus_index(ui, i);
     const bool searching = !query_.empty();
-    count_->set_text(!indexed_ || all_.empty() ? "" : searching ? std::to_string(results_.size()) + (results_.size() >= kMaxResults ? "+" : "") + " found" : std::to_string(all_.size()) + " files");
-    message_->set_text(searching ? "Nothing matches “" + query_ + "”." : "Type a name: a film, a series, a song, a playlist.");
+    const std::string found = std::to_string(results_.size()) + (results_.size() >= kMaxResults ? "+" : "");
+    count_->set_text(!indexed_ || all_.empty() ? ""
+                     : searching                ? tr("{count} found", {{"count", found}})
+                                                : trn("{n} file", "{n} files", static_cast<int64_t>(all_.size())));
+    message_->set_text(searching ? tr("Nothing matches “{query}”.", {{"query", query_}})
+                                 : tr("Type a name: a film, a series, a song, a playlist."));
     message_->set_visible(results_.empty());
 }
 
@@ -243,7 +253,7 @@ void SearchScreen::activate(Ui &ui, size_t i) {
     if (i >= results_.size()) return;
     const auto e = results_[i];
     if (e.kind == platform::FileKind::Playlist) {
-        ui.toast("Playlists open in the Playlists tab.");
+        ui.toast(tr("Playlists open in the Playlists tab."));
         return;
     }
     s_.play(e);

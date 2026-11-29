@@ -2,6 +2,7 @@
 #include "root_usb.hpp"
 
 #include "library.hpp"
+#include "tr.hpp"
 
 #include "wnk/app/app.hpp"
 #include "wnk/log.hpp"
@@ -111,7 +112,9 @@ void RootUsbShare::poll(wnk::app::Context &ctx, bool enabled, float dt) {
             WNK_LOGW(kCat, "root USB share: failed for %s: %s | stdout: %s | stderr: %s", names.c_str(), r.why.c_str(),
                      r.out.c_str(), r.err.c_str());
             const std::string reason = first_line(r.err).empty() ? first_line(r.why) : first_line(r.err);
-            ctx.ui().toast("Could not share USB drive " + names + " with root: " + reason, 6000);
+            const std::string text =
+                tr("Could not share USB drive {names} with root: {reason}", {{"names", names}, {"reason", reason}});
+            ctx.ui().toast(text, 6000);
         });
     if (!queued) busy_ = false;  // the pool is shutting down
 }

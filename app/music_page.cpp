@@ -2,6 +2,7 @@
 #include "music_page.hpp"
 
 #include "library.hpp"
+#include "tr.hpp"
 #include "vlc_engine.hpp"
 
 #include "wnk/log.hpp"
@@ -107,7 +108,7 @@ void MusicPage::on_shown(Ui &ui) {
         volumes_ = media_volumes();
         unshared_ = unshared_volumes(tv_volumes(), volumes_);
         log_unshared(unshared_);
-        count_->set_text("Looking for music…");
+        count_->set_text(tr("Looking for music…"));
         scan();
     }
     if (view_ == Level::Albums && artist_ < 0) show_albums(ui, 0);
@@ -172,12 +173,12 @@ void MusicPage::show_albums(Ui &ui, size_t focus, int artist) {
     listed_.clear();
     size_t tracks = 0;
     if (artist_ < 0) {
-        add_crumb(ui, "Music", true);
+        add_crumb(ui, tr("Music"), true);
         for (size_t i = 0; i < albums_.size(); ++i) listed_.push_back(i);
         lead_ = albums_.empty() ? 0 : artists_.size() > 1 ? 2 : 1;  // Shuffle all, Artists
     } else {
-        add_crumb(ui, "Music", false);
-        add_crumb(ui, "Artists", false);
+        add_crumb(ui, tr("Music"), false);
+        add_crumb(ui, tr("Artists"), false);
         add_crumb(ui, artists_[static_cast<size_t>(artist_)].name, true);
         listed_ = artists_[static_cast<size_t>(artist_)].albums;
         lead_ = 1;  // Play all
@@ -187,20 +188,20 @@ void MusicPage::show_albums(Ui &ui, size_t focus, int artist) {
     view_ctl_->set_dates_available(std::any_of(listed_.begin(), listed_.end(), [this](size_t i) { return albums_[i].newest_s > 0; }));
     sort_albums();
     if (!scanning_ || artist_ >= 0)
-        count_->set_text(std::to_string(listed_.size()) + (listed_.size() == 1 ? " album · " : " albums · ") +
-                         std::to_string(tracks) + " tracks");
+        count_->set_text(trn("{n} album", "{n} albums", static_cast<int64_t>(listed_.size())) + " · " +
+                         trn("{n} track", "{n} tracks", static_cast<int64_t>(tracks)));
     const size_t n = listed_.empty() ? 0 : listed_.size() + lead_;
     const int64_t now = static_cast<int64_t>(std::time(nullptr));
     items_->set_specs(ui, n, [this, now](size_t i) {
         TileSpec t;
         if (i < lead_) {
             if (i == 0) {
-                t.title = artist_ < 0 ? "Shuffle all" : "Play all";
-                t.subtitle = artist_ < 0 ? "Every track on your drives" : "Every album, in order";
+                t.title = artist_ < 0 ? tr("Shuffle all") : tr("Play all");
+                t.subtitle = artist_ < 0 ? tr("Every track on your drives") : tr("Every album, in order");
                 t.icon_url = ui::icon("music");
             } else {
-                t.title = "Artists";
-                t.subtitle = std::to_string(artists_.size()) + " artists";
+                t.title = tr("Artists");
+                t.subtitle = trn("{n} artist", "{n} artists", static_cast<int64_t>(artists_.size()));
                 t.icon_url = ui::icon("music");
             }
             t.tint = ui::Color::hex(0x3A2410FF);
@@ -208,8 +209,8 @@ void MusicPage::show_albums(Ui &ui, size_t focus, int artist) {
         }
         const Album &a = albums_[listed_[i - lead_]];
         t.title = a.title;
-        t.subtitle = (a.artist.empty() || artist_ >= 0 ? std::string() : a.artist + " · ") + std::to_string(a.tracks.size()) +
-                     (a.tracks.size() == 1 ? " track" : " tracks");
+        t.subtitle = (a.artist.empty() || artist_ >= 0 ? std::string() : a.artist + " · ") +
+                     trn("{n} track", "{n} tracks", static_cast<int64_t>(a.tracks.size()));
         t.meta = date_text(a.newest_s, now);
         if (a.cover.empty()) t.icon_url = ui::icon("music"); else t.image_url = file_url(a.cover);
         t.tint = ui::tint_for(a.folder);
@@ -222,24 +223,24 @@ void MusicPage::show_albums(Ui &ui, size_t focus, int artist) {
 
 std::string MusicPage::empty_text() const {
     if (volumes_.empty() && !unshared_.empty()) return unshared_text(unshared_) + ".\n" + unshared_hint(unshared_);
-    if (volumes_.empty()) return "Plug in a USB drive with music: each folder of songs shows up as an album.";
-    return scanning_ ? "Looking for music…" : "No music found on the drives.";
+    if (volumes_.empty()) return tr("Plug in a USB drive with music: each folder of songs shows up as an album.");
+    return scanning_ ? tr("Looking for music…") : tr("No music found on the drives.");
 }
 
 void MusicPage::show_artists(Ui &ui, size_t focus) {
     view_ = Level::Artists;
     album_ = -1;
     crumbs_->clear_children();
-    add_crumb(ui, "Music", false);
-    add_crumb(ui, "Artists", true);
-    count_->set_text(std::to_string(artists_.size()) + " artists");
+    add_crumb(ui, tr("Music"), false);
+    add_crumb(ui, tr("Artists"), true);
+    count_->set_text(trn("{n} artist", "{n} artists", static_cast<int64_t>(artists_.size())));
     view_ctl_->set_visible(true);
     view_ctl_->set_dates_available(false);
     items_->set_specs(ui, artists_.size(), [this](size_t i) {
         const Artist &ar = artists_[i];
         TileSpec t;
         t.title = ar.name;
-        t.subtitle = std::to_string(ar.albums.size()) + (ar.albums.size() == 1 ? " album" : " albums");
+        t.subtitle = trn("{n} album", "{n} albums", static_cast<int64_t>(ar.albums.size()));
         // The first album with a cover stands for the artist.
         for (const size_t k : ar.albums)
             if (!albums_[k].cover.empty()) {
@@ -260,10 +261,10 @@ void MusicPage::show_album(Ui &ui, size_t index) {
     album_ = static_cast<int>(index);
     const Album &a = albums_[index];
     crumbs_->clear_children();
-    add_crumb(ui, "Music", false);
-    if (artist_ >= 0) add_crumb(ui, "Artists", false);
+    add_crumb(ui, tr("Music"), false);
+    if (artist_ >= 0) add_crumb(ui, tr("Artists"), false);
     add_crumb(ui, a.artist.empty() ? a.title : a.artist + " · " + a.title, true);
-    count_->set_text(std::to_string(a.tracks.size()) + (a.tracks.size() == 1 ? " track" : " tracks"));
+    count_->set_text(trn("{n} track", "{n} tracks", static_cast<int64_t>(a.tracks.size())));
     tags_.assign(a.tracks.size(), TrackTags{});
     order_.resize(a.tracks.size());
     for (size_t k = 0; k < order_.size(); ++k) order_[k] = k;

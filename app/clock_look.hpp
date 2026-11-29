@@ -41,6 +41,46 @@ struct ClockLook {
     bool operator!=(const ClockLook &o) const { return !(*this == o); }
 };
 
+// The clock in the app's own screens (main screen, search), not the player: in a corner, in the band
+// above the top bar or below the page, in the interface's white or orange (Settings → Clock). Pixels
+// of the 1080-line UI.
+struct UiClock {
+    enum Mode { Off = 0, White, Accent };
+    int mode = Off;
+    bool right = true;   // a right corner; false: a left one
+    bool bottom = false; // a bottom corner; false: a top one
+    int margin_x = 4;    // from the left or right edge (at least kUiClockMinMargin)
+    int margin_y = 4;    // from the top or bottom edge (at least 4); less where the text would reach the UI
+                         // (ui_clock_baseline)
+    int size = 1;        // 0 S, 1 M, 2 L (ui_clock_px)
+    int transparency = 0;  // percent, 0..90 (as the player's clock)
+    bool leading_zero = true;  // HH:MM; false: H:MM (its own, as the player's clock has)
+    bool ampm = false;         // 12-hour, with AM or PM after it
+    float opacity() const { return 1 - transparency / 100.0f; }
+    bool operator==(const UiClock &o) const {
+        return mode == o.mode && right == o.right && bottom == o.bottom && margin_x == o.margin_x && margin_y == o.margin_y &&
+               size == o.size && transparency == o.transparency &&
+               leading_zero == o.leading_zero && ampm == o.ampm;
+    }
+    bool operator!=(const UiClock &o) const { return !(*this == o); }
+};
+
+// The least distance from an edge: the clock never touches the screen's border.
+inline constexpr int kUiClockMinMargin = 4;
+// The font size for UiClock::size.
+float ui_clock_px(int size);
+// The distances offered (none under kUiClockMinMargin): from the side, from the top or bottom.
+const std::vector<int> &ui_clock_side_margins();
+const std::vector<int> &ui_clock_edge_margins();
+// The index of the value in `list` nearest `px`.
+int nearest_index(const std::vector<int> &list, int px);
+// The text's baseline (digits and AM/PM have nothing below it, so this is the ink's bottom), from the
+// screen's top. The screens keep 56 px free at the top and the bottom (metric::screen_y). At the top:
+// `margin_y` + the digits' height `cap_h`, but never lower than 56 - 10 (the top bar starts at 56).
+// At the bottom: `screen_h` - `margin_y`, but the digits' top never higher than (screen_h - 56) + 12
+// (the page ends there; a focused tile's ring reaches a little below it).
+float ui_clock_baseline(bool bottom, int margin_y, float cap_h, float screen_h = 1080);
+
 // Text height as a fraction of the screen's, for ClockLook::size.
 float clock_scale(int size);
 // The distances from the edge offered, in pixels: 0, 5, then 10 to 100 by 10.

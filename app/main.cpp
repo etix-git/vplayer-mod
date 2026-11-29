@@ -15,6 +15,7 @@
 #include "root_usb.hpp"
 #include "search.hpp"
 #include "thumbnails.hpp"
+#include "tr.hpp"
 #include "pages.hpp"
 #include "player/hw_playback.hpp"
 #include "player/player_screen.hpp"
@@ -34,6 +35,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <cstdio>
 #include <sys/stat.h>
@@ -45,10 +47,12 @@ namespace {
 
 using namespace wnk::ui;
 using vplayer::Tab;
+using vplayer::tr;
 namespace vui = vplayer::ui;
 namespace input = wnk::input;
 
 constexpr const char *kCat = "vplayer";
+constexpr uint32_t kDoubleBackMs = 1500;  // as the shell's
 
 struct EngineResult {
     std::shared_ptr<vplayer::VlcEngine> engine;
@@ -106,15 +110,15 @@ class MainScreen : public Screen {
         word.set_bold(true);
         word.set_align(Align::Start, Align::Center);
 
-        tabs_ = &bar.add<vui::PillTabs>(std::vector<std::string>{"Video", "Music", "Browse", "Network", "Playlists"},
+        tabs_ = &bar.add<vui::PillTabs>(std::vector<std::string>{tr("Video"), tr("Music"), tr("Browse"), tr("Network"), tr("Playlists")},
                                         [this](Ui &ui, int i) { show(ui, static_cast<Tab>(i)); });
         tabs_->set_align(Align::Start, Align::Center);
         bar.add<View>().set_width(Dim::fill());
         auto &actions = bar.add<Row>(16);
         actions.set_align(Align::End, Align::Center);
-        actions.add<vui::IconButton>(vui::icon("search"), "Search",
+        actions.add<vui::IconButton>(vui::icon("search"), tr("Search"),
                                      [this](Ui &ui) { open_search_(ui); }).name = "top.search";
-        auto &settings_btn = actions.add<vui::IconButton>(vui::icon("settings"), "Settings", std::move(on_settings));
+        auto &settings_btn = actions.add<vui::IconButton>(vui::icon("settings"), tr("Settings"), std::move(on_settings));
         settings_btn.name = "top.settings";
         // Left and Right go along the bar (tabs, then search and settings), not down into the page.
         for (int i = 0; i < 5; ++i) bar.order.push_back(&tabs_->tab(i));
@@ -133,6 +137,10 @@ class MainScreen : public Screen {
         playlists_ = &stack.add<vplayer::PlaylistsPage>(s_);
         pages_[static_cast<size_t>(Tab::Playlists)] = playlists_;
         for (size_t i = 0; i < pages_.size(); ++i) pages_[i]->set_visible(i == 0);
+
+        // The clock, in a corner: above the top bar or below the page (Settings → Clock; off until
+        // the settings say).
+        clock_ = &add<vui::ScreenClock>();
 
         // Over everything: a black screen while a player another app started is on its way.
         cover_ = &add<vui::SplashCover>();
@@ -178,6 +186,8 @@ class MainScreen : public Screen {
         for (auto *p : pages_) p->apply_view_prefs(ui);
     }
     vplayer::PlaylistsPage &playlists() { return *playlists_; }
+    // The clock's look, from the settings (read, or changed in Settings).
+    void set_clock(const vplayer::AppSettings &s) { clock_->set_look(s.ui_clock); }
 
     // Shows a tab's page (and selects the tab) without moving focus.
     void show(Ui &ui, Tab tab) {
@@ -211,13 +221,27 @@ class MainScreen : public Screen {
     }
 
     bool on_action(Ui &ui, const input::ActionEvent &e) override {
-        // Back that no page used: from another tab, return to Video first; from Video, the shell's
-        // "press Back again to exit".
+        // Back that no page used: from another tab, return to Video first; from Video, "press Back
+        // again to exit" (the shell's, done here so that its toast is in the app's language: main()
+        // turns the shell's off).
         if (e.action == input::Action::Back && current_ != Tab::Video) {
             if (e.phase == input::Phase::Press) {
                 show(ui, Tab::Video);
                 ui.focus(&tabs_->tab(0));
             }
+            return true;
+        }
+        if (e.action == input::Action::Back) {
+            if (e.phase != input::Phase::Press) return true;
+            const uint32_t now = e.source.time_ms;
+            if (last_back_ != 0 && now - last_back_ <= kDoubleBackMs) {
+                WNK_LOGI(kCat, "Back twice at root: quitting");
+                s_.ctx->quit("double Back");
+                return true;
+            }
+            last_back_ = now;
+            WNK_LOGI(kCat, "Back at root: asking for a second Back");
+            ui.toast(tr("Press Back again to exit"), kDoubleBackMs);
             return true;
         }
         return Screen::on_action(ui, e);
@@ -227,6 +251,7 @@ class MainScreen : public Screen {
     vplayer::Services &s_;
     Column *col_ = nullptr;
     vui::SplashCover *cover_ = nullptr;
+    vui::ScreenClock *clock_ = nullptr;
     bool refocus_ = false;
     vui::PillTabs *tabs_ = nullptr;
     std::array<vplayer::Page *, static_cast<size_t>(Tab::Count)> pages_{};
@@ -235,6 +260,7 @@ class MainScreen : public Screen {
     vplayer::PlaylistsPage *playlists_ = nullptr;
     std::function<void(Ui &)> open_search_;
     Tab current_ = Tab::Video;
+    uint32_t last_back_ = 0;  // the first Back at the root (the second within kDoubleBackMs quits)
 };
 
 class App : public wnk::app::Delegate {
@@ -242,6 +268,9 @@ class App : public wnk::app::Delegate {
     void on_start(wnk::app::Context &ctx) override {
         vui::set_icon_dir(ctx.launch().app_dir + "/icons");
         auto &ui = ctx.ui();
+        // The UI language, before any text is made: the one picked in Settings (one blocking read of
+        // the stored settings; the rest of them are read again on a worker below), else the TV's.
+        vplayer::init_language(ctx.i18n().locale(), vplayer::read_settings(ctx.store()).ui_language);
 
         services_.ctx = &ctx;
         services_.history = &history_;
@@ -339,6 +368,7 @@ class App : public wnk::app::Delegate {
                     vplayer::save_settings(ctx.store(), settings_, ctx.pool());
                 }
                 main_->apply_view_prefs(ctx.ui());
+                main_->set_clock(settings_);
                 history_.set_resume(settings_.resume);
                 if (settings_.software_only && decoder_ == "auto") decoder_ = "software";
                 hw_ = r.hw;
@@ -349,7 +379,7 @@ class App : public wnk::app::Delegate {
                                                                      [&ctx]() -> Ui & { return ctx.ui(); });
                     dialogs_->on_login_cancelled = [this] { services_.login_cancelled = std::chrono::steady_clock::now(); };
                     if (engine_->remembers_signins() && !engine_->signins_encrypted())
-                        dialogs_->remember_label = "Remember on this TV (this TV stores it unencrypted)";
+                        dialogs_->remember_label = tr("Remember on this TV (this TV stores it unencrypted)");
                     main_->network().set_vlc(engine_->instance());
                     thumbnails_ = std::make_unique<vplayer::Thumbnails>(engine_->instance(), thumbnail_dir(ctx),
                                                                         ctx.dispatcher());
@@ -437,7 +467,7 @@ class App : public wnk::app::Delegate {
     void play(Ui &ui, const wnk::platform::FileEntry &e, vplayer::PlayOrigin origin = vplayer::PlayOrigin::Ui) {
         WNK_LOGI(kCat, "play: %s", vplayer::loggable(e.path).c_str());
         if (!engine_ && !vlc_info_) {
-            ui.toast("The player is still starting. Try again in a moment.");
+            ui.toast(tr("The player is still starting. Try again in a moment."));
             return;
         }
         std::vector<wnk::platform::FileEntry> queue;
@@ -464,7 +494,7 @@ class App : public wnk::app::Delegate {
                      vplayer::PlayOrigin origin = vplayer::PlayOrigin::Ui) {
         if (queue.empty()) return;
         if (!engine_ && !vlc_info_) {
-            ui.toast("The player is still starting. Try again in a moment.");
+            ui.toast(tr("The player is still starting. Try again in a moment."));
             return;
         }
         // A player already open (a relaunch with "play", or a file opened from elsewhere) is replaced:
@@ -631,32 +661,32 @@ class App : public wnk::app::Delegate {
     // Settings → Subtitle downloads: the OpenSubtitles API key and account.
     void set_up_subtitles(Ui &ui) {
         auto d = std::make_unique<wnk::ui::Dialog>(
-            "Subtitle downloads",
-            "Pylon searches OpenSubtitles with your own free account: sign up at opensubtitles.com, then under "
-            "your profile create an API consumer for its key. Free accounts can download a few subtitles a day.");
+            tr("Subtitle downloads"),
+            tr("Pylon searches OpenSubtitles with your own free account: sign up at opensubtitles.com, then under "
+               "your profile create an API consumer for its key. Free accounts can download a few subtitles a day."));
         const auto &a = services_.subtitles_account;
-        auto &key = d->body().add<wnk::ui::TextField>("API key");
+        auto &key = d->body().add<wnk::ui::TextField>(tr("API key"));
         key.set_text(a.api_key);
-        auto &user = d->body().add<wnk::ui::TextField>("User name");
+        auto &user = d->body().add<wnk::ui::TextField>(tr("User name"));
         user.set_text(a.username);
-        auto &pass = d->body().add<wnk::ui::TextField>("Password");
+        auto &pass = d->body().add<wnk::ui::TextField>(tr("Password"));
         pass.set_password(true);
         pass.set_text(a.password);
-        d->add_button("Save", [this, &key, &user, &pass](Ui &u) {
+        d->add_button(tr("Save"), [this, &key, &user, &pass](Ui &u) {
             vplayer::opensubs::Account n{key.text(), user.text(), pass.text()};
             if (!n.configured()) {
-                u.toast("All three are needed: the API key, the user name and the password.");
+                u.toast(tr("All three are needed: the API key, the user name and the password."));
                 return;
             }
             services_.set_subtitles_account(n);
-            u.toast("Subtitle downloads set up for " + n.username);
+            u.toast(tr("Subtitle downloads set up for {name}", {{"name", n.username}}));
         });
         if (a.configured())
-            d->add_button("Remove", [this](Ui &u) {
+            d->add_button(tr("Remove"), [this](Ui &u) {
                 services_.set_subtitles_account({});
-                u.toast("Subtitle downloads turned off");
+                u.toast(tr("Subtitle downloads turned off"));
             });
-        d->add_button("Cancel");
+        d->add_button(tr("Cancel"));
         ui.show_dialog(std::move(d));
     }
 
@@ -668,7 +698,7 @@ class App : public wnk::app::Delegate {
     }
 
     void show_settings(Ui &ui) {
-        auto d = std::make_unique<Dialog>("Settings");
+        auto d = std::make_unique<Dialog>(tr("Settings"));
         // Grouped, in a list that scrolls with the focus (more rows than fit on the screen).
         auto &scroll = d->body().add<wnk::ui::ScrollView>();
         scroll.set_width(Dim::fill());
@@ -676,89 +706,165 @@ class App : public wnk::app::Delegate {
         auto &body = scroll.add<Column>(12);
         body.set_width(Dim::fill());
         auto section = [&body](const char *title) {
-            auto &l = body.add<Label>(title);
+            auto &l = body.add<Label>(tr(title));
             l.set_font_size(18);
             l.set_bold(true);
             l.set_color(vui::col::accent);
             l.set_padding(Insets{6, 14, 0, 2});
         };
-        section("PLAYBACK");
-        const std::vector<std::string> decoders = {"Automatic (the TV's decoder when it can)", "Software (VLC) only"};
-        body.add<wnk::ui::Choice>("Decoder", decoders, settings_.software_only ? 1 : 0, [this](Ui &, int i) {
+        section(N_("LANGUAGE"));
+        // The UI language: the TV's, or one of the embedded catalogs' (their own names). Applied at the
+        // next start: the screens are built in the language once.
+        {
+            const auto &ui_langs = vplayer::ui_languages();
+            std::vector<std::string> names{tr("As on the TV")};
+            int at = 0;
+            for (size_t i = 0; i < ui_langs.size(); ++i) {
+                names.push_back(ui_langs[i].native_name);
+                if (settings_.ui_language == ui_langs[i].tag) at = static_cast<int>(i) + 1;
+            }
+            body.add<wnk::ui::Choice>(tr("Language"), names, at, [this](Ui &u, int i) {
+                const std::string tag = i == 0 ? std::string() : vplayer::ui_languages()[static_cast<size_t>(i - 1)].tag;
+                if (tag == settings_.ui_language) return;
+                settings_.ui_language = tag;
+                vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+                WNK_LOGI(kCat, "ui language set to %s", tag.empty() ? "the TV's" : tag.c_str());
+                u.toast(tr("The new language shows the next time Pylon starts."));
+            });
+        }
+        section(N_("PLAYBACK"));
+        const std::vector<std::string> decoders = {tr("Automatic (the TV's decoder when it can)"), tr("Software (VLC) only")};
+        body.add<wnk::ui::Choice>(tr("Decoder"), decoders, settings_.software_only ? 1 : 0, [this](Ui &, int i) {
             settings_.software_only = i == 1;
             decoder_ = settings_.software_only ? "software" : "auto";
             vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
         });
-        body.add<wnk::ui::Toggle>("Continue where I stopped", settings_.resume, [this](Ui &, bool on) {
+        body.add<wnk::ui::Toggle>(tr("Continue where I stopped"), settings_.resume, [this](Ui &, bool on) {
             settings_.resume = on;
             history_.set_resume(on);
             vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
         });
-        body.add<wnk::ui::Toggle>("Disc menus (DVD and Blu-ray images)", settings_.disc_menus, [this](Ui &, bool on) {
+        body.add<wnk::ui::Toggle>(tr("Disc menus (DVD and Blu-ray images)"), settings_.disc_menus, [this](Ui &, bool on) {
             settings_.disc_menus = on;
             vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
         });
-        section("SUBTITLES");
+        section(N_("SUBTITLES"));
         // Subtitle downloads: the viewer's own OpenSubtitles account and API key. How subtitles look
         // is set in the player, where the change shows on the picture.
-        body.add<wnk::ui::ValueRow>("Subtitle downloads",
+        body.add<wnk::ui::ValueRow>(tr("Subtitle downloads"),
                                          services_.subtitles_account.configured() ? "OpenSubtitles · " + services_.subtitles_account.username
-                                                                                   : "Not set up",
+                                                                                   : tr("Not set up"),
                                          [this](Ui &u) { set_up_subtitles(u); })
-            .set_description("Size, colour, outline and position: in the player, its panel's Player tab");
-        section("AUDIO AND LANGUAGES");
-        body.add<wnk::ui::Choice>("Audio to the TV",
-                                       std::vector<std::string>{"Automatic (as it is, or AC-3)", "Always decoded (PCM)"},
+            .set_description(tr("Size, colour, outline and position: in the player, its panel's Player tab"));
+        section(N_("AUDIO AND LANGUAGES"));
+        body.add<wnk::ui::Choice>(tr("Audio to the TV"),
+                                       std::vector<std::string>{tr("Automatic (as it is, or AC-3)"), tr("Always decoded (PCM)")},
                                        settings_.audio_pcm ? 1 : 0, [this](Ui &, int i) {
                                            settings_.audio_pcm = i == 1;
                                            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
                                        });
         // Languages: the audio track, and whether (and which) subtitles start on.
         const auto &langs = vplayer::languages();
-        std::vector<std::string> audio_names{"As the file says"}, sub_names{"As the file says", "Always on (first track)"};
+        std::vector<std::string> audio_names{tr("As the file says")},
+            sub_names{tr("As the file says"), tr("Always on (first track)")};
         int audio_at = 0, sub_at = settings_.subtitle_language == "any" ? 1 : 0;
         for (size_t i = 0; i < langs.size(); ++i) {
-            audio_names.push_back(langs[i].name);
-            sub_names.push_back(langs[i].name);
+            audio_names.push_back(tr(langs[i].name));
+            sub_names.push_back(tr(langs[i].name));
             if (settings_.audio_language == langs[i].code) audio_at = static_cast<int>(i) + 1;
             if (settings_.subtitle_language == langs[i].code) sub_at = static_cast<int>(i) + 2;
         }
-        body.add<wnk::ui::Choice>("Audio language", audio_names, audio_at, [this](Ui &, int i) {
+        body.add<wnk::ui::Choice>(tr("Audio language"), audio_names, audio_at, [this](Ui &, int i) {
             settings_.audio_language = i == 0 ? std::string() : vplayer::languages()[static_cast<size_t>(i - 1)].code;
             vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
         });
-        body.add<wnk::ui::Choice>("Subtitle language", sub_names, sub_at, [this](Ui &, int i) {
+        body.add<wnk::ui::Choice>(tr("Subtitle language"), sub_names, sub_at, [this](Ui &, int i) {
             settings_.subtitle_language = i == 0   ? std::string()
                                           : i == 1 ? std::string("any")
                                                    : vplayer::languages()[static_cast<size_t>(i - 2)].code;
             vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
         });
-        section("ROOT");
-        body.add<wnk::ui::Toggle>("Share USB drives with root", settings_.root_usb_share, [this](Ui &, bool on) {
+        section(N_("CLOCK"));
+        // The clock on the main screen and in Search (not the player's: that is set in the player).
+        // It stays in the band above the top bar or below the page whatever the size and distances.
+        auto clock_changed = [this](const std::function<void(vplayer::UiClock &)> &change) {
+            change(settings_.ui_clock);
+            main_->set_clock(settings_);
+            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+        };
+        const vplayer::UiClock &uc = settings_.ui_clock;
+        body.add<wnk::ui::Choice>(tr("Clock"), std::vector<std::string>{tr("Off"), tr("White"), tr("Orange")}, uc.mode,
+                                  [clock_changed](Ui &, int i) { clock_changed([i](vplayer::UiClock &c) { c.mode = i; }); });
+        body.add<wnk::ui::Choice>(tr("Clock position"),
+                                  std::vector<std::string>{tr("Top left"), tr("Top right"), tr("Bottom left"), tr("Bottom right")},
+                                  (uc.bottom ? 2 : 0) + (uc.right ? 1 : 0), [clock_changed](Ui &, int i) {
+                                      clock_changed([i](vplayer::UiClock &c) {
+                                          c.right = i % 2 == 1;
+                                          c.bottom = i >= 2;
+                                      });
+                                  });
+        body.add<wnk::ui::Choice>(tr("Clock size"), std::vector<std::string>{tr("Small"), tr("Medium"), tr("Large")}, uc.size,
+                                  [clock_changed](Ui &, int i) { clock_changed([i](vplayer::UiClock &c) { c.size = i; }); });
+        body.add<wnk::ui::Slider>(tr("Clock transparency"), 0, 90, 10, static_cast<float>(uc.transparency),
+                                  [clock_changed](Ui &, float v) {
+                                      clock_changed([v](vplayer::UiClock &c) { c.transparency = static_cast<int>(std::lround(v)); });
+                                  })
+            .set_format([](float v) { return std::to_string(std::lround(v)) + " %"; });
+        // The time format: its own, as the player's clock has (the same choices).
+        body.add<wnk::ui::Choice>(tr("Clock format"), std::vector<std::string>{"HH:MM", "H:MM"}, uc.leading_zero ? 0 : 1,
+                                  [clock_changed](Ui &, int i) {
+                                      clock_changed([i](vplayer::UiClock &c) { c.leading_zero = i == 0; });
+                                  });
+        body.add<wnk::ui::Toggle>(tr("AM/PM"), uc.ampm, [clock_changed](Ui &, bool on) {
+                clock_changed([on](vplayer::UiClock &c) { c.ampm = on; });
+            })
+            .set_description(tr("12-hour time"));
+        auto px_names = [](const std::vector<int> &list) {
+            std::vector<std::string> out;
+            for (const int v : list) out.push_back(std::to_string(v) + " px");
+            return out;
+        };
+        body.add<wnk::ui::Choice>(tr("Clock distance from the side"), px_names(vplayer::ui_clock_side_margins()),
+                                  vplayer::nearest_index(vplayer::ui_clock_side_margins(), uc.margin_x),
+                                  [clock_changed](Ui &, int i) {
+                                      clock_changed([i](vplayer::UiClock &c) {
+                                          c.margin_x = vplayer::ui_clock_side_margins()[static_cast<size_t>(i)];
+                                      });
+                                  });
+        body.add<wnk::ui::Choice>(tr("Clock distance from the top or bottom"), px_names(vplayer::ui_clock_edge_margins()),
+                                  vplayer::nearest_index(vplayer::ui_clock_edge_margins(), uc.margin_y),
+                                  [clock_changed](Ui &, int i) {
+                                      clock_changed([i](vplayer::UiClock &c) {
+                                          c.margin_y = vplayer::ui_clock_edge_margins()[static_cast<size_t>(i)];
+                                      });
+                                  })
+            .set_description(tr("Kept clear of the top bar and the page at any size"));
+        section(N_("ROOT"));
+        body.add<wnk::ui::Toggle>(tr("Share USB drives with root"), settings_.root_usb_share, [this](Ui &, bool on) {
                 settings_.root_usb_share = on;
                 vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
             })
-            .set_description("Rooted TV with Homebrew Channel: runs scripts/usb-mount.sh once when the TV does not "
-                             "share a USB drive with Pylon");
-        d->add_button("About Pylon", [this](Ui &u) { show_about(u); });
-        d->add_button("Close");
+            .set_description(tr("Rooted TV with Homebrew Channel: runs scripts/usb-mount.sh once when the TV does not "
+                                "share a USB drive with Pylon"));
+        d->add_button(tr("About Pylon"), [this](Ui &u) { show_about(u); });
+        d->add_button(tr("Close"));
         ui.show_dialog(std::move(d));
     }
 
     void show_about(Ui &ui) {
         std::string msg;
         if (!vlc_info_) {
-            msg = "libVLC is still starting.";
+            msg = tr("libVLC is still starting.");
         } else if (vlc_info_->available) {
-            msg = "Playback engine: libVLC " + vlc_info_->version + ", started in " +
-                  std::to_string(vlc_info_->init_time.count()) + " ms.";
+            msg = tr("Playback engine: libVLC {version}, started in {ms} ms.",
+                     {{"version", vlc_info_->version}, {"ms", std::to_string(vlc_info_->init_time.count())}});
         } else {
-            msg = "libVLC is not available: " + vlc_info_->error;
+            msg = tr("libVLC is not available: {error}", {{"error", vlc_info_->error}});
         }
-        msg += "\nPylon uses libVLC (LGPL) and is not affiliated with VideoLAN.";
+        msg += "\n" + tr("Pylon uses libVLC (LGPL) and is not affiliated with VideoLAN.");
         msg += "\nModded by etix";
-        auto d = std::make_unique<Dialog>("About Pylon", msg);
-        d->add_button("Close");
+        auto d = std::make_unique<Dialog>(tr("About Pylon"), msg);
+        d->add_button(tr("Close"));
         ui.show_dialog(std::move(d));
     }
 
@@ -799,5 +905,6 @@ int main(int argc, char **argv) {
     config.http = true;     // IPTV and playlist addresses, channel logos  // saved servers and addresses, resume points (DB8 on the TV)
     config.font_regular = "fonts/Inter-Regular.ttf";
     config.font_bold = "fonts/Inter-SemiBold.ttf";
+    config.double_back_exit = false;  // MainScreen asks for the second Back itself, in the app's language
     return wnk::app::run(argc, argv, config, [] { return std::make_unique<App>(); });
 }

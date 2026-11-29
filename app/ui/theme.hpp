@@ -5,7 +5,9 @@
 // 1920x1080 units.
 #pragma once
 
+#include "clock_look.hpp"
 #include "library.hpp"
+#include "tr.hpp"
 
 #include "wnk/input/input.hpp"
 #include "wnk/render/color.hpp"
@@ -207,7 +209,7 @@ class ViewControls : public wnk::ui::Row {
     using Handler = std::function<void(wnk::ui::Ui &, bool list, SortMode sort)>;
     // `key` names the screen in the log; `sort_names`: the three modes' labels.
     ViewControls(std::string key, Handler on_change,
-                 std::vector<std::string> sort_names = {"Name", "Newest", "Oldest"});
+                 std::vector<std::string> sort_names = {tr("Name"), tr("Newest"), tr("Oldest")});
     void set_state(bool list, SortMode sort);
     void set_dates_available(bool on);
     bool dates_available() const { return dates_; }
@@ -246,6 +248,24 @@ class HeroCard : public wnk::ui::View {
  private:
     wnk::ui::Label *kicker_, *title_, *detail_;
     wnk::ui::ClickHandler on_click_;
+};
+
+// The time of day in a corner of a screen (UiClock, Settings → Clock): in the band above its top bar
+// or below its page, in the interface's font and its white or orange. Over the whole screen, never
+// focused; it draws nothing when off. A new minute changes what is drawn, and the idle shell presents
+// that frame.
+class ScreenClock : public wnk::ui::View {
+ public:
+    ScreenClock();
+    void set_look(const UiClock &look);
+    const std::string &text() const { return text_; }
+    void update(wnk::ui::Ui &ui, float dt) override;
+    void draw(wnk::ui::Ui &ui) override;
+
+ private:
+    UiClock look_;
+    std::string text_;
+    int minute_ = -1;  // the minute of the year text_ was made for; -1: make it again
 };
 
 // A static black screen (no logo) over the whole screen, for a player another app started: before it

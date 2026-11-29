@@ -172,6 +172,53 @@ TEST("settings_json_clock") {
     CHECK_EQ(out.outline, 4);
 }
 
+// The clock in the app's own screens: off by default, a round trip and clamping.
+TEST("settings_json_ui_clock") {
+    const UiClock d;
+    CHECK_EQ(d.mode, static_cast<int>(UiClock::Off));
+    CHECK(d.right);
+    CHECK(!d.bottom);
+    CHECK_EQ(d.margin_x, 4);
+    CHECK_EQ(d.margin_y, 4);
+    CHECK_EQ(d.size, 1);
+    CHECK_EQ(d.transparency, 0);
+    CHECK(d.leading_zero);
+    CHECK(!d.ampm);
+    CHECK(settings_from_json("{}").ui_clock == d);
+
+    AppSettings s;
+    s.ui_clock.mode = UiClock::Accent;
+    s.ui_clock.right = false;
+    s.ui_clock.margin_x = 16;
+    s.ui_clock.margin_y = 20;
+    s.ui_clock.bottom = true;
+    s.ui_clock.size = 2;
+    s.ui_clock.transparency = 40;
+    s.ui_clock.leading_zero = false;
+    s.ui_clock.ampm = true;
+    CHECK(settings_from_json(settings_json(s)).ui_clock == s.ui_clock);
+    CHECK(settings_from_json(settings_json(s)).clock == s.clock);  // the player's clock untouched
+
+    const UiClock out = settings_from_json(
+        "{\"ui_clock\":{\"mode\":7,\"right\":0,\"margin_x\":-4,\"margin_y\":99,\"size\":-1,"
+        "\"bottom\":1,\"transparency\":95}}").ui_clock;
+    CHECK_EQ(out.mode, 2);
+    CHECK(out.right);  // not a boolean: the default
+    CHECK_EQ(out.margin_x, 4);  // never under 4 px
+    CHECK_EQ(out.margin_y, 40);
+    CHECK_EQ(out.size, 0);
+    CHECK(!out.bottom);  // not a boolean: the default
+    CHECK_EQ(out.transparency, 90);
+    CHECK(settings_from_json("{\"ui_clock\":{\"margin_y\":0}}").ui_clock.margin_y == 4);
+    // Its format is its own: the player clock's does not change it.
+    AppSettings p;
+    p.clock.ampm = true;
+    p.clock.leading_zero = false;
+    const UiClock pc = settings_from_json(settings_json(p)).ui_clock;
+    CHECK(pc.leading_zero);
+    CHECK(!pc.ampm);
+}
+
 TEST("subtitle_colours") {
     CHECK_EQ(subtitle_colours().size(), size_t{17});
     CHECK_EQ(subtitle_colours()[0].rgb, 0xFFFFFFu);  // white first
@@ -189,4 +236,13 @@ TEST("settings_json_root_usb_share") {
     s.root_usb_share = true;
     CHECK(settings_from_json(settings_json(s)).root_usb_share);
     CHECK(!settings_from_json("{\"root_usb_share\":\"yes\"}").root_usb_share);  // not a boolean
+}
+
+TEST("settings_json_ui_language") {
+    CHECK(AppSettings{}.ui_language.empty());                        // the TV's by default
+    CHECK(settings_from_json("{\"resume\":true}").ui_language.empty());  // saved before it existed
+    AppSettings s;
+    s.ui_language = "uk";
+    CHECK_EQ(settings_from_json(settings_json(s)).ui_language, std::string("uk"));
+    CHECK(settings_from_json("{\"ui_language\":3}").ui_language.empty());  // not a string
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "network.hpp"
+#include "tr.hpp"
 #include "vlc_engine.hpp"
 
 #include "wnk/log.hpp"
@@ -223,7 +224,7 @@ SavedPlaces saved_places_from_json(const std::string &text) {
             e.mrl = s["mrl"].get<std::string>();
             e.name = s.contains("name") && s["name"].is_string() ? s["name"].get<std::string>() : mrl_display_name(e.mrl);
             e.kind = NetEntry::Kind::Server;
-            e.detail = mrl_protocol(e.mrl) + " · saved";
+            e.detail = tr("{protocol} · saved", {{"protocol", mrl_protocol(e.mrl)}});
             p.servers.push_back(std::move(e));
         }
     }
@@ -260,8 +261,9 @@ namespace {
 class DemoBrowser final : public NetworkBrowser {
  public:
     std::vector<NetEntry> servers() override {
-        return {{"Living room NAS", "smb://nas/", NetEntry::Kind::Server, "SMB · found on this network"},
-                {"Media server", "upnp://demo/", NetEntry::Kind::Server, "DLNA media server"}};
+        return {{"Living room NAS", "smb://nas/", NetEntry::Kind::Server,
+                 tr("{protocol} · found on this network", {{"protocol", "SMB"}})},
+                {"Media server", "upnp://demo/", NetEntry::Kind::Server, tr("DLNA media server")}};
     }
     bool list(const std::string &mrl, std::vector<NetEntry> *out, std::string *error,
               const wnk::async::CancellationToken &) override {
@@ -295,7 +297,7 @@ class DemoBrowser final : public NetworkBrowser {
             add("Cosmos Laundromat.mp4", false, 1438387200);  // 2015-08-01
             add("Elephants Dream.avi", false);              // no date
         } else if (mrl.rfind("smb://locked/", 0) == 0) {
-            *error = "Sign-in needed";
+            *error = tr("Sign-in needed");
             return false;
         }
         sort_entries(out);
@@ -318,7 +320,7 @@ bool list_network_folder(libvlc_instance_t *vlc_, const std::string &mrl, std::v
     out->clear();
     libvlc_media_t *m = libvlc_media_new_location(vlc_, mrl.c_str());
     if (m == nullptr) {
-        *error = "libVLC cannot open this address";
+        *error = tr("libVLC cannot open this address");
         return false;
     }
     // Network access, and dialogs (sign-in) allowed; 30 s at most, cancellable.
@@ -338,7 +340,7 @@ bool list_network_folder(libvlc_instance_t *vlc_, const std::string &mrl, std::v
         if (cancel.cancelled()) {
             libvlc_media_parse_stop(m);
             libvlc_media_release(m);
-            *error = "cancelled";
+            *error = tr("cancelled");
             return false;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -385,8 +387,8 @@ bool list_network_folder(libvlc_instance_t *vlc_, const std::string &mrl, std::v
     }
     libvlc_media_release(m);
     if (out->empty() && st != libvlc_media_parsed_status_done) {
-        *error = st == libvlc_media_parsed_status_timeout ? "the server did not answer in time"
-                                                          : "the folder could not be read (address, sign-in or share name?)";
+        *error = st == libvlc_media_parsed_status_timeout ? tr("the server did not answer in time")
+                                                          : tr("the folder could not be read (address, sign-in or share name?)");
         return false;
     }
     sort_entries(out);
@@ -454,7 +456,7 @@ class VlcBrowser final : public NetworkBrowser {
                 if (e.name.empty()) e.name = mrl_display_name(e.mrl);
                 e.kind = NetEntry::Kind::Server;
                 const std::string proto = mrl_protocol(e.mrl);
-                e.detail = proto == "DLNA" ? "DLNA media server" : proto + " · found on this network";
+                e.detail = proto == "DLNA" ? tr("DLNA media server") : tr("{protocol} · found on this network", {{"protocol", proto}});
                 libvlc_media_release(m);
                 if (!e.mrl.empty()) out.push_back(std::move(e));
             }
@@ -499,7 +501,7 @@ std::unique_ptr<NetworkBrowser> make_network_browser(libvlc_instance_t *vlc) {
 bool list_network_folder(libvlc_instance_t *, const std::string &, std::vector<NetEntry> *out, std::string *error,
                          const wnk::async::CancellationToken &, bool, bool) {
     out->clear();
-    *error = "no libVLC in this build";
+    *error = tr("no libVLC in this build");
     return false;
 }
 

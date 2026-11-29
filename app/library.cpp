@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "library.hpp"
 
+#include "tr.hpp"
+
 #include "wnk/platform/process.hpp"
 
 #include <algorithm>
@@ -89,7 +91,7 @@ std::vector<platform::RemovableVolume> tv_volumes() {
         for (const auto &part : subfolders(std::string(kUsbRoot) + "/" + disk)) {
             platform::RemovableVolume v;
             v.path = std::string(kUsbRoot) + "/" + disk + "/" + part;
-            v.name = "USB drive " + part;
+            v.name = tr("USB drive {name}", {{"name", part}});
             out.push_back(std::move(v));
         }
     }
@@ -123,8 +125,8 @@ std::string tv_mount_line(const std::string &path, bool *readable) {
 
 std::string unshared_title(const std::vector<platform::RemovableVolume> &unshared) {
     if (unshared.empty()) return {};
-    if (unshared.size() == 1) return "USB drive " + partition_name(unshared.front()) + " is connected";
-    return std::to_string(unshared.size()) + " USB drives are connected";
+    if (unshared.size() == 1) return tr("USB drive {name} is connected", {{"name", partition_name(unshared.front())}});
+    return trn("{n} USB drive is connected", "{n} USB drives are connected", static_cast<int64_t>(unshared.size()));
 }
 
 std::string unshared_names(const std::vector<platform::RemovableVolume> &unshared) {
@@ -135,13 +137,15 @@ std::string unshared_names(const std::vector<platform::RemovableVolume> &unshare
 
 std::string unshared_text(const std::vector<platform::RemovableVolume> &unshared) {
     if (unshared.empty()) return {};
-    if (unshared.size() == 1) return unshared_title(unshared) + ", but the TV did not share it with apps";
-    return unshared_title(unshared) + " (" + unshared_names(unshared) + "), but the TV did not share them with apps";
+    if (unshared.size() == 1)
+        return tr("{title}, but the TV did not share it with apps", {{"title", unshared_title(unshared)}});
+    return tr("{title} ({names}), but the TV did not share them with apps",
+              {{"title", unshared_title(unshared)}, {"names", unshared_names(unshared)}});
 }
 
 std::string unshared_hint(const std::vector<platform::RemovableVolume> &unshared) {
-    return std::string("A rooted TV can share ") + (unshared.size() == 1 ? "it" : "them") +
-           ": turn on Settings → Share USB drives with root.";
+    return unshared.size() == 1 ? tr("A rooted TV can share it: turn on Settings → Share USB drives with root.")
+                                : tr("A rooted TV can share them: turn on Settings → Share USB drives with root.");
 }
 
 std::vector<platform::FileEntry> recent_videos(const std::vector<platform::RemovableVolume> &volumes, size_t count,
@@ -276,12 +280,13 @@ std::string date_text(int64_t seconds, int64_t now_seconds) {
     dn.tm_min = nn.tm_min = dn.tm_sec = nn.tm_sec = 0;
     dn.tm_isdst = nn.tm_isdst = -1;
     const double days = std::difftime(std::mktime(&nn), std::mktime(&dn)) / 86400.0;
-    if (days > -0.5 && days < 0.5) return "Today";
-    if (days >= 0.5 && days < 1.5) return "Yesterday";
-    static const char *months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%d %s %d", d.tm_mday, months[d.tm_mon % 12], d.tm_year + 1900);
-    return buf;
+    if (days > -0.5 && days < 0.5) return tr("Today");
+    if (days >= 0.5 && days < 1.5) return tr("Yesterday");
+    static const char *months[] = {N_("Jan"), N_("Feb"), N_("Mar"), N_("Apr"), N_("May"), N_("Jun"),
+                                   N_("Jul"), N_("Aug"), N_("Sep"), N_("Oct"), N_("Nov"), N_("Dec")};
+    return tr("{day} {month} {year}", {{"day", std::to_string(d.tm_mday)},
+                                       {"month", tr(months[d.tm_mon % 12])},
+                                       {"year", std::to_string(d.tm_year + 1900)}});
 }
 
 std::string display_name(const std::string &name) {

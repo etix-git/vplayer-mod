@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app_settings.hpp"
 
+#include "tr.hpp"
+
 #include <cctype>
 
 #include "wnk/log.hpp"
@@ -18,10 +20,11 @@ constexpr const char *kKey = "settings";
 
 const std::vector<Language> &languages() {
     static const std::vector<Language> list = {
-        {"English", "en"}, {"French", "fr"},   {"German", "de"},    {"Spanish", "es"}, {"Italian", "it"},
-        {"Portuguese", "pt"}, {"Dutch", "nl"}, {"Swedish", "sv"},   {"Danish", "da"},  {"Norwegian", "no"},
-        {"Finnish", "fi"}, {"Polish", "pl"},   {"Russian", "ru"},   {"Turkish", "tr"}, {"Arabic", "ar"},
-        {"Hindi", "hi"},   {"Nepali", "ne"},   {"Japanese", "ja"},  {"Korean", "ko"},  {"Chinese", "zh"},
+        {N_("English"), "en"}, {N_("French"), "fr"}, {N_("German"), "de"}, {N_("Spanish"), "es"},
+        {N_("Italian"), "it"}, {N_("Portuguese"), "pt"}, {N_("Dutch"), "nl"}, {N_("Swedish"), "sv"},
+        {N_("Danish"), "da"}, {N_("Norwegian"), "no"}, {N_("Finnish"), "fi"}, {N_("Polish"), "pl"},
+        {N_("Russian"), "ru"}, {N_("Turkish"), "tr"}, {N_("Arabic"), "ar"}, {N_("Hindi"), "hi"},
+        {N_("Nepali"), "ne"}, {N_("Japanese"), "ja"}, {N_("Korean"), "ko"}, {N_("Chinese"), "zh"},
     };
     return list;
 }
@@ -138,6 +141,29 @@ ClockLook clock_from_json(const nlohmann::json &j) {
     return c;
 }
 
+nlohmann::json ui_clock_json(const UiClock &c) {
+    return {{"mode", c.mode}, {"right", c.right}, {"bottom", c.bottom}, {"margin_x", c.margin_x}, {"margin_y", c.margin_y}, {"size", c.size},
+            {"transparency", c.transparency}, {"leading_zero", c.leading_zero}, {"ampm", c.ampm}};
+}
+
+// The "ui_clock" object; without it, the defaults (off).
+UiClock ui_clock_from_json(const nlohmann::json &j) {
+    UiClock c;
+    auto it = j.find("ui_clock");
+    if (it == j.end() || !it->is_object()) return c;
+    const auto &o = *it;
+    read_int(o, "mode", 0, 2, &c.mode);
+    read_bool(o, "right", &c.right);
+    read_bool(o, "bottom", &c.bottom);
+    read_int(o, "margin_x", kUiClockMinMargin, 200, &c.margin_x);
+    read_int(o, "margin_y", kUiClockMinMargin, 40, &c.margin_y);
+    read_int(o, "size", 0, 2, &c.size);
+    read_int(o, "transparency", 0, 90, &c.transparency);
+    read_bool(o, "leading_zero", &c.leading_zero);
+    read_bool(o, "ampm", &c.ampm);
+    return c;
+}
+
 }  // namespace
 
 std::string settings_json(const AppSettings &s) {
@@ -149,7 +175,8 @@ std::string settings_json(const AppSettings &s) {
                           {"audio_language", s.audio_language}, {"subtitle_language", s.subtitle_language},
                           {"views", views}, {"bar_opacity", s.bar_opacity}, {"bar_margin", s.bar_margin},
                           {"bar_hide_s", s.bar_hide_s},
-                          {"clock", clock_json(s.clock)}, {"root_usb_share", s.root_usb_share}}
+                          {"clock", clock_json(s.clock)}, {"ui_clock", ui_clock_json(s.ui_clock)},
+                          {"root_usb_share", s.root_usb_share}, {"ui_language", s.ui_language}}
         .dump();
 }
 
@@ -181,7 +208,9 @@ AppSettings settings_from_json(const std::string &text) {
     if (auto it = j.find("bar_hide_s"); it != j.end() && it->is_number_integer())
         s.bar_hide_s = std::clamp(it->get<int>(), 1, 10);
     s.clock = clock_from_json(j);
+    s.ui_clock = ui_clock_from_json(j);
     if (auto it = j.find("root_usb_share"); it != j.end() && it->is_boolean()) s.root_usb_share = it->get<bool>();
+    if (auto it = j.find("ui_language"); it != j.end() && it->is_string()) s.ui_language = it->get<std::string>();
     return s;
 }
 

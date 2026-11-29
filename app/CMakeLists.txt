@@ -17,6 +17,21 @@ endif ()
 # set(WNK_FFMPEG ON)  # media playback: see the kit's docs/AGENT-APP-GUIDE.md, "Media playback"
 include("${_kit}/cmake/WnkApp.cmake")
 
+# Translations: i18n/<tag>.json in the source tree, embedded in the executable at build time (the
+# package carries no catalog files; tr.hpp). Editing a catalog regenerates i18n_embedded.cpp.
+file(GLOB VPLAYER_I18N_JSON CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/i18n/*.json")
+list(SORT VPLAYER_I18N_JSON)
+set(VPLAYER_I18N_CPP "${CMAKE_CURRENT_BINARY_DIR}/i18n_embedded.cpp")
+add_custom_command(OUTPUT "${VPLAYER_I18N_CPP}"
+        COMMAND "${CMAKE_COMMAND}" "-DOUT=${VPLAYER_I18N_CPP}" "-DINPUTS=${VPLAYER_I18N_JSON}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_i18n.cmake"
+        DEPENDS ${VPLAYER_I18N_JSON} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_i18n.cmake"
+        COMMENT "Embedding translations: i18n/*.json"
+        VERBATIM)
+add_library(vplayer_tr STATIC tr.cpp "${VPLAYER_I18N_CPP}")
+target_include_directories(vplayer_tr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(vplayer_tr PUBLIC wnk_i18n wnk_logging)
+
 add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cpp network.cpp network_page.cpp vlc_dialogs.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp playlist.cpp playlists_page.cpp music.cpp music_page.cpp search.cpp thumbnails.cpp opensubtitles.cpp root_usb.cpp
         player/frame_sink.cpp player/vlc_playback.cpp player/vlc_vars.cpp player/demo_playback.cpp player/video_view.cpp
         player/player_screen.cpp player/vlc_source.cpp player/hw_playback.cpp player/subtitle_text.cpp
@@ -25,7 +40,7 @@ add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cp
 # ../modules: the wnk_bridge contract (wnk_bridge/wnk_bridge.h) shared with our VLC stream output.
 target_include_directories(vplayer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../modules")
 # The kit's playback controller and the TV's decoders (Starfish, NDL; dlopened, never DT_NEEDED).
-target_link_libraries(vplayer PRIVATE wnk_app wnk_media wnk_media_ui wnk_media_starfish wnk_media_ndl)
+target_link_libraries(vplayer PRIVATE vplayer_tr wnk_app wnk_media wnk_media_ui wnk_media_starfish wnk_media_ndl)
 target_include_directories(vplayer SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")  # nlohmann/json.hpp
 
 # libVLC, cross-built by ../libvlc/build.sh: headers in its stage, the stripped runtime (libvlc,
@@ -222,88 +237,120 @@ endif ()
 # Host unit tests (the kit's tiny harness): pure parts of the player.
 if (NOT WNK_WEBOS)
     add_executable(test_subtitle_text tests/test_subtitle_text.cpp player/subtitle_text.cpp subtitle_look.cpp clock_look.cpp)
+    target_link_libraries(test_subtitle_text PRIVATE vplayer_tr)
     target_include_directories(test_subtitle_text PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_subtitle_text PRIVATE wnk_media wnk_media_ui)
     target_compile_definitions(test_subtitle_text PRIVATE VPLAYER_TEST_FONT="${VPLAYER_FONT_DIR}/Inter-SemiBold.ttf")
     add_test(NAME unit.vplayer.subtitle_text COMMAND test_subtitle_text)
     add_executable(test_subtitle_bitmap tests/test_subtitle_bitmap.cpp player/subtitle_bitmap.cpp)
+    target_link_libraries(test_subtitle_bitmap PRIVATE vplayer_tr)
     target_include_directories(test_subtitle_bitmap PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_subtitle_bitmap PRIVATE wnk_media)
     add_test(NAME unit.vplayer.subtitle_bitmap COMMAND test_subtitle_bitmap)
     add_executable(test_dovi_detect tests/test_dovi_detect.cpp player/dovi_detect.cpp player/ebml.cpp)
+    target_link_libraries(test_dovi_detect PRIVATE vplayer_tr)
     target_include_directories(test_dovi_detect PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_dovi_detect PRIVATE wnk_media)
     add_test(NAME unit.vplayer.dovi_detect COMMAND test_dovi_detect)
     add_executable(test_network tests/test_network.cpp network.cpp vlc_engine.cpp)
+    target_link_libraries(test_network PRIVATE vplayer_tr)
     target_include_directories(test_network PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_network SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_network PRIVATE wnk_media wnk_platform wnk_storage wnk_async)
     add_test(NAME unit.vplayer.network COMMAND test_network)
     add_executable(test_history tests/test_history.cpp history.cpp)
+    target_link_libraries(test_history PRIVATE vplayer_tr)
     target_include_directories(test_history PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_history SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_history PRIVATE wnk_storage wnk_async)
     add_test(NAME unit.vplayer.history COMMAND test_history)
     add_executable(test_mkv_attachments tests/test_mkv_attachments.cpp player/mkv_attachments.cpp player/ebml.cpp)
+    target_link_libraries(test_mkv_attachments PRIVATE vplayer_tr)
     target_include_directories(test_mkv_attachments PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_mkv_attachments PRIVATE wnk_media)
     add_test(NAME unit.vplayer.mkv_attachments COMMAND test_mkv_attachments)
     add_executable(test_playlist tests/test_playlist.cpp playlist.cpp)
+    target_link_libraries(test_playlist PRIVATE vplayer_tr)
     target_include_directories(test_playlist PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_playlist SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_playlist PRIVATE wnk_media)
     add_test(NAME unit.vplayer.playlist COMMAND test_playlist)
     add_executable(test_music tests/test_music.cpp music.cpp)
+    target_link_libraries(test_music PRIVATE vplayer_tr)
     target_include_directories(test_music PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_music PRIVATE wnk_platform)
     target_include_directories(test_music SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     add_test(NAME unit.vplayer.music COMMAND test_music)
     add_executable(test_library tests/test_library.cpp library.cpp)
+    target_link_libraries(test_library PRIVATE vplayer_tr)
     target_include_directories(test_library PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_library PRIVATE wnk_platform wnk_media)  # wnk_media: player/playback.hpp
     add_test(NAME unit.vplayer.library COMMAND test_library)
     add_executable(test_root_usb tests/test_root_usb.cpp root_usb.cpp library.cpp)
+    target_link_libraries(test_root_usb PRIVATE vplayer_tr)
     target_include_directories(test_root_usb PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_root_usb SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_root_usb PRIVATE wnk_app wnk_media)
     add_test(NAME unit.vplayer.root_usb COMMAND test_root_usb)
     # search.cpp's matcher only; the screen needs the whole app.
     add_executable(test_search tests/test_search.cpp search.cpp library.cpp network.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp ui/theme.cpp)
+    target_link_libraries(test_search PRIVATE vplayer_tr)
     target_include_directories(test_search PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_search SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_search PRIVATE wnk_app wnk_media)
     add_test(NAME unit.vplayer.search COMMAND test_search)
     add_executable(test_settings tests/test_settings.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp)
+    target_link_libraries(test_settings PRIVATE vplayer_tr)
     target_include_directories(test_settings PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_settings SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_settings PRIVATE wnk_app wnk_media)
     add_test(NAME unit.vplayer.settings COMMAND test_settings)
     add_executable(test_clock tests/test_clock.cpp clock_look.cpp)
+    target_link_libraries(test_clock PRIVATE vplayer_tr)
     target_include_directories(test_clock PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     add_test(NAME unit.vplayer.clock COMMAND test_clock)
     add_executable(test_opensubtitles tests/test_opensubtitles.cpp opensubtitles.cpp)
+    target_link_libraries(test_opensubtitles PRIVATE vplayer_tr)
     target_include_directories(test_opensubtitles PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_opensubtitles SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_opensubtitles PRIVATE wnk_app wnk_media wnk_net)
     add_test(NAME unit.vplayer.opensubtitles COMMAND test_opensubtitles)
     add_executable(test_thumbnails tests/test_thumbnails.cpp thumbnails.cpp)
+    target_link_libraries(test_thumbnails PRIVATE vplayer_tr)
     target_include_directories(test_thumbnails PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_thumbnails PRIVATE wnk_media wnk_platform wnk_async)
     add_test(NAME unit.vplayer.thumbnails COMMAND test_thumbnails)
     add_executable(test_teletext tests/test_teletext.cpp player/teletext.cpp)
+    target_link_libraries(test_teletext PRIVATE vplayer_tr)
     target_include_directories(test_teletext PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_teletext PRIVATE wnk_media)
     add_test(NAME unit.vplayer.teletext COMMAND test_teletext)
     add_executable(test_cea608 tests/test_cea608.cpp player/cea608.cpp player/cea708.cpp)
+    target_link_libraries(test_cea608 PRIVATE vplayer_tr)
     target_include_directories(test_cea608 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_cea608 PRIVATE wnk_media)
     add_test(NAME unit.vplayer.cea608 COMMAND test_cea608)
+    add_executable(test_i18n tests/test_i18n.cpp)
+    target_include_directories(test_i18n PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
+    target_link_libraries(test_i18n PRIVATE vplayer_tr)
+    add_test(NAME unit.vplayer.i18n COMMAND test_i18n)
+    # The catalogs against the code's strings: stale keys, {placeholders} and plural forms
+    # (untranslated strings are listed, not failed: they show in English).
+    find_package(Python3 COMPONENTS Interpreter)
+    if (Python3_Interpreter_FOUND)
+        add_test(NAME lint.vplayer.i18n COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tools/i18n-check.py")
+    endif ()
     add_executable(test_cea708 tests/test_cea708.cpp player/cea708.cpp player/cea608.cpp)
+    target_link_libraries(test_cea708 PRIVATE vplayer_tr)
     target_include_directories(test_cea708 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_cea708 PRIVATE wnk_media)
     add_test(NAME unit.vplayer.cea708 COMMAND test_cea708)
 endif ()
 
+# The UI language from the launch parameters (as from the TV's settings): the embedded Russian catalog.
+wnk_add_app_test(NAME e2e.vplayer.locale_ru TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"wnkLocale\":\"ru-RU\"}"
+        KEYS "wait@800,Escape,Escape" PASS "ui language ru[^~]*home ready")
 # Host smoke test: the Video page scans for drives and reports, then Back twice at the root quits.
 wnk_add_app_test(NAME e2e.vplayer.starts_and_quits TARGET vplayer PREFIX APP_VPLAYER
         KEYS "wait@800,Escape,Escape" PASS "home ready")

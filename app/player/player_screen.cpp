@@ -13,6 +13,7 @@
 #include "thumbnails.hpp"
 
 #include "library.hpp"
+#include "tr.hpp"
 #include "player/clock_view.hpp"
 #include "ui/theme.hpp"
 
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <sys/stat.h>
 #include <utility>
@@ -49,17 +51,26 @@ constexpr Color kButton = Color::hex(0xFFFFFF14);
 const float kSpeeds[] = {0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 3.0f, 4.0f};
 const std::vector<std::string> kSpeedNames = {"0.25×", "0.5×", "0.75×", "1×", "1.25×", "1.5×", "1.75×", "2×", "3×", "4×"};
 const char *const kDeinterlace[] = {"", "yadif", "yadif2x", "bob", "linear", "blend", "x"};
-const std::vector<std::string> kDeinterlaceNames = {"Off", "Yadif", "Yadif (2×)", "Bob", "Linear", "Blend", "X"};
+const std::vector<std::string> kDeinterlaceNames = {N_("Off"), "Yadif", "Yadif (2×)", "Bob", N_("Linear"), N_("Blend"), "X"};
 const std::vector<std::string> kVolumeNames = {"100 %", "125 %", "150 %", "175 %", "200 %"};
-const std::vector<std::string> kRepeatNames = {"Off", "This file", "Folder"};
-const std::vector<std::string> kSleepNames = {"Off", "15 min", "30 min", "45 min", "60 min", "90 min", "End of this file"};
+const std::vector<std::string> kRepeatNames = {N_("Off"), N_("This file"), N_("Folder")};
+const std::vector<std::string> kSleepNames = {N_("Off"),    N_("15 min"), N_("30 min"),          N_("45 min"),
+                                              N_("60 min"), N_("90 min"), N_("End of this file")};
 const int kSleepMinutes[] = {0, 15, 30, 45, 60, 90, -1};
 
 
 std::string delay_text(float seconds) {
     char buf[32];
-    std::snprintf(buf, sizeof buf, "%+.2f s", seconds);
-    return std::fabs(seconds) < 0.001f ? std::string("0 s") : std::string(buf);
+    std::snprintf(buf, sizeof buf, "%+.2f", seconds);
+    return tr("{seconds} s", {{"seconds", std::fabs(seconds) < 0.001f ? std::string("0") : std::string(buf)}});
+}
+
+// A table's English names (N_), translated for a Choice.
+std::vector<std::string> translated(const std::vector<std::string> &names) {
+    std::vector<std::string> out;
+    out.reserve(names.size());
+    for (const auto &n : names) out.push_back(tr(n));
+    return out;
 }
 
 bool is_press(const input::ActionEvent &e) { return e.phase == input::Phase::Press; }
@@ -74,9 +85,9 @@ class SeekBar : public View {
  public:
     explicit SeekBar(PlayerScreen &screen) : screen_(screen) {
         set_focusable(true);
-        set_focus_ring(false);  // draws its own focus state (a bigger knob)
+        set_focus_ring(false, 18);  // draws its own focus state (a bigger knob); the fading ring is a pill
         set_height(Dim::fixed(36));
-        accessible_label = "Position";
+        accessible_label = tr("Position");
     }
     float progress = 0;               // 0..1
     std::vector<float> marks;         // chapter starts, 0..1
@@ -166,7 +177,7 @@ class PlayPauseButton : public View {
     void set_paused(bool paused) {
         play_->set_visible(paused);
         pause_->set_visible(!paused);
-        accessible_label = paused ? "Play" : "Pause";
+        accessible_label = paused ? tr("Play") : tr("Pause");
     }
     bool on_action(Ui &ui, const input::ActionEvent &e) override {
         if (e.action != input::Action::Confirm) return false;
@@ -294,7 +305,7 @@ class ColourChoice : public Choice {
  private:
     static std::vector<std::string> names() {
         std::vector<std::string> out;
-        for (const auto &c : subtitle_colours()) out.push_back(c.name);
+        for (const auto &c : subtitle_colours()) out.push_back(tr(c.name));
         return out;
     }
     static int index_of(uint32_t rgb) {
@@ -318,7 +329,8 @@ class PlayerPanel : public View {
         set_background(kSheet, 32);
         set_focus_scope(true, true);  // arrows stay inside while it is open
         auto &col = add<Column>(24);
-        tabs_ = &col.add<ui::PillTabs>(std::vector<std::string>{"Audio", "Subtitles", "Video", "Playback", "Info", "Player"},
+        tabs_ = &col.add<ui::PillTabs>(std::vector<std::string>{tr("Audio"), tr("Subtitles"), tr("Video"), tr("Playback"),
+                                                                tr("Info"), tr("Player")},
                                        [this](Ui &ui, int t) { show_tab(ui, t, false); });
         tabs_->set_align(Align::Start, Align::Start);
         auto &scroll = col.add<ScrollView>();
@@ -486,12 +498,12 @@ class PlayerPanel : public View {
     static bool show_video_tracks(const Playback &p) { return !p.video_plane() && p.video_tracks().size() > 1; }
 
     void build_audio(Ui &, Playback &p, PlayerSettings &st) {
-        section("TRACK");
+        section(tr("TRACK"));
         const auto tracks = p.audio_tracks();
         const int cur = current(audio_pick_, p.audio_track());
         shown_.audio = cur;
         shown_.audio_n = tracks.size();
-        if (tracks.empty()) rows_->add<ValueRow>("No audio track", "");
+        if (tracks.empty()) rows_->add<ValueRow>(tr("No audio track"), "");
         for (const auto &t : tracks) {
             rows_->add<OptionRow>(t.name, t.id == cur, [this, id = t.id](Ui &ui) {
                 pick(audio_pick_, "audio", id);
@@ -499,66 +511,67 @@ class PlayerPanel : public View {
                 refresh(ui);
             });
         }
-        section("ADJUST");
-        auto &delay = rows_->add<Slider>("Audio delay", -5.0f, 5.0f, 0.05f, st.audio_delay_ms / 1000.0f,
+        section(tr("ADJUST"));
+        auto &delay = rows_->add<Slider>(tr("Audio delay"), -5.0f, 5.0f, 0.05f, st.audio_delay_ms / 1000.0f,
                                          [this](Ui &, float v) {
                                              screen_.settings().audio_delay_ms = std::lround(v * 1000);
                                              screen_.playback()->set_audio_delay_ms(screen_.settings().audio_delay_ms);
                                          });
         delay.set_format(delay_text);
-        delay.set_description("Positive when the sound comes too early");
-        std::vector<std::string> eq{"Off"};
-        for (auto &n : p.equalizer_presets()) eq.push_back(n);
+        delay.set_description(tr("Positive when the sound comes too early"));
+        std::vector<std::string> eq{tr("Off")};
+        for (auto &n : p.equalizer_presets()) eq.push_back(tr(n));
         const bool custom_ok = eq.size() == static_cast<size_t>(AudioEffects::kCustomEqualizer) + 1;  // VLC 3's 18
-        if (custom_ok) eq.push_back("Custom");
-        section("EFFECTS");
-        rows_->add<Choice>("Equalizer", eq, st.equalizer + 1, [this](Ui &ui, int i) {
+        if (custom_ok) eq.push_back(tr("Custom"));
+        section(tr("EFFECTS"));
+        rows_->add<Choice>(tr("Equalizer"), eq, st.equalizer + 1, [this](Ui &ui, int i) {
             screen_.settings().equalizer = i - 1;
             screen_.apply_effects(ui);
             refresh(ui);  // "Adjust the bands" comes and goes with Custom
         });
         if (custom_ok && st.equalizer == AudioEffects::kCustomEqualizer)
-            rows_->add<ValueRow>("Adjust the bands", "10 bands and preamp", [this](Ui &ui) { adjust_bands(ui); });
-        rows_->add<Choice>("Volume boost", kVolumeNames, (st.volume - 100) / 25, [this](Ui &ui, int i) {
+            rows_->add<ValueRow>(tr("Adjust the bands"), tr("10 bands and preamp"), [this](Ui &ui) { adjust_bands(ui); });
+        rows_->add<Choice>(tr("Volume boost"), kVolumeNames, (st.volume - 100) / 25, [this](Ui &ui, int i) {
             screen_.settings().volume = 100 + i * 25;
             screen_.apply_effects(ui);
         });
-        rows_->add<Toggle>("Normalise loudness", st.normalize, [this](Ui &ui, bool on) {
+        rows_->add<Toggle>(tr("Normalise loudness"), st.normalize, [this](Ui &ui, bool on) {
             screen_.settings().normalize = on;
             screen_.apply_effects(ui);
         });
-        rows_->add<Toggle>("Wider stereo", st.widen, [this](Ui &ui, bool on) {
+        rows_->add<Toggle>(tr("Wider stereo"), st.widen, [this](Ui &ui, bool on) {
             screen_.settings().widen = on;
             screen_.apply_effects(ui);
         });
-        rows_->add<Toggle>("Compressor", st.compressor, [this](Ui &ui, bool on) {
+        rows_->add<Toggle>(tr("Compressor"), st.compressor, [this](Ui &ui, bool on) {
             screen_.settings().compressor = on;
             screen_.apply_effects(ui);
-        }).set_description("Quiet and loud parts closer together");
-        rows_->add<Toggle>("Spatializer", st.spatializer, [this](Ui &ui, bool on) {
+        }).set_description(tr("Quiet and loud parts closer together"));
+        rows_->add<Toggle>(tr("Spatializer"), st.spatializer, [this](Ui &ui, bool on) {
             screen_.settings().spatializer = on;
             screen_.apply_effects(ui);
-        }).set_description("The sound of a room");
-        auto &pitch = rows_->add<Slider>("Pitch", -12, 12, 1, static_cast<float>(st.pitch), [this](Ui &ui, float v) {
+        }).set_description(tr("The sound of a room"));
+        auto &pitch = rows_->add<Slider>(tr("Pitch"), -12, 12, 1, static_cast<float>(st.pitch), [this](Ui &ui, float v) {
             screen_.settings().pitch = static_cast<int>(std::lround(v));
             screen_.apply_effects(ui);
         });
         pitch.set_format([](float v) {
             const int n = static_cast<int>(std::lround(v));
-            return n == 0 ? std::string("Unchanged") : (n > 0 ? "+" : "") + std::to_string(n) + " semitones";
+            return n == 0 ? tr("Unchanged")
+                          : trn("{sign}{n} semitone", "{sign}{n} semitones", std::abs(n), {{"sign", n > 0 ? "+" : "-"}});
         });
         if (!p.video_plane() && p.video_tracks().empty()) {  // no video: VLC can draw the sound
-            rows_->add<Choice>("Visualisation", visual_effect_names(), st.visual, [this](Ui &ui, int i) {
+            rows_->add<Choice>(tr("Visualisation"), translated(visual_effect_names()), st.visual, [this](Ui &ui, int i) {
                 screen_.settings().visual = i;
                 screen_.apply_effects(ui);
             });
         }
         if (p.video_plane() && st.effects().active())
-            rows_->add<ValueRow>("With effects on", "the TV gets decoded stereo PCM", [](Ui &) {});
+            rows_->add<ValueRow>(tr("With effects on"), tr("the TV gets decoded stereo PCM"), [](Ui &) {});
     }
 
     void build_subtitles(Ui &, Playback &p, PlayerSettings &st) {
-        section("TRACK");
+        section(tr("TRACK"));
         const int cur = current(spu_pick_, p.subtitle_track());
         const auto tracks = p.subtitle_tracks();
         shown_.spu = cur;
@@ -570,16 +583,16 @@ class PlayerPanel : public View {
                 refresh(ui);
             });
         }
-        rows_->add<ValueRow>("Load a subtitle file", "From this folder", [this](Ui &ui) { pick_subtitle_file(ui); });
-        rows_->add<ValueRow>("Download subtitles", "OpenSubtitles", [this](Ui &ui) { screen_.download_subtitles(ui); });
-        section("ADJUST");
-        auto &delay = rows_->add<Slider>("Subtitle delay", -10.0f, 10.0f, 0.05f, st.subtitle_delay_ms / 1000.0f,
+        rows_->add<ValueRow>(tr("Load a subtitle file"), tr("From this folder"), [this](Ui &ui) { pick_subtitle_file(ui); });
+        rows_->add<ValueRow>(tr("Download subtitles"), "OpenSubtitles", [this](Ui &ui) { screen_.download_subtitles(ui); });
+        section(tr("ADJUST"));
+        auto &delay = rows_->add<Slider>(tr("Subtitle delay"), -10.0f, 10.0f, 0.05f, st.subtitle_delay_ms / 1000.0f,
                                          [this](Ui &, float v) {
                                              screen_.settings().subtitle_delay_ms = std::lround(v * 1000);
                                              screen_.playback()->set_subtitle_delay_ms(screen_.settings().subtitle_delay_ms);
                                          });
         delay.set_format(delay_text);
-        delay.set_description("Positive when the text comes too early");
+        delay.set_description(tr("Positive when the text comes too early"));
     }
 
     void add_to_playlist(Ui &ui) {
@@ -588,70 +601,73 @@ class PlayerPanel : public View {
         auto add = [this, item](Ui &u, const std::string &name) {
             const bool added = my_playlists_add(screen_.my_playlists(), name, item);
             screen_.save_my_playlists();
-            u.toast(added ? "Added to " + name : name + " has it already.");
+            u.toast(added ? tr("Added to {playlist}", {{"playlist", name}})
+                          : tr("{playlist} has it already.", {{"playlist", name}}));
         };
-        auto d = std::make_unique<Dialog>("Add to a playlist", display_name(e.name));
+        auto d = std::make_unique<Dialog>(tr("Add to a playlist"), display_name(e.name));
         int n = 0;
         for (const auto &l : *screen_.my_playlists()) {
             if (n++ >= 6) break;
             d->add_button(l.name, [add, name = l.name](Ui &u) { add(u, name); });
         }
-        d->add_button("New playlist…", [this, add](Ui &u) {
-            auto nd = std::make_unique<Dialog>("New playlist", "Its name:");
-            auto &field = nd->body().add<TextField>("Weekend films");
+        d->add_button(tr("New playlist…"), [this, add](Ui &u) {
+            auto nd = std::make_unique<Dialog>(tr("New playlist"), tr("Its name:"));
+            auto &field = nd->body().add<TextField>(tr("Weekend films"));
             // OK on the keyboard creates it at once.
             field.set_on_submit([add](Ui &u2, const std::string &name) {
                 if (name.empty()) return;
                 add(u2, name);
                 u2.dismiss_dialog(u2.top_dialog());
             });
-            nd->add_button("Create", [add, &field](Ui &u2) {
+            nd->add_button(tr("Create"), [add, &field](Ui &u2) {
                 if (!field.text().empty()) add(u2, field.text());
             });
-            nd->add_button("Cancel");
+            nd->add_button(tr("Cancel"));
             u.show_dialog(std::move(nd));
             u.focus(&field);
         });
-        d->add_button("Cancel");
+        d->add_button(tr("Cancel"));
         ui.show_dialog(std::move(d));
     }
 
     void ask_time(Ui &ui) {
         Playback *p = screen_.playback();
         if (p == nullptr) return;
-        auto d = std::make_unique<Dialog>("Jump to time", "Hours, minutes and seconds: 1:23:45, 83:10, or seconds: 95. "
-                                                          "This file is " + clock_text(p->length_ms()) + " long.");
+        auto d = std::make_unique<Dialog>(tr("Jump to time"),
+                                          tr("Hours, minutes and seconds: 1:23:45, 83:10, or seconds: 95. "
+                                             "This file is {length} long.",
+                                             {{"length", clock_text(p->length_ms())}}));
         auto &field = d->body().add<TextField>(clock_text(p->time_ms()));
         auto go = [this](Ui &u, const std::string &text) {
             const int64_t ms = parse_clock(text);
             Playback *pb = screen_.playback();
             if (ms < 0 || pb == nullptr) {
-                u.toast("That is not a time (try 1:23:45).");
+                u.toast(tr("That is not a time (try 1:23:45)."));
                 return false;
             }
             if (pb->length_ms() > 0 && ms > pb->length_ms()) {
-                u.toast("The file is only " + clock_text(pb->length_ms()) + " long.");
+                u.toast(tr("The file is only {length} long.", {{"length", clock_text(pb->length_ms())}}));
                 return false;
             }
             pb->seek_ms(ms);
-            u.toast("Jumping to " + clock_text(ms));
+            u.toast(tr("Jumping to {time}", {{"time", clock_text(ms)}}));
             screen_.close_panel(u);
             return true;
         };
         field.set_on_submit([go](Ui &u, const std::string &text) {
             if (go(u, text)) u.dismiss_dialog(u.top_dialog());
         });
-        d->add_button("Go", [go, &field](Ui &u) { go(u, field.text()); });
-        d->add_button("Cancel");
+        d->add_button(tr("Go"), [go, &field](Ui &u) { go(u, field.text()); });
+        d->add_button(tr("Cancel"));
         ui.show_dialog(std::move(d));
         ui.focus(&field);
     }
 
     // The custom equalizer: a slider per band (and the preamp), applied as they move.
     void adjust_bands(Ui &ui) {
-        static const char *const names[] = {"Preamp", "60 Hz", "170 Hz", "310 Hz", "600 Hz", "1 kHz",
-                                            "3 kHz",  "6 kHz", "12 kHz", "14 kHz", "16 kHz"};
-        auto d = std::make_unique<Dialog>("Equalizer bands", "Each from -20 to +20 dB.");
+        static const char *const names[] = {N_("Preamp"), "60 Hz", "170 Hz", "310 Hz", "600 Hz", "1 kHz",
+                                            "3 kHz",         "6 kHz", "12 kHz", "14 kHz", "16 kHz"};
+        auto d = std::make_unique<Dialog>(tr("Equalizer bands"), tr("Each from -20 to +20 dB."));
         auto &bands = screen_.settings().eq_bands;
         // Eleven sliders are taller than the screen: they scroll, following the focus.
         auto &scroll = d->body().add<ScrollView>();
@@ -660,7 +676,7 @@ class PlayerPanel : public View {
         auto &list = scroll.add<Column>(8);
         list.set_width(Dim::fill());
         for (size_t b = 0; b < bands.size(); ++b) {
-            auto &s = list.add<Slider>(names[b], -20.0f, 20.0f, 1.0f, bands[b], [this, b](Ui &u, float v) {
+            auto &s = list.add<Slider>(tr(names[b]), -20.0f, 20.0f, 1.0f, bands[b], [this, b](Ui &u, float v) {
                 screen_.settings().eq_bands[b] = v;
                 screen_.apply_effects(u);
             });
@@ -670,58 +686,58 @@ class PlayerPanel : public View {
                 return std::string(buf);
             });
         }
-        d->add_button("Flat", [this](Ui &u) {
+        d->add_button(tr("Flat"), [this](Ui &u) {
             screen_.settings().eq_bands = {};
             screen_.apply_effects(u);
         });
-        d->add_button("Done");
+        d->add_button(tr("Done"));
         ui.show_dialog(std::move(d));
     }
 
     void pick_subtitle_file(Ui &ui) { screen_.offer_subtitle_files(ui); }
 
     void build_video(Ui &, Playback &p, PlayerSettings &st) {
-        section("PICTURE");
-        if (p.can_snapshot()) rows_->add<ValueRow>("Take a snapshot", "To the USB drive", [this](Ui &ui) { screen_.take_snapshot(ui); });
+        section(tr("PICTURE"));
+        if (p.can_snapshot()) rows_->add<ValueRow>(tr("Take a snapshot"), tr("To the USB drive"), [this](Ui &ui) { screen_.take_snapshot(ui); });
         std::vector<std::string> aspects;
-        for (int i = 0; i < static_cast<int>(AspectMode::Count); ++i) aspects.emplace_back(aspect_name(static_cast<AspectMode>(i)));
-        rows_->add<Choice>("Aspect ratio", aspects, static_cast<int>(st.aspect), [this](Ui &, int i) {
+        for (int i = 0; i < static_cast<int>(AspectMode::Count); ++i) aspects.emplace_back(tr(aspect_name(static_cast<AspectMode>(i))));
+        rows_->add<Choice>(tr("Aspect ratio"), aspects, static_cast<int>(st.aspect), [this](Ui &, int i) {
             screen_.settings().aspect = static_cast<AspectMode>(i);
             screen_.apply_picture();
         });
-        rows_->add<Choice>("Crop", crop_names(), st.crop, [this](Ui &, int i) {
+        rows_->add<Choice>(tr("Crop"), translated(crop_names()), st.crop, [this](Ui &, int i) {
             screen_.settings().crop = i;
             screen_.apply_picture();
         });
-        auto &zoom = rows_->add<Slider>("Zoom", 100, 300, 5, static_cast<float>(st.zoom), [this](Ui &, float v) {
+        auto &zoom = rows_->add<Slider>(tr("Zoom"), 100, 300, 5, static_cast<float>(st.zoom), [this](Ui &, float v) {
             screen_.settings().zoom = static_cast<int>(v);
             screen_.apply_picture();
         });
         zoom.set_format([](float v) { return std::to_string(static_cast<int>(v)) + " %"; });
         if (!p.video_plane()) {  // drawn by the app: the TV decoder's picture cannot turn
-            rows_->add<Choice>("Rotate", std::vector<std::string>{"None", "90° right", "180°", "90° left"}, st.rotate,
+            rows_->add<Choice>(tr("Rotate"), std::vector<std::string>{tr("None"), tr("90° right"), "180°", tr("90° left")}, st.rotate,
                                [this](Ui &, int i) {
                                    screen_.settings().rotate = i;
                                    screen_.apply_picture();
                                });
-            rows_->add<Toggle>("Mirror", st.mirror, [this](Ui &, bool on) {
+            rows_->add<Toggle>(tr("Mirror"), st.mirror, [this](Ui &, bool on) {
                 screen_.settings().mirror = on;
                 screen_.apply_picture();
             });
         }
         if (p.can_filter_video()) {
-            rows_->add<Choice>("Deinterlace", kDeinterlaceNames, st.deinterlace, [this](Ui &, int i) {
+            rows_->add<Choice>(tr("Deinterlace"), translated(kDeinterlaceNames), st.deinterlace, [this](Ui &, int i) {
                 screen_.settings().deinterlace = i;
                 screen_.playback()->set_deinterlace(kDeinterlace[i]);
             });
-            section("ADJUSTMENTS");
-            rows_->add<Toggle>("Adjust colours", st.adjust.enabled, [this](Ui &ui, bool on) {
+            section(tr("ADJUSTMENTS"));
+            rows_->add<Toggle>(tr("Adjust colours"), st.adjust.enabled, [this](Ui &ui, bool on) {
                 screen_.settings().adjust.enabled = on;
                 screen_.playback()->set_picture_adjust(screen_.settings().adjust);
                 refresh(ui);
             });
             if (st.adjust.enabled) {
-                auto slider = [this](const char *name, float lo, float hi, float step, float PictureAdjust::*field) {
+                auto slider = [this](const std::string &name, float lo, float hi, float step, float PictureAdjust::*field) {
                     auto &s = rows_->add<Slider>(name, lo, hi, step, screen_.settings().adjust.*field,
                                                  [this, field](Ui &, float v) {
                                                      screen_.settings().adjust.*field = v;
@@ -733,16 +749,16 @@ class PlayerPanel : public View {
                         return std::string(b);
                     });
                 };
-                slider("Brightness", 0, 2, 0.05f, &PictureAdjust::brightness);
-                slider("Contrast", 0, 2, 0.05f, &PictureAdjust::contrast);
-                slider("Saturation", 0, 3, 0.05f, &PictureAdjust::saturation);
-                slider("Gamma", 0.5f, 2, 0.05f, &PictureAdjust::gamma);
-                slider("Hue", -180, 180, 5, &PictureAdjust::hue);
+                slider(tr("Brightness"), 0, 2, 0.05f, &PictureAdjust::brightness);
+                slider(tr("Contrast"), 0, 2, 0.05f, &PictureAdjust::contrast);
+                slider(tr("Saturation"), 0, 3, 0.05f, &PictureAdjust::saturation);
+                slider(tr("Gamma"), 0.5f, 2, 0.05f, &PictureAdjust::gamma);
+                slider(tr("Hue"), -180, 180, 5, &PictureAdjust::hue);
             }
         }
         if (show_video_tracks(p)) {
             const auto tracks = p.video_tracks();
-            section("VIDEO TRACK");
+            section(tr("VIDEO TRACK"));
             const int cur = current(video_pick_, p.video_track());
             shown_.video = cur;
             shown_.video_n = tracks.size();
@@ -760,49 +776,50 @@ class PlayerPanel : public View {
         if (p.seekable() && screen_.history() != nullptr) {
             // Bookmarks: kept with the file's history entry; OK on one jumps there.
             const std::string path = screen_.current().path;
-            section("BOOKMARKS");
-            rows_->add<ValueRow>("Add a bookmark here", clock_text(p.time_ms()), [this, path](Ui &ui) {
+            section(tr("BOOKMARKS"));
+            rows_->add<ValueRow>(tr("Add a bookmark here"), clock_text(p.time_ms()), [this, path](Ui &ui) {
                 Playback *pb = screen_.playback();
                 if (pb == nullptr) return;
                 const int64_t at = pb->time_ms();
                 const bool added = screen_.history()->add_bookmark(path, screen_.current().name, at, screen_.pool());
-                ui.toast(added ? "Bookmark at " + clock_text(at) : "There is a bookmark there already.");
+                ui.toast(added ? tr("Bookmark at {time}", {{"time", clock_text(at)}}) : tr("There is a bookmark there already."));
                 refresh(ui);
             });
             for (const int64_t b : screen_.history()->bookmarks(path)) {
-                rows_->add<ValueRow>("Bookmark", clock_text(b), [this, b](Ui &ui) {
+                rows_->add<ValueRow>(tr("Bookmark"), clock_text(b), [this, b](Ui &ui) {
                     if (Playback *pb = screen_.playback()) pb->seek_ms(b);
                     screen_.close_panel(ui);
                 });
             }
-            section("POSITION");
+            section(tr("POSITION"));
         }
         if (screen_.my_playlists() != nullptr)
-            rows_->add<ValueRow>("Add to a playlist", "Your playlists", [this](Ui &ui) { add_to_playlist(ui); });
+            rows_->add<ValueRow>(tr("Add to a playlist"), tr("Your playlists"), [this](Ui &ui) { add_to_playlist(ui); });
         if (p.seekable()) {
-            rows_->add<ValueRow>("Jump to time", clock_text(p.time_ms()), [this](Ui &ui) { ask_time(ui); });
-            rows_->add<ValueRow>("Start from the beginning", "", [this](Ui &ui) {
+            rows_->add<ValueRow>(tr("Jump to time"), clock_text(p.time_ms()), [this](Ui &ui) { ask_time(ui); });
+            rows_->add<ValueRow>(tr("Start from the beginning"), "", [this](Ui &ui) {
                 screen_.restart_file(ui);
                 screen_.close_panel(ui);
             });
         }
         if (p.can_step_frame())
-            rows_->add<ValueRow>("Next frame", "Pauses; each OK is one frame", [this](Ui &) { screen_.playback()->step_frame(); });
-        section("SPEED AND REPEAT");
+            rows_->add<ValueRow>(tr("Next frame"), tr("Pauses; each OK is one frame"), [this](Ui &) { screen_.playback()->step_frame(); });
+        section(tr("SPEED AND REPEAT"));
         if (p.can_change_rate()) {
-            rows_->add<Choice>("Speed", kSpeedNames, st.speed, [this](Ui &, int i) {
+            rows_->add<Choice>(tr("Speed"), kSpeedNames, st.speed, [this](Ui &, int i) {
                 screen_.settings().speed = i;
                 screen_.apply_speed();
             });
         } else {
-            rows_->add<ValueRow>("Speed", "1× · not with the TV decoder", [](Ui &ui) {
-                ui.toast("Other speeds work with the software decoder only, for now.");
+            rows_->add<ValueRow>(tr("Speed"), tr("1× · not with the TV decoder"), [](Ui &ui) {
+                ui.toast(tr("Other speeds work with the software decoder only, for now."));
             });
         }
-        std::string ab = "Set start (A)";
-        if (st.a_ms >= 0 && st.b_ms < 0) ab = "A " + clock_text(st.a_ms) + " · set end (B)";
-        if (st.a_ms >= 0 && st.b_ms >= 0) ab = clock_text(st.a_ms) + " → " + clock_text(st.b_ms) + " · OK clears";
-        rows_->add<ValueRow>("A-B repeat", ab, [this](Ui &ui) {
+        std::string ab = tr("Set start (A)");
+        if (st.a_ms >= 0 && st.b_ms < 0) ab = tr("A {start} · set end (B)", {{"start", clock_text(st.a_ms)}});
+        if (st.a_ms >= 0 && st.b_ms >= 0)
+            ab = tr("{start} → {end} · OK clears", {{"start", clock_text(st.a_ms)}, {"end", clock_text(st.b_ms)}});
+        rows_->add<ValueRow>(tr("A-B repeat"), ab, [this](Ui &ui) {
             PlayerSettings &s = screen_.settings();
             const int64_t t = screen_.playback()->time_ms();
             if (s.a_ms < 0) {
@@ -814,20 +831,24 @@ class PlayerPanel : public View {
             }
             refresh(ui);
         });
-        rows_->add<Choice>("Repeat", kRepeatNames, st.repeat, [this](Ui &, int i) { screen_.settings().repeat = i; });
-        rows_->add<Toggle>("Play the next file automatically", st.autoplay,
+        rows_->add<Choice>(tr("Repeat"), translated(kRepeatNames), st.repeat, [this](Ui &, int i) { screen_.settings().repeat = i; });
+        rows_->add<Toggle>(tr("Play the next file automatically"), st.autoplay,
                            [this](Ui &, bool on) { screen_.settings().autoplay = on; });
-        std::string sleep_label = "Sleep timer";
-        if (st.sleep_left_s > 0) sleep_label += " · " + clock_text(static_cast<int64_t>(st.sleep_left_s * 1000)) + " left";
-        rows_->add<Choice>(sleep_label, kSleepNames, st.sleep, [this](Ui &ui, int i) {
+        std::string sleep_label = tr("Sleep timer");
+        if (st.sleep_left_s > 0)
+            sleep_label = tr("Sleep timer · {time} left", {{"time", clock_text(static_cast<int64_t>(st.sleep_left_s * 1000))}});
+        rows_->add<Choice>(sleep_label, translated(kSleepNames), st.sleep, [this](Ui &ui, int i) {
             PlayerSettings &s = screen_.settings();
             s.sleep = i;
             s.sleep_left_s = kSleepMinutes[i] > 0 ? kSleepMinutes[i] * 60.0f : 0;
-            ui.toast(i == 0 ? "Sleep timer off" : "The player stops after " + kSleepNames[static_cast<size_t>(i)]);
+            ui.toast(i == 0                         ? tr("Sleep timer off")
+                     : kSleepMinutes[i] < 0 ? tr("The player stops at the end of this file")
+                                            : tr("The player stops after {time}",
+                                                 {{"time", tr(kSleepNames[static_cast<size_t>(i)])}}));
         });
         const auto titles = p.titles();
         if (!titles.empty()) {
-            section("TITLES");
+            section(tr("TITLES"));
             // The longest non-menu title is the main film.
             size_t main = titles.size();
             for (size_t k = 0; k < titles.size(); ++k)
@@ -835,7 +856,7 @@ class PlayerPanel : public View {
             const int cur = p.title();
             for (size_t k = 0; k < titles.size(); ++k) {
                 std::string detail = titles[k].length_ms > 0 ? clock_text(titles[k].length_ms) : std::string();
-                if (k == main) detail = "Main film · " + detail;
+                if (k == main) detail = detail.empty() ? tr("Main film") : tr("Main film · {length}", {{"length", detail}});
                 const bool menu = titles[k].menu;
                 rows_->add<OptionRow>(titles[k].name, static_cast<int>(k) == cur,
                                       [this, k, menu](Ui &ui) {
@@ -849,7 +870,7 @@ class PlayerPanel : public View {
         }
         const auto chapters = p.in_menu() ? std::vector<Chapter>{} : p.chapters();
         if (!chapters.empty()) {
-            section("CHAPTERS");
+            section(tr("CHAPTERS"));
             const int cur = p.chapter();
             for (size_t i = 0; i < chapters.size(); ++i) {
                 rows_->add<OptionRow>(chapters[i].name, static_cast<int>(i) == cur,
@@ -865,70 +886,70 @@ class PlayerPanel : public View {
     // The player's own look (kept in the settings, for every file): the control bar and how text
     // subtitles look. Each change shows at once.
     void build_player() {
-        section("CONTROL BAR");
-        auto &opacity = rows_->add<Slider>("Opacity", 40, 100, 5, static_cast<float>(screen_.bar_opacity()),
+        section(tr("CONTROL BAR"));
+        auto &opacity = rows_->add<Slider>(tr("Opacity"), 40, 100, 5, static_cast<float>(screen_.bar_opacity()),
                                            [this](Ui &, float v) {
                                                screen_.set_bar_look(static_cast<int>(std::lround(v)), screen_.bar_margin());
                                            });
         opacity.set_format(percent);
-        auto &margin = rows_->add<Slider>("Distance from the edge", 0, 160, 8, static_cast<float>(screen_.bar_margin()),
+        auto &margin = rows_->add<Slider>(tr("Distance from the edge"), 0, 160, 8, static_cast<float>(screen_.bar_margin()),
                                           [this](Ui &, float v) {
                                               screen_.set_bar_look(screen_.bar_opacity(), static_cast<int>(std::lround(v)));
                                           });
         margin.set_format(pixels);
-        auto &hide = rows_->add<Slider>("Hide after", 1, 10, 1, static_cast<float>(screen_.bar_hide_s()),
+        auto &hide = rows_->add<Slider>(tr("Hide after"), 1, 10, 1, static_cast<float>(screen_.bar_hide_s()),
                                         [this](Ui &, float v) { screen_.set_bar_hide_s(static_cast<int>(std::lround(v))); });
-        hide.set_format([](float v) { return std::to_string(std::lround(v)) + " s"; });
-        hide.set_description("Idle, while a video plays");
+        hide.set_format([](float v) { return tr("{seconds} s", {{"seconds", std::to_string(std::lround(v))}}); });
+        hide.set_description(tr("Idle, while a video plays"));
         bar_rows_ = {&opacity, &margin, &hide};
 
         const SubtitleLook &l = screen_.subtitle_look();
-        section("SUBTITLES");
-        auto &size = rows_->add<Choice>("Size", std::vector<std::string>{"Small", "Normal", "Large", "Huge"}, l.size,
+        section(tr("SUBTITLES"));
+        auto &size = rows_->add<Choice>(tr("Size"), std::vector<std::string>{tr("Small"), tr("Normal"), tr("Large"), tr("Huge")}, l.size,
                                         [this](Ui &ui, int i) { look(ui, [i](SubtitleLook &s) { s.size = i; }); });
         // Where VLC draws them (its own decoders), a change shows from the next line.
-        size.set_description("Text subtitles; styled (ASS) and picture ones keep their own look");
-        rows_->add<ColourChoice>("Colour", l.colour,
+        size.set_description(tr("Text subtitles; styled (ASS) and picture ones keep their own look"));
+        rows_->add<ColourChoice>(tr("Colour"), l.colour,
                                  [this](Ui &ui, uint32_t c) { look(ui, [c](SubtitleLook &s) { s.colour = c; }); });
-        rows_->add<Slider>("Transparency", 0, 90, 10, static_cast<float>(l.transparency), [this](Ui &ui, float v) {
+        rows_->add<Slider>(tr("Transparency"), 0, 90, 10, static_cast<float>(l.transparency), [this](Ui &ui, float v) {
                   look(ui, [v](SubtitleLook &s) { s.transparency = static_cast<int>(std::lround(v)); });
               }).set_format(percent);
-        rows_->add<Choice>("Position", std::vector<std::string>{"Bottom", "Top", "Left", "Right"}, l.position,
+        rows_->add<Choice>(tr("Position"), std::vector<std::string>{tr("Bottom"), tr("Top"), tr("Left"), tr("Right")}, l.position,
                            [this](Ui &ui, int i) { look(ui, [i](SubtitleLook &s) { s.position = i; }); });
-        rows_->add<Slider>("Distance from the edge", 0, 300, 10, static_cast<float>(l.margin), [this](Ui &ui, float v) {
+        rows_->add<Slider>(tr("Distance from the edge"), 0, 300, 10, static_cast<float>(l.margin), [this](Ui &ui, float v) {
                   look(ui, [v](SubtitleLook &s) { s.margin = static_cast<int>(std::lround(v)); });
               }).set_format(pixels);
 
-        section("SUBTITLE OUTLINE");
-        rows_->add<Choice>("Width", std::vector<std::string>{"None", "Thin", "Normal", "Thick", "Heavy"}, l.outline,
+        section(tr("SUBTITLE OUTLINE"));
+        rows_->add<Choice>(tr("Width"), std::vector<std::string>{tr("None"), tr("Thin"), tr("Normal"), tr("Thick"), tr("Heavy")}, l.outline,
                            [this](Ui &ui, int i) { look(ui, [i](SubtitleLook &s) { s.outline = i; }); });
-        rows_->add<ColourChoice>("Colour", l.outline_colour,
+        rows_->add<ColourChoice>(tr("Colour"), l.outline_colour,
                                  [this](Ui &ui, uint32_t c) { look(ui, [c](SubtitleLook &s) { s.outline_colour = c; }); });
-        rows_->add<Slider>("Transparency", 0, 90, 10, static_cast<float>(l.outline_transparency), [this](Ui &ui, float v) {
+        rows_->add<Slider>(tr("Transparency"), 0, 90, 10, static_cast<float>(l.outline_transparency), [this](Ui &ui, float v) {
                   look(ui, [v](SubtitleLook &s) { s.outline_transparency = static_cast<int>(std::lround(v)); });
               }).set_format(percent);
 
-        section("SUBTITLE BACKGROUND");
-        rows_->add<ColourChoice>("Colour", l.box_colour,
+        section(tr("SUBTITLE BACKGROUND"));
+        rows_->add<ColourChoice>(tr("Colour"), l.box_colour,
                                  [this](Ui &ui, uint32_t c) { look(ui, [c](SubtitleLook &s) { s.box_colour = c; }); });
-        rows_->add<Slider>("Transparency", 0, 100, 10, static_cast<float>(l.box_transparency), [this](Ui &ui, float v) {
+        rows_->add<Slider>(tr("Transparency"), 0, 100, 10, static_cast<float>(l.box_transparency), [this](Ui &ui, float v) {
                   look(ui, [v](SubtitleLook &s) { s.box_transparency = static_cast<int>(std::lround(v)); });
-              }).set_format([](float v) { return v >= 100 ? std::string("None") : percent(v); });
+              }).set_format([](float v) { return v >= 100 ? tr("None") : percent(v); });
 
         build_clock();
 
         // The looks back to the defaults, after a question (the dialog goes before its handler runs,
         // so the rebuilt rows keep the focus on this one).
-        section("RESET");
-        rows_->add<ValueRow>("Reset to defaults", "Control bar, subtitles and clock", [this](Ui &ui) {
-            auto d = std::make_unique<Dialog>("Reset to defaults",
-                                              "The control bar, the subtitles and the clock go back to how they first looked.");
-            d->add_button("Reset", [this](Ui &u) {
+        section(tr("RESET"));
+        rows_->add<ValueRow>(tr("Reset to defaults"), tr("Control bar, subtitles and clock"), [this](Ui &ui) {
+            auto d = std::make_unique<Dialog>(tr("Reset to defaults"),
+                                              tr("The control bar, the subtitles and the clock go back to how they first looked."));
+            d->add_button(tr("Reset"), [this](Ui &u) {
                 screen_.reset_player_look(u);
                 refresh(u);
-                u.toast("Control bar, subtitles and clock reset");
+                u.toast(tr("Control bar, subtitles and clock reset"));
             });
-            d->add_button("Cancel");
+            d->add_button(tr("Cancel"));
             ui.show_dialog(std::move(d));
         });
     }
@@ -937,36 +958,36 @@ class PlayerPanel : public View {
     // choices). It stays put: the control bar and this panel are drawn over it.
     void build_clock() {
         const ClockLook &c = screen_.clock_look();
-        section("CLOCK");
-        rows_->add<Toggle>("Show", c.show, [this](Ui &, bool on) { clock([on](ClockLook &k) { k.show = on; }); });
-        rows_->add<Choice>("Corner", std::vector<std::string>{"Top left", "Top right", "Bottom left", "Bottom right"},
+        section(tr("CLOCK"));
+        rows_->add<Toggle>(tr("Show"), c.show, [this](Ui &, bool on) { clock([on](ClockLook &k) { k.show = on; }); });
+        rows_->add<Choice>(tr("Corner"), std::vector<std::string>{tr("Top left"), tr("Top right"), tr("Bottom left"), tr("Bottom right")},
                            c.corner, [this](Ui &, int i) { clock([i](ClockLook &k) { k.corner = i; }); });
         std::vector<std::string> distances;
         for (const int px : clock_margins()) distances.push_back(std::to_string(px) + " px");
-        rows_->add<Choice>("Horizontal distance", distances, clock_margin_index(c.margin_x), [this](Ui &, int i) {
+        rows_->add<Choice>(tr("Horizontal distance"), distances, clock_margin_index(c.margin_x), [this](Ui &, int i) {
             clock([i](ClockLook &k) { k.margin_x = clock_margins()[static_cast<size_t>(i)]; });
         });
-        rows_->add<Choice>("Vertical distance", distances, clock_margin_index(c.margin_y), [this](Ui &, int i) {
+        rows_->add<Choice>(tr("Vertical distance"), distances, clock_margin_index(c.margin_y), [this](Ui &, int i) {
             clock([i](ClockLook &k) { k.margin_y = clock_margins()[static_cast<size_t>(i)]; });
         });
-        rows_->add<Choice>("Size", std::vector<std::string>{"XS", "S", "M", "L", "XL"}, c.size,
+        rows_->add<Choice>(tr("Size"), std::vector<std::string>{"XS", "S", "M", "L", "XL"}, c.size,
                            [this](Ui &, int i) { clock([i](ClockLook &k) { k.size = i; }); });
-        rows_->add<Choice>("Format", std::vector<std::string>{"HH:MM", "H:MM"}, c.leading_zero ? 0 : 1,
+        rows_->add<Choice>(tr("Format"), std::vector<std::string>{"HH:MM", "H:MM"}, c.leading_zero ? 0 : 1,
                            [this](Ui &, int i) { clock([i](ClockLook &k) { k.leading_zero = i == 0; }); });
-        rows_->add<Toggle>("AM/PM", c.ampm, [this](Ui &, bool on) { clock([on](ClockLook &k) { k.ampm = on; }); })
-            .set_description("12-hour time");
-        rows_->add<ColourChoice>("Colour", c.colour,
+        rows_->add<Toggle>(tr("AM/PM"), c.ampm, [this](Ui &, bool on) { clock([on](ClockLook &k) { k.ampm = on; }); })
+            .set_description(tr("12-hour time"));
+        rows_->add<ColourChoice>(tr("Colour"), c.colour,
                                  [this](Ui &, uint32_t v) { clock([v](ClockLook &k) { k.colour = v; }); });
-        rows_->add<Slider>("Transparency", 0, 90, 10, static_cast<float>(c.transparency), [this](Ui &, float v) {
+        rows_->add<Slider>(tr("Transparency"), 0, 90, 10, static_cast<float>(c.transparency), [this](Ui &, float v) {
                   clock([v](ClockLook &k) { k.transparency = static_cast<int>(std::lround(v)); });
               }).set_format(percent);
 
-        section("CLOCK OUTLINE");
-        rows_->add<Choice>("Width", std::vector<std::string>{"None", "Thin", "Normal", "Thick", "Heavy"}, c.outline,
+        section(tr("CLOCK OUTLINE"));
+        rows_->add<Choice>(tr("Width"), std::vector<std::string>{tr("None"), tr("Thin"), tr("Normal"), tr("Thick"), tr("Heavy")}, c.outline,
                            [this](Ui &, int i) { clock([i](ClockLook &k) { k.outline = i; }); });
-        rows_->add<ColourChoice>("Colour", c.outline_colour,
+        rows_->add<ColourChoice>(tr("Colour"), c.outline_colour,
                                  [this](Ui &, uint32_t v) { clock([v](ClockLook &k) { k.outline_colour = v; }); });
-        rows_->add<Slider>("Transparency", 0, 90, 10, static_cast<float>(c.outline_transparency), [this](Ui &, float v) {
+        rows_->add<Slider>(tr("Transparency"), 0, 90, 10, static_cast<float>(c.outline_transparency), [this](Ui &, float v) {
                   clock([v](ClockLook &k) { k.outline_transparency = static_cast<int>(std::lround(v)); });
               }).set_format(percent);
     }
@@ -977,12 +998,12 @@ class PlayerPanel : public View {
     static std::string pixels(float v) { return std::to_string(std::lround(v)) + " px"; }
 
     void build_info(Playback &p) {
-        section("FILE");
-        rows_->add<ValueRow>("Name", screen_.current().name);
-        if (screen_.current().size > 0) rows_->add<ValueRow>("Size", format_bytes(screen_.current().size));
-        rows_->add<ValueRow>("Length", clock_text(p.length_ms()));
-        section("STREAMS");
-        for (const auto &[k, v] : p.info()) rows_->add<ValueRow>(k, v);
+        section(tr("FILE"));
+        rows_->add<ValueRow>(tr("Name"), screen_.current().name);
+        if (screen_.current().size > 0) rows_->add<ValueRow>(tr("Size"), format_bytes(screen_.current().size));
+        rows_->add<ValueRow>(tr("Length"), clock_text(p.length_ms()));
+        section(tr("STREAMS"));
+        for (const auto &[k, v] : p.info()) rows_->add<ValueRow>(k, v);  // translated by the engine
     }
 
     PlayerScreen &screen_;
@@ -1100,7 +1121,7 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
 
     auto &buttons = panel.add<Row>(16);
     buttons_ = &buttons;
-    auto round = [](Row &row, const char *icon, const char *label, ClickHandler h) -> View & {
+    auto round = [](Row &row, const char *icon, const std::string &label, ClickHandler h) -> View & {
         auto &b = row.add<ui::IconButton>(ui::icon(icon), label, std::move(h), 64);
         b.set_background(kButton, 32);
         b.set_align(Align::Start, Align::Center);
@@ -1108,25 +1129,25 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
     };
     auto &left = buttons.add<Row>(16);
     left.set_width(Dim::fill());
-    prev_btn_ = &round(left, "prev", "Previous file", [this](Ui &u) { go_to(u, -1); });
-    next_btn_ = &round(left, "next", "Next file", [this](Ui &u) { go_to(u, +1); });
+    prev_btn_ = &round(left, "prev", tr("Previous file"), [this](Ui &u) { go_to(u, -1); });
+    next_btn_ = &round(left, "next", tr("Next file"), [this](Ui &u) { go_to(u, +1); });
 
     auto &center = buttons.add<Row>(20);
-    round(center, "back10", "Back 10 seconds", [this](Ui &u) { skip(u, -kSkipMs); });
+    round(center, "back10", tr("Back 10 seconds"), [this](Ui &u) { skip(u, -kSkipMs); });
     play_ = &center.add<PlayPauseButton>(*this);
     play_->set_align(Align::Start, Align::Center);
     play_->name = "player.play";
-    round(center, "fwd10", "Forward 10 seconds", [this](Ui &u) { skip(u, kSkipMs); });
+    round(center, "fwd10", tr("Forward 10 seconds"), [this](Ui &u) { skip(u, kSkipMs); });
 
     auto &right = buttons.add<Row>(16);
     right.set_width(Dim::fill());
     right.set_justify(Align::End);
-    round(right, "audio", "Audio", [this](Ui &u) { open_panel(u, PlayerPanel::TabAudio); }).name = "player.audio";
-    round(right, "captions", "Subtitles", [this](Ui &u) { open_panel(u, PlayerPanel::TabSubtitles); }).name = "player.subs";
-    speed_btn_ = &right.add<PillButton>("1×", "Speed", [this](Ui &u) { open_panel(u, PlayerPanel::TabPlayback); });
+    round(right, "audio", tr("Audio"), [this](Ui &u) { open_panel(u, PlayerPanel::TabAudio); }).name = "player.audio";
+    round(right, "captions", tr("Subtitles"), [this](Ui &u) { open_panel(u, PlayerPanel::TabSubtitles); }).name = "player.subs";
+    speed_btn_ = &right.add<PillButton>("1×", tr("Speed"), [this](Ui &u) { open_panel(u, PlayerPanel::TabPlayback); });
     speed_btn_->set_align(Align::Start, Align::Center);
-    round(right, "aspect", "Picture", [this](Ui &u) { open_panel(u, PlayerPanel::TabVideo); }).name = "player.picture";
-    round(right, "more", "More", [this](Ui &u) { open_panel(u, PlayerPanel::TabInfo); }).name = "player.more";
+    round(right, "aspect", tr("Picture"), [this](Ui &u) { open_panel(u, PlayerPanel::TabVideo); }).name = "player.picture";
+    round(right, "more", tr("More"), [this](Ui &u) { open_panel(u, PlayerPanel::TabInfo); }).name = "player.more";
 
     // ---- the side panel (hidden until opened) ----
     auto &holder = add<View>();  // the panel floats with the screen margin around it
@@ -1292,7 +1313,7 @@ void PlayerScreen::start(Ui &ui) {
     const auto &e = queue_[index_];
     playback_ = open_(e, software_, settings_.effects());
     if (!playback_) {
-        ui.toast("Cannot open " + e.name);
+        ui.toast(tr("Cannot open {name}", {{"name", e.name}}));
         return;
     }
     ++opened_;  // a sidecar search still running is for the previous file
@@ -1323,7 +1344,9 @@ void PlayerScreen::start(Ui &ui) {
     }
     const std::string folder = e.path.substr(0, e.path.rfind('/'));
     std::string sub = folder.substr(folder.rfind('/') + 1);
-    if (queue_.size() > 1) sub += " · " + std::to_string(index_ + 1) + " of " + std::to_string(queue_.size());
+    if (queue_.size() > 1)
+        sub = tr("{folder} · {index} of {count}",
+                 {{"folder", sub}, {"index", std::to_string(index_ + 1)}, {"count", std::to_string(queue_.size())}});
     subtitle_->set_text(sub);
     format_->set_visible(false);
     if (!reopen_) {  // a new file: no delays, no A-B (a reopened one keeps them)
@@ -1373,7 +1396,7 @@ void PlayerScreen::take_snapshot(Ui &ui) {
             break;
         }
     if (target == nullptr) {
-        ui.toast("Plug in a USB drive that can be written to, for snapshots.");
+        ui.toast(tr("Plug in a USB drive that can be written to, for snapshots."));
         return;
     }
     const std::string folder = target->path + "/Pylon snapshots";
@@ -1386,7 +1409,8 @@ void PlayerScreen::take_snapshot(Ui &ui) {
     for (size_t i = folder.size() + 1; i < safe.size(); ++i)
         if (safe[i] == ':' || safe[i] == '/') safe[i] = '.';  // FAT drives refuse ':'
     const bool ok = playback_->snapshot(safe);
-    ui.toast(ok ? "Snapshot saved in \"Pylon snapshots\" on " + target->name : "The snapshot could not be saved.");
+    ui.toast(ok ? tr("Snapshot saved in \"Pylon snapshots\" on {drive}", {{"drive", target->name}})
+                : tr("The snapshot could not be saved."));
 }
 
 void PlayerScreen::restart_file(Ui &ui) {
@@ -1394,7 +1418,7 @@ void PlayerScreen::restart_file(Ui &ui) {
     playback_->seek_ms(0);
     if (s_.history != nullptr && !queue_.empty()) s_.history->restart(queue_[index_].path, s_.ctx->pool());
     history_s_ = 0;
-    ui.toast("From the beginning.");
+    ui.toast(tr("From the beginning."));
 }
 
 void PlayerScreen::stop_current() {
@@ -1433,16 +1457,16 @@ void PlayerScreen::offer_subtitle_files(Ui &ui) {
         WNK_LOGI(kCat, "subtitle files in the folder: %zu%s", files.size(), which != opened_ || !playback_ ? " (too late)" : "");
         if (which != opened_ || !playback_) return;
         if (files.empty()) {
-            u.toast("No subtitle files in this folder.");
+            u.toast(tr("No subtitle files in this folder."));
             return;
         }
-        auto d = std::make_unique<Dialog>("Load a subtitle file");
+        auto d = std::make_unique<Dialog>(tr("Load a subtitle file"));
         for (size_t k = 0; k < files.size() && k < 12; ++k)
             d->add_button(files[k].first, [this, file = files[k].second, name = files[k].first](Ui &ui2) {
                 const bool ok = playback_ && playback_->add_subtitle_file(file);
-                ui2.toast(ok ? "Loaded " + name : "Could not load " + name);
+                ui2.toast(ok ? tr("Loaded {name}", {{"name", name}}) : tr("Could not load {name}", {{"name", name}}));
             });
-        d->add_button("Cancel");
+        d->add_button(tr("Cancel"));
         u.show_dialog(std::move(d));
     };
     if (path.find("://") == std::string::npos) {  // a drive: quick, here
@@ -1457,10 +1481,10 @@ void PlayerScreen::offer_subtitle_files(Ui &ui) {
     }
     // A share: its folder listed on a worker, subtitle files included (VLC's listing hides them).
     if (s_.vlc == nullptr || mrl_parent(path).empty()) {
-        ui.toast("This address has no folder to look in.");
+        ui.toast(tr("This address has no folder to look in."));
         return;
     }
-    ui.toast("Looking for subtitle files…");
+    ui.toast(tr("Looking for subtitle files…"));
     wnk::async::run_then_post<std::vector<std::pair<std::string, std::string>>>(
         s_.ctx->pool(), s_.ctx->dispatcher(), lifetime_.weak(), wnk::async::CancellationToken{},
         [vlc = hold_vlc(s_.vlc), folder = mrl_parent(path)](const wnk::async::CancellationToken &cancel) {
@@ -1477,7 +1501,7 @@ void PlayerScreen::offer_subtitle_files(Ui &ui) {
 
 void PlayerScreen::download_subtitles(Ui &ui) {
     if (!s_.subtitles) {
-        ui.toast("Set up subtitle downloads in Settings first (your OpenSubtitles account).", 5000);
+        ui.toast(tr("Set up subtitle downloads in Settings first (your OpenSubtitles account)."), 5000);
         return;
     }
     // The language: the subtitle language from Settings, else English.
@@ -1486,12 +1510,13 @@ void PlayerScreen::download_subtitles(Ui &ui) {
     for (size_t i = 0; i < langs.size(); ++i)
         if (s_.settings != nullptr && s_.settings->subtitle_language == langs[i].code) at = static_cast<int>(i);
     std::vector<std::string> names;
-    for (const auto &l : langs) names.emplace_back(l.name);
+    for (const auto &l : langs) names.emplace_back(tr(l.name));
     auto choice = std::make_shared<int>(at);
-    auto d = std::make_unique<Dialog>("Download subtitles", "From OpenSubtitles, for " + display_name(queue_[index_].name) + ".");
-    d->body().add<Choice>("Language", names, at, [choice](Ui &, int i) { *choice = i; });
-    d->add_button("Search", [this, choice](Ui &u) { search_subtitles(u, languages()[static_cast<size_t>(*choice)].code); });
-    d->add_button("Cancel");
+    auto d = std::make_unique<Dialog>(tr("Download subtitles"),
+                                      tr("From OpenSubtitles, for {name}.", {{"name", display_name(queue_[index_].name)}}));
+    d->body().add<Choice>(tr("Language"), names, at, [choice](Ui &, int i) { *choice = i; });
+    d->add_button(tr("Search"), [this, choice](Ui &u) { search_subtitles(u, languages()[static_cast<size_t>(*choice)].code); });
+    d->add_button(tr("Cancel"));
     ui.show_dialog(std::move(d));
 }
 
@@ -1499,7 +1524,7 @@ void PlayerScreen::search_subtitles(Ui &ui, const std::string &language) {
     if (!s_.subtitles || queue_.empty()) return;
     const auto &e = queue_[index_];
     const uint64_t which = opened_;
-    ui.toast("Searching OpenSubtitles…");
+    ui.toast(tr("Searching OpenSubtitles…"));
     wnk::async::run_then_post<std::pair<std::vector<opensubs::Result>, std::string>>(
         s_.ctx->pool(), s_.ctx->dispatcher(), lifetime_.weak(), wnk::async::CancellationToken{},
         [client = s_.subtitles, path = e.path, query = display_name(e.name), language](const wnk::async::CancellationToken &cancel) {
@@ -1513,22 +1538,23 @@ void PlayerScreen::search_subtitles(Ui &ui, const std::string &language) {
             Ui &u = s_.ctx->ui();
             if (which != opened_) return;
             if (!r.second.empty()) {
-                u.toast("Cannot search: " + r.second, 6000);
+                u.toast(tr("Cannot search: {error}", {{"error", r.second}}), 6000);
                 return;
             }
             if (r.first.empty()) {
-                u.toast("OpenSubtitles has nothing for this file in that language.", 5000);
+                u.toast(tr("OpenSubtitles has nothing for this file in that language."), 5000);
                 return;
             }
-            auto d = std::make_unique<Dialog>("Subtitles found", "Choose one to download and use it.");
+            auto d = std::make_unique<Dialog>(tr("Subtitles found"), tr("Choose one to download and use it."));
             for (size_t k = 0; k < r.first.size() && k < 12; ++k) {
                 const auto &x = r.first[k];
-                std::string label = (x.hash_match ? "Exact match · " : "") + (x.release.empty() ? x.file_name : x.release);
+                std::string label = x.release.empty() ? x.file_name : x.release;
+                if (x.hash_match) label = tr("Exact match · {name}", {{"name", label}});
                 if (label.size() > 70) label = label.substr(0, 67) + "...";
                 label += " · " + std::to_string(x.downloads) + (x.hearing_impaired ? " · SDH" : "");
                 d->add_button(label, [this, x](Ui &u2) { fetch_subtitle(u2, x); });
             }
-            d->add_button("Cancel");
+            d->add_button(tr("Cancel"));
             u.show_dialog(std::move(d));
         });
 }
@@ -1536,7 +1562,7 @@ void PlayerScreen::search_subtitles(Ui &ui, const std::string &language) {
 void PlayerScreen::fetch_subtitle(Ui &ui, const opensubs::Result &result) {
     if (!s_.subtitles) return;
     const uint64_t which = opened_;
-    ui.toast("Downloading…");
+    ui.toast(tr("Downloading…"));
     struct Got {
         std::string path, error;
         opensubs::Download info;
@@ -1548,7 +1574,7 @@ void PlayerScreen::fetch_subtitle(Ui &ui, const opensubs::Result &result) {
             std::string text;
             if (!client->download(result.file_id, &text, &g.info, &g.error, cancel)) return g;
             if (dir.empty()) {
-                g.error = "no folder to keep it in";
+                g.error = tr("no folder to keep it in");
                 return g;
             }
             // Kept in the app's own folder, named after the file id (the name is OpenSubtitles').
@@ -1559,19 +1585,23 @@ void PlayerScreen::fetch_subtitle(Ui &ui, const opensubs::Result &result) {
             g.path = dir + "/" + std::to_string(result.file_id) + "-" + name;
             std::ofstream f(g.path, std::ios::binary);
             f.write(text.data(), static_cast<std::streamsize>(text.size()));
-            if (!f) g.error = "could not keep the file";
+            if (!f) g.error = tr("could not keep the file");
             return g;
         },
         [this, which](Got g) {
             Ui &u = s_.ctx->ui();
             if (!g.error.empty()) {
-                u.toast("Cannot download: " + g.error, 6000);
+                u.toast(tr("Cannot download: {error}", {{"error", g.error}}), 6000);
                 return;
             }
             if (which != opened_ || !playback_) return;
             const bool ok = playback_->add_subtitle_file(g.path);
-            std::string left = g.info.remaining >= 0 ? " · " + std::to_string(g.info.remaining) + " downloads left today" : "";
-            u.toast(ok ? "Subtitles loaded" + left : "Downloaded, but the player could not load it", 5000);
+            const std::string loaded =
+                g.info.remaining >= 0
+                    ? trn("Subtitles loaded · {n} download left today", "Subtitles loaded · {n} downloads left today",
+                          g.info.remaining)
+                    : tr("Subtitles loaded");
+            u.toast(ok ? loaded : tr("Downloaded, but the player could not load it"), 5000);
             WNK_LOGI(kCat, "downloaded subtitles loaded: %s", ok ? "yes" : "no");
         });
 }
@@ -1616,7 +1646,7 @@ void PlayerScreen::reopen_for_effects(Ui &ui) {
     start_at_ms_ = playback_->time_ms();
     reopen_ = Reopen{playback_->audio_track(), playback_->subtitle_track(), settings_.audio_delay_ms,
                      settings_.subtitle_delay_ms};
-    ui.toast("Applying the audio effects…");
+    ui.toast(tr("Applying the audio effects…"));
     stop_current();
     start(ui);
     if (!playback_) reopen_.reset();
@@ -1633,7 +1663,7 @@ void PlayerScreen::apply_speed() {
 void PlayerScreen::go_to(Ui &ui, int delta) {
     const long target = static_cast<long>(index_) + delta;
     if (target < 0 || target >= static_cast<long>(queue_.size())) {
-        ui.toast(delta > 0 ? "This is the last file in the folder." : "This is the first file in the folder.");
+        ui.toast(delta > 0 ? tr("This is the last file in the folder.") : tr("This is the first file in the folder."));
         return;
     }
     stop_current();
@@ -1667,7 +1697,7 @@ void PlayerScreen::toggle_pause(Ui &ui) {
 
 void PlayerScreen::skip(Ui &ui, int64_t delta_ms) {
     if (!playback_ || !playback_->seekable()) {
-        ui.toast("This stream cannot be skipped.");
+        ui.toast(tr("This stream cannot be skipped."));
         return;
     }
     playback_->seek_ms(playback_->time_ms() + delta_ms);
@@ -1793,7 +1823,7 @@ void PlayerScreen::close(Ui &ui) {
 
 void PlayerScreen::ended(Ui &ui) {
     if (settings_.sleep == 6) {  // "End of this file"
-        ui.toast("Sleep timer: stopped at the end of the file.");
+        ui.toast(tr("Sleep timer: stopped at the end of the file."));
         close(ui);
         return;
     }
@@ -1940,15 +1970,15 @@ void PlayerScreen::update(Ui &ui, float dt) {
     const bool declined = std::chrono::steady_clock::now() - s_.login_cancelled < std::chrono::seconds(10);
     if (state == PlayState::Error && declined) {
         WNK_LOGI(kCat, "sign-in cancelled: not trying again");
-        ui.toast("Not signed in: this share needs a user name and password.");
-        leave_notice_ = "Pylon: not signed in. This share needs a user name and password.";
+        ui.toast(tr("Not signed in: this share needs a user name and password."));
+        leave_notice_ = tr("Pylon: not signed in. This share needs a user name and password.");
         s_.login_cancelled = {};
         close(ui);
         return;
     }
     if (state == PlayState::Error && playback_->can_fall_back() && !software_) {
         WNK_LOGW(kCat, "TV decoder refused it (%s): software path", playback_->error().c_str());
-        ui.toast("The TV decoder cannot play this file. Playing it in software.");
+        ui.toast(tr("The TV decoder cannot play this file. Playing it in software."));
         stop_current();
         software_ = true;
         start(ui);
@@ -1957,8 +1987,9 @@ void PlayerScreen::update(Ui &ui, float dt) {
     if (state == PlayState::Error) {
         const std::string err = playback_->error();
         WNK_LOGW(kCat, "playback failed: %s", err.c_str());
-        ui.toast("Cannot play this file" + (err.empty() ? std::string(".") : ": " + err));
-        leave_notice_ = "Pylon cannot play this file" + (err.empty() ? std::string(".") : ": " + err);
+        ui.toast(err.empty() ? tr("Cannot play this file.") : tr("Cannot play this file: {error}", {{"error", err}}));
+        leave_notice_ = err.empty() ? tr("Pylon cannot play this file.")
+                                    : tr("Pylon cannot play this file: {error}", {{"error", err}});
         if (has_next() && settings_.autoplay) {
             go_to(ui, +1);
         } else {
@@ -1996,7 +2027,7 @@ void PlayerScreen::update(Ui &ui, float dt) {
         if (menu && !in_menu_) {
             WNK_LOGI(kCat, "disc menu");
             hide_controls(ui, "disc menu");
-            ui.toast("Disc menu: arrows and OK choose. Back shows the controls.", 4000);
+            ui.toast(tr("Disc menu: arrows and OK choose. Back shows the controls."), 4000);
         } else if (!menu && in_menu_) {
             WNK_LOGI(kCat, "disc menu left");
         }
@@ -2008,7 +2039,10 @@ void PlayerScreen::update(Ui &ui, float dt) {
     if (start_at_ms_ >= 0 && shown && playback_->seekable()) {
         WNK_LOGI(kCat, "starting at %lld ms", static_cast<long long>(start_at_ms_));
         playback_->seek_ms(start_at_ms_);
-        if (resume_note_) ui.toast("Continuing from " + clock_text(start_at_ms_) + ". To start over: Playback, then Start from the beginning.", 5000);
+        if (resume_note_)
+            ui.toast(tr("Continuing from {time}. To start over: Playback, then Start from the beginning.",
+                        {{"time", clock_text(start_at_ms_)}}),
+                     5000);
         resume_note_ = false;
         start_at_ms_ = -1;
     }
@@ -2024,7 +2058,7 @@ void PlayerScreen::update(Ui &ui, float dt) {
     if (settings_.sleep_left_s > 0 && state == PlayState::Playing) {
         settings_.sleep_left_s -= dt;
         if (settings_.sleep_left_s <= 0) {
-            ui.toast("Sleep timer: playback stopped.");
+            ui.toast(tr("Sleep timer: playback stopped."));
             close(ui);
             return;
         }
@@ -2064,8 +2098,8 @@ void PlayerScreen::update(Ui &ui, float dt) {
             for (size_t i = 1; i < std::size(kSpeeds); ++i)
                 if (std::abs(kSpeeds[i] - r) < std::abs(kSpeeds[best] - r)) best = i;
             if (static_cast<int>(best) != settings_.speed) {
-                ui.toast(std::string(kSpeedNames[static_cast<size_t>(settings_.speed)]) + " is too fast for this video here; playing at " +
-                         kSpeedNames[best] + ".");
+                ui.toast(tr("{speed} is too fast for this video here; playing at {actual}.",
+                            {{"speed", kSpeedNames[static_cast<size_t>(settings_.speed)]}, {"actual", kSpeedNames[best]}}));
                 settings_.speed = static_cast<int>(best);
             }
             speed_btn_->set_text(kSpeedNames[best]);
@@ -2073,9 +2107,10 @@ void PlayerScreen::update(Ui &ui, float dt) {
         // A disc menu's "chapters" are VLC's ways into the disc's menus (Resume, Root, ...): not shown.
         const auto chapters = in_menu_ ? std::vector<Chapter>{} : playback_->chapters();
         const int c = playback_->chapter();
-        chapter_->set_text(in_menu_ ? std::string("Disc menu")
+        chapter_->set_text(in_menu_ ? tr("Disc menu")
                            : c >= 0 && c < static_cast<int>(chapters.size())
-                               ? "Chapter " + std::to_string(c + 1) + " · " + chapters[static_cast<size_t>(c)].name
+                               ? tr("Chapter {number} · {name}", {{"number", std::to_string(c + 1)},
+                                                                  {"name", chapters[static_cast<size_t>(c)].name}})
                                : std::string());
         seek_->marks.clear();
         if (len > 0)
@@ -2084,10 +2119,11 @@ void PlayerScreen::update(Ui &ui, float dt) {
             const float rate = playback_->can_change_rate() ? std::max(0.1f, kSpeeds[settings_.speed]) : 1.0f;  // settled above
             const std::time_t end = std::time(nullptr) + static_cast<std::time_t>((len - t) / 1000 / rate);
             char buf[32];
-            std::strftime(buf, sizeof buf, "Ends at %H:%M", std::localtime(&end));
-            std::string s = buf;
+            std::strftime(buf, sizeof buf, "%H:%M", std::localtime(&end));
+            std::string s = tr("Ends at {time}", {{"time", buf}});
             if (settings_.sleep_left_s > 0)
-                s += " · sleep in " + clock_text(static_cast<int64_t>(settings_.sleep_left_s * 1000));
+                s = tr("{ends} · sleep in {time}",
+                       {{"ends", s}, {"time", clock_text(static_cast<int64_t>(settings_.sleep_left_s * 1000))}});
             ends_->set_text(s);
         }
     }

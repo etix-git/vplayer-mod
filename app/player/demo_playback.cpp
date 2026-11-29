@@ -3,6 +3,7 @@
 // Demo playback for host builds: SMPTE-like colour bars in I420 and a fake two-hour clock, so the
 // player screen can be developed and screenshotted without libVLC.
 #include "player/playback.hpp"
+#include "tr.hpp"
 
 #include <chrono>
 #include <utility>
@@ -71,7 +72,7 @@ class DemoPlayback final : public Playback {
     int audio_track() const override { return audio_; }
     void set_audio_track(int id) override { want_audio_ = {id, Clock::now() + kSwitch}; }
     std::vector<TrackOption> subtitle_tracks() const override {
-        return {{-1, "Off"}, {3, "English · SRT (file next to the video)"}, {4, "English SDH · PGS"}, {5, "Spanish · ASS"}};
+        return {{-1, tr("Off")}, {3, "English · SRT (file next to the video)"}, {4, "English SDH · PGS"}, {5, "Spanish · ASS"}};
     }
     int subtitle_track() const override { return spu_; }
     void set_subtitle_track(int id) override { want_spu_ = {id, Clock::now() + kSwitch}; }
@@ -106,12 +107,12 @@ class DemoPlayback final : public Playback {
     }
     bool can_filter_video() const override { return true; }
     std::vector<std::pair<std::string, std::string>> info() const override {
-        return {{"Video", "Test pattern 1280×720 · 30 fps"},
-                {"Audio 1", "E-AC-3 · 6 ch · 48000 Hz · English"},
-                {"Audio 2", "AAC · 2 ch · 48000 Hz · English"},
-                {"Subtitles 1", "SubRip · English"},
-                {"Frames", "2512 shown · 0 dropped"},
-                {"Decoding", "Demo engine (host build)"}};
+        return {{tr("Video"), "Test pattern 1280×720 · 30 fps"},
+                {tr("Audio {number}", {{"number", "1"}}), "E-AC-3 · 6 ch · 48000 Hz · English"},
+                {tr("Audio {number}", {{"number", "2"}}), "AAC · 2 ch · 48000 Hz · English"},
+                {tr("Subtitles {number}", {{"number", "1"}}), "SubRip · English"},
+                {tr("Frames"), tr("{shown} shown · {dropped} dropped", {{"shown", "2512"}, {"dropped", "0"}})},
+                {tr("Decoding"), "Demo engine (host build)"}};
     }
 
  private:

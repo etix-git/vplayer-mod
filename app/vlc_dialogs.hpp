@@ -9,6 +9,8 @@
 // or libVLC cancelling it (the request went away), which closes it.
 #pragma once
 
+#include "tr.hpp"
+
 #include "wnk/async/async.hpp"
 #include "wnk/ui/navigation.hpp"
 
@@ -30,7 +32,7 @@ class VlcDialogs {
     // Main thread: called when the viewer cancels a sign-in (Cancel or Back).
     std::function<void()> on_login_cancelled;
     // The sign-in's "remember" switch (shown when VLC can keep sign-ins): says how they are kept.
-    std::string remember_label = "Remember on this TV";
+    std::string remember_label = tr("Remember on this TV");  // made after init_language
     ~VlcDialogs();
     VlcDialogs(const VlcDialogs &) = delete;
     VlcDialogs &operator=(const VlcDialogs &) = delete;

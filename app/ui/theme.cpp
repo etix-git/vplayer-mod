@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/theme.hpp"
 
+#include "tr.hpp"
+
 #include "wnk/log.hpp"
 
 #include "wnk/render/renderer.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <utility>
 
 namespace vplayer::ui {
@@ -214,7 +217,7 @@ Tile::Tile(const TileSpec &spec) : Column(12), title_(spec.title), subtitle_(spe
     }
     if (!spec.badge.empty()) chips->add<Chip>(spec.badge).set_align(Align::Start, Align::Start);
     if (spec.on_menu) {
-        auto &more = chips->add<IconButton>(icon("more"), "Options", spec.on_menu, 44);
+        auto &more = chips->add<IconButton>(icon("more"), tr("Options"), spec.on_menu, 44);
         more.set_background(Color::hex(0x101014D0), 22);
         more.set_align(Align::End, Align::Start);
     }
@@ -372,7 +375,7 @@ ListRow::ListRow(const TileSpec &spec)
         m.set_align(Align::End, Align::Center);
     }
     if (spec.on_menu) {
-        auto &more = add<IconButton>(icon("more"), "Options", spec.on_menu, 44);
+        auto &more = add<IconButton>(icon("more"), tr("Options"), spec.on_menu, 44);
         more.set_background(col::raised, 22);
         more.set_align(Align::End, Align::Center);
     }
@@ -471,7 +474,7 @@ class ViewControls::SortButton : public Row {
     }
     void set_text(const std::string &t) {
         label_->set_text(t);
-        accessible_label = "Sort: " + t;
+        accessible_label = tr("Sort: {order}", {{"order", t}});
     }
     bool on_action(Ui &ui, const input::ActionEvent &e) override {
         if (e.action != input::Action::Confirm) return false;
@@ -486,12 +489,12 @@ class ViewControls::SortButton : public Row {
 
 ViewControls::ViewControls(std::string key, Handler on_change, std::vector<std::string> sort_names)
     : Row(12), key_(std::move(key)), on_change_(std::move(on_change)), names_(std::move(sort_names)) {
-    if (names_.size() < 3) names_ = {"Name", "Newest", "Oldest"};
+    if (names_.size() < 3) names_ = {tr("Name"), tr("Newest"), tr("Oldest")};
     set_align(Align::End, Align::Center);
     sort_btn_ = &add<SortButton>([this](Ui &ui) { cycle_sort(ui); });
     sort_btn_->set_align(Align::Start, Align::Center);
     sort_btn_->name = key_ + ".sort";
-    view_btn_ = &add<IconButton>(icon("list"), "List view", [this](Ui &ui) { toggle_view(ui); }, 56);
+    view_btn_ = &add<IconButton>(icon("list"), tr("List view"), [this](Ui &ui) { toggle_view(ui); }, 56);
     view_btn_->set_align(Align::Start, Align::Center);
     view_btn_->name = key_ + ".view";
     refresh();
@@ -499,7 +502,7 @@ ViewControls::ViewControls(std::string key, Handler on_change, std::vector<std::
 
 void ViewControls::refresh() {
     view_btn_->set_icon(icon(list_ ? "grid" : "list"));
-    view_btn_->set_label(list_ ? "Grid view" : "List view");
+    view_btn_->set_label(list_ ? tr("Grid view") : tr("List view"));
     sort_btn_->set_text(names_[static_cast<size_t>(sort_)]);
     sort_btn_->set_visible(dates_);
 }
@@ -533,7 +536,7 @@ void ViewControls::toggle_view(Ui &ui) {
 
 void ViewControls::cycle_sort(Ui &ui) {
     if (!dates_) {
-        ui.toast("These items have no dates: they stay in name order.");
+        ui.toast(tr("These items have no dates: they stay in name order."));
         return;
     }
     sort_ = static_cast<SortMode>((static_cast<int>(sort_) + 1) % 3);
@@ -611,6 +614,51 @@ bool SplashCover::on_action(Ui &ui, const input::ActionEvent &e) {
         back(ui);
     }
     return true;
+}
+
+// ---- ScreenClock ----------------------------------------------------------------------------------------
+
+ScreenClock::ScreenClock() {
+    set_width(Dim::fill());
+    set_height(Dim::fill());
+    set_visible(false);
+    name = "screen.clock";
+}
+
+void ScreenClock::set_look(const UiClock &look) {
+    if (look != look_) minute_ = -1;  // the format may differ
+    look_ = look;
+    set_visible(look_.mode != UiClock::Off);
+}
+
+void ScreenClock::update(Ui &ui, float dt) {
+    View::update(ui, dt);
+    if (look_.mode == UiClock::Off) return;
+    const std::time_t now = std::time(nullptr);
+    std::tm tm{};
+    localtime_r(&now, &tm);
+    const int minute = tm.tm_yday * 1440 + tm.tm_hour * 60 + tm.tm_min;
+    if (minute == minute_) return;
+    minute_ = minute;
+    text_ = format_clock(tm.tm_hour, tm.tm_min, look_.leading_zero, look_.ampm);
+}
+
+void ScreenClock::draw(Ui &ui) {
+    if (look_.mode == UiClock::Off || text_.empty()) return;
+    render::Renderer &r = ui.renderer();
+    render::TextStyle ts;
+    ts.font = ui.theme().bold != render::kNoFont ? ui.theme().bold : ui.theme().regular;
+    ts.size = ui_clock_px(look_.size);
+    const Color colour = look_.mode == UiClock::Accent ? col::accent : col::text;
+    ts.color = ui.fade(colour.with_alpha(colour.a * std::clamp(look_.opacity(), 0.1f, 1.0f)));
+    // Inter's digits stand 0.727 em above the baseline; the free band at the top or bottom keeps them.
+    const float cap_h = ts.size * 0.727f;
+    // From the screen's corner, whatever padding the screen holding it has.
+    const Rect a = ui.root().frame();
+    const float baseline = a.y + ui_clock_baseline(look_.bottom, look_.margin_y, cap_h, a.h);
+    const float mx = static_cast<float>(std::clamp(look_.margin_x, kUiClockMinMargin, 200));
+    const float x = look_.right ? a.x + a.w - mx - r.measure_text(ts, text_) : a.x + mx;
+    r.draw_text(ts, {x, baseline}, text_);
 }
 
 }  // namespace vplayer::ui

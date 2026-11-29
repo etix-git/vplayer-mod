@@ -4,6 +4,7 @@
 #include "vlc_engine.hpp"
 
 #include "library.hpp"
+#include "tr.hpp"
 
 #include "wnk/log.hpp"
 #include "wnk/ui/forms.hpp"
@@ -41,28 +42,28 @@ TileSpec entry_tile(const NetEntry &e) {
             break;
         case NetEntry::Kind::Folder:
             t.icon_url = ui::icon("folder");
-            t.subtitle = "Folder";
+            t.subtitle = tr("Folder");
             break;
         case NetEntry::Kind::Video:
         case NetEntry::Kind::Media:
             t.icon_url = ui::icon("film");
             t.tint = ui::tint_for(e.name);
             t.badge = extension_upper(e.name);
-            t.subtitle = e.kind == NetEntry::Kind::Media ? "Media" : "Video";
+            t.subtitle = e.kind == NetEntry::Kind::Media ? tr("Media") : tr("Video");
             break;
         case NetEntry::Kind::Audio:
             t.icon_url = ui::icon("music");
             t.tint = ui::tint_for(e.name);
             t.badge = extension_upper(e.name);
-            t.subtitle = "Audio";
+            t.subtitle = tr("Audio");
             break;
         case NetEntry::Kind::Subtitle:
             t.icon_url = ui::icon("subtitle");
-            t.subtitle = "Subtitles · " + extension_upper(e.name);
+            t.subtitle = tr("Subtitles · {type}", {{"type", extension_upper(e.name)}});
             break;
         default:
             t.icon_url = ui::icon("file");
-            t.subtitle = "File";
+            t.subtitle = tr("File");
             break;
     }
     t.meta = date_text(e.date_s, static_cast<int64_t>(std::time(nullptr)));  // empty when undated
@@ -153,21 +154,21 @@ void NetworkPage::show_items() {
         TileSpec t;
         switch (r.what) {
             case Item::OpenUrl:
-                t.title = "Open a network stream";
-                t.subtitle = "An address: https://, rtsp://, smb://…";
+                t.title = tr("Open a network stream");
+                t.subtitle = tr("An address: https://, rtsp://, smb://…");
                 t.icon_url = ui::icon("link");
                 t.tint = ui::Color::hex(0x3A2410FF);  // a warm tint of the accent
                 break;
             case Item::AddServer:
-                t.title = "Add a server";
-                t.subtitle = "SMB, NFS, FTP, SFTP or WebDAV by address";
+                t.title = tr("Add a server");
+                t.subtitle = tr("SMB, NFS, FTP, SFTP or WebDAV by address");
                 t.icon_url = ui::icon("server");
                 break;
             case Item::Saved:
             case Item::Found: t = entry_tile(r.entry); break;
             case Item::Recent:
                 t.title = mrl_display_name(r.entry.mrl);
-                t.subtitle = mrl_protocol(r.entry.mrl) + " · recently opened";
+                t.subtitle = tr("{protocol} · recently opened", {{"protocol", mrl_protocol(r.entry.mrl)}});
                 t.icon_url = ui::icon("link");
                 break;
         }
@@ -214,7 +215,7 @@ void NetworkPage::set_crumbs() {
         c.set_color(last ? col::text : col::text_soft);
         c.set_align(Align::Start, Align::Center);
     };
-    crumb("Network", folder_.empty());
+    crumb(tr("Network"), folder_.empty());
     if (folder_.empty()) return;
     std::vector<std::string> parts{server_.name};
     // The folders below the server's address.
@@ -253,14 +254,14 @@ void NetworkPage::show_root(Ui &ui, bool keep_focus) {
     for (const auto &u : places_.urls) root_.push_back({Item::Recent, {u, u, NetEntry::Kind::Media, "Recently opened"}});
     set_crumbs();
     const size_t servers = places_.servers.size() + found_.size();
-    count_->set_text(servers == 1 ? "1 server" : std::to_string(servers) + " servers");
+    count_->set_text(trn("{n} server", "{n} servers", static_cast<int64_t>(servers)));
     view_ctl_->set_dates_available(false);  // servers: by name
     show_items();
     message_->set_visible(false);
-    const char *remove = places_.servers.empty() && places_.urls.empty()
-                             ? ""
-                             : "Hold OK on a saved server for its options (edit, remove), or click its three dots.";
-    hint_->set_text(found_.empty() ? std::string("Looking for media servers on this network… ") + remove : std::string(remove));
+    const std::string remove = places_.servers.empty() && places_.urls.empty()
+                                   ? std::string()
+                                   : tr("Hold OK on a saved server for its options (edit, remove), or click its three dots.");
+    hint_->set_text(found_.empty() ? tr("Looking for media servers on this network…") + " " + remove : remove);
     if ((keep_focus && had_focus) || want_focus_) {
         want_focus_ = false;
         items_->focus_index(ui, std::min(focused, root_.size() - 1));
@@ -274,8 +275,8 @@ void NetworkPage::open(Ui &ui, const NetEntry &server, const std::string &mrl, c
     folder_ = mrl;
     want_focus_ = true;
     set_crumbs();
-    count_->set_text("Loading…");
-    hint_->set_text("Back: up a folder");
+    count_->set_text(tr("Loading…"));
+    hint_->set_text(tr("Back: up a folder"));
     // The tiles stay until the listing arrives: clearing them would drop focus onto the tabs, and
     // focusing a tab switches pages.
     NetworkBrowser *b = browser_.get();
@@ -283,7 +284,7 @@ void NetworkPage::open(Ui &ui, const NetEntry &server, const std::string &mrl, c
         s_.ctx->pool(), s_.ctx->dispatcher(), lifetime_.weak(), listing_.token(),
         [b, mrl](const wnk::async::CancellationToken &cancel) {
             std::pair<std::vector<NetEntry>, std::string> r;
-            if (!b->list(mrl, &r.first, &r.second, cancel) && r.second.empty()) r.second = "unknown error";
+            if (!b->list(mrl, &r.first, &r.second, cancel) && r.second.empty()) r.second = tr("unknown error");
             return r;
         },
         [this, focus_mrl](std::pair<std::vector<NetEntry>, std::string> r) {
@@ -301,9 +302,9 @@ void NetworkPage::show_entries(Ui &ui, std::vector<NetEntry> entries, const std:
     sorted_ = view_ctl_->effective_sort();
     if (sorted_ != SortMode::Name) sort_net_entries(&entries_, sorted_);  // listed by name
     const size_t n = entries_.size();
-    count_->set_text(n == 1 ? "1 item" : std::to_string(n) + " items");
+    count_->set_text(trn("{n} item", "{n} items", static_cast<int64_t>(n)));
     show_items();
-    message_->set_text(!error.empty() ? "This folder cannot be opened.\n" + error : "This folder is empty.");
+    message_->set_text(!error.empty() ? tr("This folder cannot be opened.") + "\n" + error : tr("This folder is empty."));
     message_->set_visible(n == 0);
     if (n > 0 && (want_focus_ || ui.has_focus_within(this))) {
         want_focus_ = false;
@@ -335,11 +336,11 @@ void NetworkPage::activate(Ui &ui, size_t i) {
         return;
     }
     if (e.kind == NetEntry::Kind::Subtitle) {
-        ui.toast("Subtitle files are used automatically when the video next to them plays.");
+        ui.toast(tr("Subtitle files are used automatically when the video next to them plays."));
         return;
     }
     if (!e.playable()) {
-        ui.toast("Pylon cannot open this kind of file.");
+        ui.toast(tr("Pylon cannot open this kind of file."));
         return;
     }
     // The folder's playable entries are the queue (previous / next / play the next one).
@@ -384,23 +385,24 @@ void NetworkPage::item_menu(Ui &ui, size_t i) {
     const bool server = r.what == Item::Saved;
     if (!server && r.what != Item::Recent) return;
     auto d = std::make_unique<Dialog>(server ? r.entry.name : mrl_display_name(r.entry.mrl), loggable(r.entry.mrl));
-    if (server) d->add_button("Edit", [this, e = r.entry](Ui &u) { edit_server(u, e); });
-    d->add_button("Remove", [this, server, e = r.entry](Ui &u) { confirm_remove(u, server, e); });
-    d->add_button("Cancel");
+    if (server) d->add_button(tr("Edit"), [this, e = r.entry](Ui &u) { edit_server(u, e); });
+    d->add_button(tr("Remove"), [this, server, e = r.entry](Ui &u) { confirm_remove(u, server, e); });
+    d->add_button(tr("Cancel"));
     ui.show_dialog(std::move(d));
 }
 
 void NetworkPage::edit_server(Ui &ui, const NetEntry &entry) {
-    auto d = std::make_unique<Dialog>("Edit " + entry.name, "Its name, and its address (smb://, nfs://, ftp://, sftp://...).");
-    auto &label = d->body().add<TextField>("Name");
+    auto d = std::make_unique<Dialog>(tr("Edit {name}", {{"name", entry.name}}),
+                                      tr("Its name, and its address (smb://, nfs://, ftp://, sftp://...)."));
+    auto &label = d->body().add<TextField>(tr("Name"));
     label.set_text(entry.name);
-    auto &address = d->body().add<TextField>("Address");
+    auto &address = d->body().add<TextField>(tr("Address"));
     address.set_text(entry.mrl);
-    d->add_button("Save", [this, old = entry.mrl, &label, &address](Ui &u) {
+    d->add_button(tr("Save"), [this, old = entry.mrl, &label, &address](Ui &u) {
         std::string mrl = address.text();
         while (!mrl.empty() && mrl.back() == ' ') mrl.pop_back();
         if (!looks_like_url(mrl)) {
-            u.toast("That does not look like an address (it needs a scheme, like smb://).");
+            u.toast(tr("That does not look like an address (it needs a scheme, like smb://)."));
             return;
         }
         if (mrl.back() != '/') mrl += '/';
@@ -408,24 +410,26 @@ void NetworkPage::edit_server(Ui &ui, const NetEntry &entry) {
             if (s.mrl != old) continue;
             s.mrl = mrl;
             s.name = label.text().empty() ? mrl_display_name(mrl) : label.text();
-            s.detail = mrl_protocol(mrl) + " · saved";
+            s.detail = tr("{protocol} · saved", {{"protocol", mrl_protocol(mrl)}});
         }
         save_places();
         WNK_LOGI(kCat, "edited server %s", loggable(mrl).c_str());
-        u.toast("Saved");
+        u.toast(tr("Saved"));
         want_focus_ = true;
         show_root(u, true);
     });
-    d->add_button("Cancel");
+    d->add_button(tr("Cancel"));
     ui.show_dialog(std::move(d));
 }
 
 void NetworkPage::confirm_remove(Ui &ui, bool server, const NetEntry &entry) {
-    const std::string what = server ? "the server " : "the address ";
-    auto d = std::make_unique<Dialog>("Remove " + entry.name + "?",
-                                      "Removes " + what + loggable(entry.mrl) + " from this list. Its files are not touched.");
-    d->add_button("Remove", [this, server, mrl = entry.mrl, name = entry.name](Ui &u) { remove_place(u, server, mrl, name); });
-    d->add_button("Cancel");
+    const wnk::i18n::Args address = {{"address", loggable(entry.mrl)}};
+    auto d = std::make_unique<Dialog>(
+        tr("Remove {name}?", {{"name", entry.name}}),
+        server ? tr("Removes the server {address} from this list. Its files are not touched.", address)
+               : tr("Removes the address {address} from this list. Its files are not touched.", address));
+    d->add_button(tr("Remove"), [this, server, mrl = entry.mrl, name = entry.name](Ui &u) { remove_place(u, server, mrl, name); });
+    d->add_button(tr("Cancel"));
     ui.show_dialog(std::move(d));
 }
 
@@ -439,7 +443,7 @@ void NetworkPage::remove_place(Ui &ui, bool server, const std::string &mrl, cons
     }
     save_places();
     WNK_LOGI(kCat, "removed %s %s", server ? "server" : "address", loggable(mrl).c_str());
-    ui.toast("Removed " + name);
+    ui.toast(tr("Removed {name}", {{"name", name}}));
     want_focus_ = true;
     show_root(ui, true);
 }
@@ -462,8 +466,9 @@ void NetworkPage::play_url(Ui &ui, const std::string &url) {
 }
 
 void NetworkPage::ask_url(Ui &ui) {
-    auto d = std::make_unique<Dialog>("Open a network stream",
-                                      "A stream or file address: https://, rtsp://, rtmp://, udp://, smb://, ftp://, a playlist (.m3u8)…");
+    auto d = std::make_unique<Dialog>(
+        tr("Open a network stream"),
+        tr("A stream or file address: https://, rtsp://, rtmp://, udp://, smb://, ftp://, a playlist (.m3u8)…"));
     auto &field = d->body().add<TextField>("https://example.com/stream.m3u8");
     field.set_on_submit([this](Ui &u, const std::string &text) {
         if (looks_like_url(text)) {
@@ -471,33 +476,33 @@ void NetworkPage::ask_url(Ui &ui) {
             play_url(u, text);
         }
     });
-    d->add_button("Play", [this, &field](Ui &u) {
+    d->add_button(tr("Play"), [this, &field](Ui &u) {
         const std::string text = field.text();
         if (!looks_like_url(text)) {
-            u.toast("That does not look like an address (it needs a scheme, like https://).");
+            u.toast(tr("That does not look like an address (it needs a scheme, like https://)."));
             return;
         }
         play_url(u, text);
     });
-    d->add_button("Cancel");
+    d->add_button(tr("Cancel"));
     ui.show_dialog(std::move(d));
     ui.focus(&field);
 }
 
 void NetworkPage::ask_server(Ui &ui) {
-    auto d = std::make_unique<Dialog>("Add a server", "The server's name or IP address, and optionally a share or folder. "
-                                                      "Pylon asks for a user name and password if the server needs one.");
+    auto d = std::make_unique<Dialog>(tr("Add a server"), tr("The server's name or IP address, and optionally a share or folder. "
+                                                          "Pylon asks for a user name and password if the server needs one."));
     auto protocol = std::make_shared<int>(0);
-    d->body().add<Choice>("Protocol", kProtocols, 0, [protocol](Ui &, int i) { *protocol = i; });
-    auto &host = d->body().add<TextField>("Address: nas.local or 192.168.1.20");
-    auto &path = d->body().add<TextField>("Share or folder (optional): films");
-    auto &label = d->body().add<TextField>("Name (optional): Living room NAS");
-    d->add_button("Add", [this, protocol, &host, &path, &label](Ui &u) {
+    d->body().add<Choice>(tr("Protocol"), kProtocols, 0, [protocol](Ui &, int i) { *protocol = i; });
+    auto &host = d->body().add<TextField>(tr("Address: nas.local or 192.168.1.20"));
+    auto &path = d->body().add<TextField>(tr("Share or folder (optional): films"));
+    auto &label = d->body().add<TextField>(tr("Name (optional): Living room NAS"));
+    d->add_button(tr("Add"), [this, protocol, &host, &path, &label](Ui &u) {
         std::string h = host.text();
         while (!h.empty() && (h.back() == '/' || h.back() == ' ')) h.pop_back();
         while (!h.empty() && h.front() == ' ') h.erase(h.begin());
         if (h.empty()) {
-            u.toast("The server needs an address.");
+            u.toast(tr("The server needs an address."));
             return;
         }
         std::string p = path.text();
@@ -507,7 +512,7 @@ void NetworkPage::ask_server(Ui &ui) {
         e.mrl = kSchemes[static_cast<size_t>(*protocol)] + "://" + h + "/" + (p.empty() ? "" : p + "/");
         e.name = label.text().empty() ? (p.empty() ? h : h + " · " + p) : label.text();
         e.kind = NetEntry::Kind::Server;
-        e.detail = mrl_protocol(e.mrl) + " · saved";
+        e.detail = tr("{protocol} · saved", {{"protocol", mrl_protocol(e.mrl)}});
         places_.servers.erase(std::remove_if(places_.servers.begin(), places_.servers.end(),
                                              [&](const NetEntry &x) { return x.mrl == e.mrl; }),
                               places_.servers.end());
@@ -516,7 +521,7 @@ void NetworkPage::ask_server(Ui &ui) {
         show_root(u, true);
         open(u, e, e.mrl);
     });
-    d->add_button("Cancel");
+    d->add_button(tr("Cancel"));
     ui.show_dialog(std::move(d));
 }
 

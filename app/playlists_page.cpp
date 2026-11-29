@@ -4,6 +4,7 @@
 
 #include "library.hpp"
 #include "network.hpp"
+#include "tr.hpp"
 
 #include "wnk/log.hpp"
 #include "wnk/ui/navigation.hpp"
@@ -39,14 +40,14 @@ struct Loaded {
 bool read_local(const std::string &path, std::string *out, std::string *error) {
     std::ifstream f(path, std::ios::binary);
     if (!f) {
-        *error = "the file cannot be read";
+        *error = tr("the file cannot be read");
         return false;
     }
     std::ostringstream s;
     s << f.rdbuf();
     *out = s.str();
     if (out->size() > kMaxListBytes) {
-        *error = "the list is too large";
+        *error = tr("the list is too large");
         return false;
     }
     return true;
@@ -114,7 +115,7 @@ void PlaylistsPage::set_header(const std::string &crumb2, const std::string &cru
         c.set_fit(ImageFit::Contain);
         c.set_align(Align::Start, Align::Center);
     };
-    crumb("Playlists", crumb2.empty());
+    crumb(tr("Playlists"), crumb2.empty());
     if (!crumb2.empty()) {
         chevron();
         crumb(crumb2, crumb3.empty());
@@ -160,14 +161,14 @@ void PlaylistsPage::show_root(Ui &ui, bool focus) {
     const bool had = ui.has_focus_within(this);
     const size_t at = had ? items_->focused_index() : 0;
     root_.clear();
-    root_.push_back({RootItem::Kind::Add, "Add a playlist or IPTV list", ""});
+    root_.push_back({RootItem::Kind::Add, tr("Add a playlist or IPTV list"), ""});
     const bool manageable = (s_.my_playlists != nullptr && !s_.my_playlists->empty()) || !saved_.empty();
     if (s_.my_playlists != nullptr)
         for (const auto &l : *s_.my_playlists) root_.push_back({RootItem::Kind::Mine, l.name, ""});
     for (const auto &l : saved_) root_.push_back({RootItem::Kind::Saved, l.name.empty() ? mrl_display_name(l.url) : l.name, l.url});
     for (const auto &f : files_) root_.push_back({RootItem::Kind::File, display_name(f.name), f.path});
     const size_t lists = root_.size() - 1;
-    set_header("", "", std::to_string(lists) + (lists == 1 ? " list" : " lists"));
+    set_header("", "", trn("{n} list", "{n} lists", static_cast<int64_t>(lists)));
     items_->set_specs(root_.size(), [this](size_t i) {
         const RootItem &r = root_[i];
         TileSpec t;
@@ -175,24 +176,24 @@ void PlaylistsPage::show_root(Ui &ui, bool focus) {
         t.icon_url = ui::icon(r.kind == RootItem::Kind::Add ? "link" : "playlist");
         if (has_menu(i)) t.on_menu = [this, i](Ui &u) { item_menu(u, i); };
         if (r.kind == RootItem::Kind::Add) {
-            t.subtitle = "M3U, M3U8, PLS or XSPF address";
+            t.subtitle = tr("M3U, M3U8, PLS or XSPF address");
             t.tint = ui::Color::hex(0x3A2410FF);
         } else if (r.kind == RootItem::Kind::Mine) {
             size_t n = 0;
             for (const auto &l : *s_.my_playlists)
                 if (l.name == r.name) n = l.items.size();
-            t.subtitle = "Your playlist · " + std::to_string(n) + (n == 1 ? " entry" : " entries");
+            t.subtitle = trn("Your playlist · {n} entry", "Your playlist · {n} entries", static_cast<int64_t>(n));
             t.tint = ui::tint_for(r.name);
         } else if (r.kind == RootItem::Kind::Saved) {
-            t.subtitle = mrl_protocol(r.location) + " · added by address";
+            t.subtitle = tr("{protocol} · added by address", {{"protocol", mrl_protocol(r.location)}});
         } else {
-            t.subtitle = extension_upper(r.location) + " · on a drive";
+            t.subtitle = tr("{type} · on a drive", {{"type", extension_upper(r.location)}});
             t.badge = extension_upper(r.location);
         }
         return t;
     });
     message_->set_visible(false);
-    hint_->set_text(manageable ? "Hold OK on a list for its options (rename, edit, delete), or click its three dots." : "");
+    hint_->set_text(manageable ? tr("Hold OK on a list for its options (rename, edit, delete), or click its three dots.") : "");
     if (focus) items_->focus_index(ui, std::min(at, root_.size() - 1));
 }
 
@@ -204,7 +205,7 @@ void PlaylistsPage::open_list(Ui &ui, const std::string &name, const std::string
     list_location_ = location;
     opening_ = true;
     WNK_LOGI(kCat, "open list %s", loggable(location).c_str());
-    set_header(name, "", "Loading…");
+    set_header(name, "", tr("Loading…"));
     auto http = s_.ctx->http();
     wnk::async::run_then_post<Loaded>(
         s_.ctx->pool(), s_.ctx->dispatcher(), lifetime_.weak(), loading_.token(),
@@ -215,7 +216,7 @@ void PlaylistsPage::open_list(Ui &ui, const std::string &name, const std::string
                 if (!read_local(location, &text, &r.error)) return r;
             } else {
                 if (!http) {
-                    r.error = "this device cannot fetch addresses";
+                    r.error = tr("this device cannot fetch addresses");
                     return r;
                 }
                 wnk::net::HttpRequest req;
@@ -228,13 +229,14 @@ void PlaylistsPage::open_list(Ui &ui, const std::string &name, const std::string
                          static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                     std::chrono::steady_clock::now() - t0).count()));
                 if (!resp.ok()) {
-                    r.error = resp.error != wnk::net::NetError::None ? std::string("network: ") + wnk::net::error_name(resp.error)
-                                                                    : "the server answered " + std::to_string(resp.status);
+                    r.error = resp.error != wnk::net::NetError::None
+                                  ? tr("network: {error}", {{"error", wnk::net::error_name(resp.error)}})
+                                  : tr("the server answered {status}", {{"status", std::to_string(resp.status)}});
                     return r;
                 }
                 text = resp.body;
             }
-            if (!parse_playlist(text, location, &r.list, &r.error) && r.error.empty()) r.error = "unreadable";
+            if (!parse_playlist(text, location, &r.list, &r.error) && r.error.empty()) r.error = tr("unreadable");
             return r;
         },
         [this](Loaded r) { show_list(s_.ctx->ui(), std::move(r.list), r.error); });
@@ -245,7 +247,7 @@ void PlaylistsPage::show_list(Ui &ui, Playlist list, const std::string &error) {
     opening_ = false;
     if (!error.empty()) {
         WNK_LOGW(kCat, "%s: %s", loggable(list_location_).c_str(), error.c_str());
-        ui.toast("Cannot open " + list_name_ + ": " + error, 5000);
+        ui.toast(tr("Cannot open {name}: {error}", {{"name", list_name_}, {"error", error}}), 5000);
         show_root(ui, true);
         return;
     }
@@ -258,7 +260,7 @@ void PlaylistsPage::show_list(Ui &ui, Playlist list, const std::string &error) {
     groups_ = list_.groups();
     WNK_LOGI(kCat, "%s: %zu entries in %zu groups", loggable(list_location_).c_str(), list_.items.size(), groups_.size());
     if (list_.items.empty()) {
-        ui.toast(list_name_ + " is empty.");
+        ui.toast(tr("{name} is empty.", {{"name", list_name_}}));
         show_root(ui, true);
         return;
     }
@@ -271,18 +273,20 @@ void PlaylistsPage::show_list(Ui &ui, Playlist list, const std::string &error) {
 
 void PlaylistsPage::show_groups(Ui &ui, size_t focus) {
     level_ = Level::Groups;
-    set_header(list_name_, "", std::to_string(groups_.size()) + " groups · " + std::to_string(list_.items.size()) + " entries");
+    set_header(list_name_, "",
+               trn("{n} group", "{n} groups", static_cast<int64_t>(groups_.size())) + " · " +
+                   trn("{n} entry", "{n} entries", static_cast<int64_t>(list_.items.size())));
     items_->set_specs(groups_.size(), [this](size_t i) {
         const std::string &g = groups_[i];
         const size_t n = static_cast<size_t>(std::count_if(list_.items.begin(), list_.items.end(),
                                                            [&](const PlaylistItem &x) { return x.group == g; }));
         TileSpec t;
-        t.title = g.empty() ? "Other" : g;
-        t.subtitle = std::to_string(n) + (n == 1 ? " entry" : " entries");
+        t.title = g.empty() ? tr("Other") : g;
+        t.subtitle = trn("{n} entry", "{n} entries", static_cast<int64_t>(n));
         t.icon_url = ui::icon("folder");
         return t;
     });
-    hint_->set_text("Back: the lists");
+    hint_->set_text(tr("Back: the lists"));
     items_->focus_index(ui, std::min(focus, groups_.size() - 1));
 }
 
@@ -292,8 +296,8 @@ void PlaylistsPage::show_entries(Ui &ui, const std::string &group) {
     shown_.clear();
     for (const auto &i : list_.items)
         if (i.group == group || groups_.size() <= 1) shown_.push_back(&i);
-    set_header(list_name_, groups_.size() > 1 ? (group.empty() ? "Other" : group) : "",
-               std::to_string(shown_.size()) + (shown_.size() == 1 ? " entry" : " entries"));
+    set_header(list_name_, groups_.size() > 1 ? (group.empty() ? tr("Other") : group) : "",
+               trn("{n} entry", "{n} entries", static_cast<int64_t>(shown_.size())));
     items_->set_specs(shown_.size(), [this](size_t i) {
         TileSpec t;
         if (has_menu(i)) t.on_menu = [this, i](Ui &u) { item_menu(u, i); };
@@ -303,12 +307,12 @@ void PlaylistsPage::show_entries(Ui &ui, const std::string &group) {
         if (!it.logo.empty()) t.logo_url = it.logo; else t.icon_url = ui::icon(k == platform::FileKind::Audio ? "music" : "film");
         t.tint = ui::tint_for(it.title);
         const std::string d = duration_text(it.duration_ms);
-        t.subtitle = it.location.find("://") != std::string::npos ? mrl_protocol(it.location) : "File";
+        t.subtitle = it.location.find("://") != std::string::npos ? mrl_protocol(it.location) : tr("File");
         if (!d.empty()) t.corner = d;
         return t;
     });
-    hint_->set_text(mine_ >= 0 ? "Hold OK on an entry to remove it, or click its three dots. Back: the lists"
-                               : groups_.size() > 1 ? "Back: the groups" : "Back: the lists");
+    hint_->set_text(mine_ >= 0 ? tr("Hold OK on an entry to remove it, or click its three dots. Back: the lists")
+                               : groups_.size() > 1 ? tr("Back: the groups") : tr("Back: the lists"));
     items_->focus_index(ui, 0);
 }
 
@@ -392,19 +396,19 @@ void PlaylistsPage::add_address(Ui &ui, const std::string &label, const std::str
 }
 
 void PlaylistsPage::open_address_dialog(Ui &ui) {
-    auto d = std::make_unique<Dialog>("Add a playlist or IPTV list",
-                                      "The list's address (M3U, M3U8, PLS or XSPF). It stays here for next time.");
+    auto d = std::make_unique<Dialog>(tr("Add a playlist or IPTV list"),
+                                      tr("The list's address (M3U, M3U8, PLS or XSPF). It stays here for next time."));
     auto &url = d->body().add<TextField>("http://provider.example/playlist.m3u");
-    auto &label = d->body().add<TextField>("Name (optional): My TV channels");
-    d->add_button("Add", [this, &url, &label](Ui &u) {
+    auto &label = d->body().add<TextField>(tr("Name (optional): My TV channels"));
+    d->add_button(tr("Add"), [this, &url, &label](Ui &u) {
         const std::string address = url.text();
         if (!looks_like_url(address)) {
-            u.toast("That does not look like an address (it needs a scheme, like http://).");
+            u.toast(tr("That does not look like an address (it needs a scheme, like http://)."));
             return;
         }
         add_address(u, label.text(), address);
     });
-    d->add_button("Cancel");
+    d->add_button(tr("Cancel"));
     ui.show_dialog(std::move(d));
     ui.focus(&url);
 }
@@ -419,59 +423,59 @@ void PlaylistsPage::item_menu(Ui &ui, size_t i) {
     if (!has_menu(i)) return;
     if (level_ == Level::Entries) {
         const PlaylistItem *it = shown_[i];
-        auto d = std::make_unique<Dialog>(it->title, "In " + list_name_);
-        d->add_button("Remove from this playlist",
+        auto d = std::make_unique<Dialog>(it->title, tr("In {name}", {{"name", list_name_}}));
+        d->add_button(tr("Remove from this playlist"),
                       [this, loc = it->location, title = it->title](Ui &u) { confirm_remove_entry(u, loc, title); });
-        d->add_button("Cancel");
+        d->add_button(tr("Cancel"));
         ui.show_dialog(std::move(d));
         return;
     }
     const RootItem r = root_[i];
     const bool mine = r.kind == RootItem::Kind::Mine;
-    auto d = std::make_unique<Dialog>(r.name, mine ? "Your playlist" : loggable(r.location));
+    auto d = std::make_unique<Dialog>(r.name, mine ? tr("Your playlist") : loggable(r.location));
     if (mine) {
-        d->add_button("Rename", [this, name = r.name](Ui &u) { rename_mine(u, name); });
-        d->add_button("Delete", [this, name = r.name](Ui &u) { confirm_delete_mine(u, name); });
+        d->add_button(tr("Rename"), [this, name = r.name](Ui &u) { rename_mine(u, name); });
+        d->add_button(tr("Delete"), [this, name = r.name](Ui &u) { confirm_delete_mine(u, name); });
     } else {
-        d->add_button("Edit", [this, url = r.location, name = r.name](Ui &u) { edit_saved(u, url, name); });
-        d->add_button("Remove", [this, url = r.location, name = r.name](Ui &u) { confirm_forget_saved(u, url, name); });
+        d->add_button(tr("Edit"), [this, url = r.location, name = r.name](Ui &u) { edit_saved(u, url, name); });
+        d->add_button(tr("Remove"), [this, url = r.location, name = r.name](Ui &u) { confirm_forget_saved(u, url, name); });
     }
-    d->add_button("Cancel");
+    d->add_button(tr("Cancel"));
     ui.show_dialog(std::move(d));
 }
 
 void PlaylistsPage::rename_mine(Ui &ui, const std::string &name) {
-    auto d = std::make_unique<Dialog>("Rename " + name);
-    auto &field = d->body().add<TextField>("Name");
+    auto d = std::make_unique<Dialog>(tr("Rename {name}", {{"name", name}}));
+    auto &field = d->body().add<TextField>(tr("Name"));
     field.set_text(name);
-    d->add_button("Save", [this, name, &field](Ui &u) {
+    d->add_button(tr("Save"), [this, name, &field](Ui &u) {
         const std::string to = field.text();
         if (to.empty() || to == name) return;
         for (const auto &l : *s_.my_playlists)
             if (l.name == to) {
-                u.toast("You have a playlist called " + to + " already.");
+                u.toast(tr("You have a playlist called {name} already.", {{"name", to}}));
                 return;
             }
         for (auto &l : *s_.my_playlists)
             if (l.name == name) l.name = to;
         if (s_.save_my_playlists) s_.save_my_playlists();
-        u.toast("Renamed to " + to);
+        u.toast(tr("Renamed to {name}", {{"name", to}}));
         show_root(u, true);
     });
-    d->add_button("Cancel");
+    d->add_button(tr("Cancel"));
     ui.show_dialog(std::move(d));
 }
 
 void PlaylistsPage::edit_saved(Ui &ui, const std::string &url, const std::string &name) {
-    auto d = std::make_unique<Dialog>("Edit " + name, "Its name, and its address (M3U, M3U8, PLS or XSPF).");
-    auto &label = d->body().add<TextField>("Name");
+    auto d = std::make_unique<Dialog>(tr("Edit {name}", {{"name", name}}), tr("Its name, and its address (M3U, M3U8, PLS or XSPF)."));
+    auto &label = d->body().add<TextField>(tr("Name"));
     label.set_text(name);
-    auto &address = d->body().add<TextField>("Address");
+    auto &address = d->body().add<TextField>(tr("Address"));
     address.set_text(url);
-    d->add_button("Save", [this, url, &label, &address](Ui &u) {
+    d->add_button(tr("Save"), [this, url, &label, &address](Ui &u) {
         const std::string to = address.text();
         if (!looks_like_url(to)) {
-            u.toast("That does not look like an address (it needs a scheme, like http://).");
+            u.toast(tr("That does not look like an address (it needs a scheme, like http://)."));
             return;
         }
         for (auto &l : saved_)
@@ -480,48 +484,50 @@ void PlaylistsPage::edit_saved(Ui &ui, const std::string &url, const std::string
                 l.name = label.text().empty() ? mrl_display_name(to) : label.text();
             }
         save_lists();
-        u.toast("Saved");
+        u.toast(tr("Saved"));
         show_root(u, true);
     });
-    d->add_button("Cancel");
+    d->add_button(tr("Cancel"));
     ui.show_dialog(std::move(d));
 }
 
 void PlaylistsPage::confirm_delete_mine(Ui &ui, const std::string &name) {
-    auto d = std::make_unique<Dialog>("Delete " + name + "?", "Your playlist goes; the files in it are not touched.");
-    d->add_button("Delete", [this, name](Ui &u) {
+    auto d = std::make_unique<Dialog>(tr("Delete {name}?", {{"name", name}}), tr("Your playlist goes; the files in it are not touched."));
+    d->add_button(tr("Delete"), [this, name](Ui &u) {
         auto &mine = *s_.my_playlists;
         mine.erase(std::remove_if(mine.begin(), mine.end(), [&](const MyPlaylist &l) { return l.name == name; }), mine.end());
         if (s_.save_my_playlists) s_.save_my_playlists();
-        u.toast("Deleted " + name);
+        u.toast(tr("Deleted {name}", {{"name", name}}));
         show_root(u, true);
     });
-    d->add_button("Cancel");
+    d->add_button(tr("Cancel"));
     ui.show_dialog(std::move(d));
 }
 
 void PlaylistsPage::confirm_forget_saved(Ui &ui, const std::string &url, const std::string &name) {
-    auto d = std::make_unique<Dialog>("Remove " + name + "?", "The list's address (" + loggable(url) + ") leaves this tab.");
-    d->add_button("Remove", [this, url, name](Ui &u) {
+    auto d = std::make_unique<Dialog>(tr("Remove {name}?", {{"name", name}}),
+                                      tr("The list's address ({address}) leaves this tab.", {{"address", loggable(url)}}));
+    d->add_button(tr("Remove"), [this, url, name](Ui &u) {
         saved_.erase(std::remove_if(saved_.begin(), saved_.end(), [&](const SavedPlaylist &l) { return l.url == url; }),
                      saved_.end());
         save_lists();
-        u.toast("Forgot " + name);
+        u.toast(tr("Forgot {name}", {{"name", name}}));
         show_root(u, true);
     });
-    d->add_button("Cancel");
+    d->add_button(tr("Cancel"));
     ui.show_dialog(std::move(d));
 }
 
 void PlaylistsPage::confirm_remove_entry(Ui &ui, const std::string &location, const std::string &title) {
-    auto d = std::make_unique<Dialog>("Remove " + title + "?", "From " + list_name_ + ". The file is not touched.");
-    d->add_button("Remove", [this, location, title](Ui &u) {
+    auto d = std::make_unique<Dialog>(tr("Remove {name}?", {{"name", title}}),
+                                      tr("From {list}. The file is not touched.", {{"list", list_name_}}));
+    d->add_button(tr("Remove"), [this, location, title](Ui &u) {
         if (mine_ < 0 || mine_ >= static_cast<int>(s_.my_playlists->size())) return;
         auto &items = (*s_.my_playlists)[static_cast<size_t>(mine_)].items;
         items.erase(std::remove_if(items.begin(), items.end(), [&](const PlaylistItem &x) { return x.location == location; }),
                     items.end());
         if (s_.save_my_playlists) s_.save_my_playlists();
-        u.toast("Removed " + title);
+        u.toast(tr("Removed {name}", {{"name", title}}));
         list_.items = items;
         groups_ = list_.groups();
         if (list_.items.empty()) {
@@ -530,7 +536,7 @@ void PlaylistsPage::confirm_remove_entry(Ui &ui, const std::string &location, co
             show_entries(u, groups_.empty() ? std::string() : groups_[0]);
         }
     });
-    d->add_button("Cancel");
+    d->add_button(tr("Cancel"));
     ui.show_dialog(std::move(d));
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "player/video_view.hpp"
 
+#include "tr.hpp"
 #include "wnk/log.hpp"
 
 #include <GLES2/gl2.h>
@@ -65,7 +66,7 @@ void yuv_matrix(bool bt709, bool full, float m[9]) {
 }  // namespace
 
 const std::vector<std::string> &crop_names() {
-    static const std::vector<std::string> names{"Off",    "16:9",   "16:10",  "4:3", "1.85:1",
+    static const std::vector<std::string> names{N_("Off"), "16:9",   "16:10",  "4:3", "1.85:1",
                                                 "2.21:1", "2.35:1", "2.39:1", "5:4", "1:1"};
     return names;
 }
@@ -89,12 +90,12 @@ void crop_scale(float dar, float crop, float *dar_out, float *grow_x, float *gro
 
 const char *aspect_name(AspectMode m) {
     switch (m) {
-        case AspectMode::Fit: return "Fit";
-        case AspectMode::Fill: return "Fill screen";
+        case AspectMode::Fit: return N_("Fit");
+        case AspectMode::Fill: return N_("Fill screen");
         case AspectMode::R16x9: return "16:9";
         case AspectMode::R4x3: return "4:3";
         case AspectMode::R21x9: return "21:9";
-        case AspectMode::Stretch: return "Stretch";
+        case AspectMode::Stretch: return N_("Stretch");
         default: return "";
     }
 }

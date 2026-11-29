@@ -5,6 +5,7 @@
 
 #include "library.hpp"
 #include "thumbnails.hpp"
+#include "tr.hpp"
 
 #include "wnk/log.hpp"
 #include "wnk/platform/process.hpp"
@@ -41,10 +42,13 @@ std::string fs_label(const std::string &fs) {
 
 std::string volume_detail(const platform::RemovableVolume &v) {
     std::string d;
-    if (v.total_bytes > 0) d = format_bytes(v.free_bytes) + " free of " + format_bytes(v.total_bytes);
+    if (v.total_bytes > 0) {
+        d = tr("{free} free of {total}",
+               {{"free", format_bytes(v.free_bytes)}, {"total", format_bytes(v.total_bytes)}});
+    }
     const std::string fs = fs_label(v.fs_type);
     if (!fs.empty() && fs != "FOLDER") d += (d.empty() ? "" : " · ") + fs;
-    return d.empty() ? "Removable drive" : d;
+    return d.empty() ? tr("Removable drive") : d;
 }
 
 std::string base_name(const std::string &path) {
@@ -64,7 +68,7 @@ TileSpec entry_tile(const platform::FileEntry &e, Thumbnails *thumbs = nullptr) 
         t.icon_url = ui::icon("disc");
         t.tint = ui::tint_for(e.name);
         t.badge = kind;
-        t.subtitle = kind == "DVD" ? "Play this DVD folder" : "Play this Blu-ray folder";
+        t.subtitle = kind == "DVD" ? tr("Play this DVD folder") : tr("Play this Blu-ray folder");
         return t;
     }
     if (is_disc(e)) {
@@ -72,7 +76,7 @@ TileSpec entry_tile(const platform::FileEntry &e, Thumbnails *thumbs = nullptr) 
         t.icon_url = ui::icon("disc");
         t.tint = ui::tint_for(e.name);
         t.badge = extension_upper(e.name);
-        t.subtitle = "Disc image · " + format_bytes(e.size);
+        t.subtitle = tr("Disc image · {size}", {{"size", format_bytes(e.size)}});
         t.meta = date_text(e.modified_s, static_cast<int64_t>(std::time(nullptr)));
         return t;
     }
@@ -89,32 +93,32 @@ TileSpec entry_tile(const platform::FileEntry &e, Thumbnails *thumbs = nullptr) 
     switch (e.kind) {
         case platform::FileKind::Folder:
             t.icon_url = ui::icon("folder");
-            t.subtitle = "Folder";
+            t.subtitle = tr("Folder");
             break;
         case platform::FileKind::Video:
             if (thumbs != nullptr) t.image_url = thumbs->get(e);
             t.icon_url = ui::icon("film");
             t.tint = ui::tint_for(e.name);
             t.badge = extension_upper(e.name);
-            t.subtitle = "Video · " + size;
+            t.subtitle = tr("Video · {size}", {{"size", size}});
             break;
         case platform::FileKind::Audio:
             t.icon_url = ui::icon("music");
             t.tint = ui::tint_for(e.name);
             t.badge = extension_upper(e.name);
-            t.subtitle = "Audio · " + size;
+            t.subtitle = tr("Audio · {size}", {{"size", size}});
             break;
         case platform::FileKind::Subtitle:
             t.icon_url = ui::icon("subtitle");
-            t.subtitle = "Subtitles · " + extension_upper(e.name);
+            t.subtitle = tr("Subtitles · {format}", {{"format", extension_upper(e.name)}});
             break;
         case platform::FileKind::Playlist:
             t.icon_url = ui::icon("playlist");
-            t.subtitle = "Playlist · " + extension_upper(e.name);
+            t.subtitle = tr("Playlist · {format}", {{"format", extension_upper(e.name)}});
             break;
         case platform::FileKind::Image:
             t.icon_url = ui::icon("image");
-            t.subtitle = "Picture · " + size;
+            t.subtitle = tr("Picture · {size}", {{"size", size}});
             break;
         default:
             t.icon_url = ui::icon("file");
@@ -159,8 +163,8 @@ HomePage::HomePage(Services &services) : s_(services) {
 
     auto &heroes = col.add<Row>(32);
     heroes.set_height(Dim::fixed(400));
-    hero_ = &heroes.add<HeroCard>(ui::icon("usb"), "GET STARTED", "Plug in a USB drive",
-                                  "Or open a share on your network.", ui::tint_for("hero"),
+    hero_ = &heroes.add<HeroCard>(ui::icon("usb"), tr("GET STARTED"), tr("Plug in a USB drive"),
+                                  tr("Or open a share on your network."), ui::tint_for("hero"),
                                   [this](Ui &) {
                                       if (!volumes_.empty()) {
                                           s_.browse_to(volumes_.front().path);
@@ -173,11 +177,13 @@ HomePage::HomePage(Services &services) : s_(services) {
 
     auto &side = heroes.add<Column>(32);
     side.set_width(Dim::fill());
-    auto &net = side.add<HeroCard>(ui::icon("server"), "NETWORK", "Network shares", "SMB, NFS, SFTP, FTP and DLNA",
+    auto &net = side.add<HeroCard>(ui::icon("server"), tr("NETWORK"), tr("Network shares"),
+                                   tr("SMB, NFS, SFTP, FTP and DLNA"),
                                    ui::Color::hex(0x3B2F45FF), [this](Ui &) { s_.show_tab(Tab::Network); }, 30);
     net.set_height(Dim::fill());
     net.name = "home.network";
-    auto &stream = side.add<HeroCard>(ui::icon("link"), "STREAM", "Open a stream", "HTTP, HLS, RTSP and IPTV lists",
+    auto &stream = side.add<HeroCard>(ui::icon("link"), tr("STREAM"), tr("Open a stream"),
+                                      tr("HTTP, HLS, RTSP and IPTV lists"),
                                       ui::Color::hex(0x2F4538FF),
                                       [this](Ui &) { s_.open_stream(); }, 30);
     stream.set_height(Dim::fill());
@@ -185,7 +191,7 @@ HomePage::HomePage(Services &services) : s_(services) {
 
     auto &header = col.add<Row>(16);
     header.set_align(Align::Stretch, Align::Start);
-    rail_tabs_ = &header.add<ui::PillTabs>(std::vector<std::string>{"Continue watching", "Recently added"},
+    rail_tabs_ = &header.add<ui::PillTabs>(std::vector<std::string>{tr("Continue watching"), tr("Recently added")},
                                            [this](Ui &u, int i) {
                                                rail_mode_ = i;
                                                show_rail(u);
@@ -269,24 +275,30 @@ void HomePage::refresh_volumes(Ui &ui, bool force) {
 
     if (volumes_.empty() && !unshared_.empty()) {
         // Connected, but the TV kept them out of the app's jail (docs/USB-DRIVES.md).
-        const std::string what = unshared_.size() == 1 ? "But the TV did not share it with apps. "
-                                                       : unshared_names(unshared_) + ": the TV did not share them with apps. ";
-        hero_->set_texts("USB DRIVE", unshared_title(unshared_), what + unshared_hint(unshared_));
+        const std::string what =
+            unshared_.size() == 1
+                ? tr("But the TV did not share it with apps.")
+                : tr("{drives}: the TV did not share them with apps.", {{"drives", unshared_names(unshared_)}});
+        hero_->set_texts(tr("USB DRIVE"), unshared_title(unshared_), what + " " + unshared_hint(unshared_));
     } else if (volumes_.empty()) {
-        hero_->set_texts("GET STARTED", "Plug in a USB drive",
-                         "Or open a share on your network. Videos, music and playlists in almost any format.");
+        hero_->set_texts(tr("GET STARTED"), tr("Plug in a USB drive"),
+                         tr("Or open a share on your network. Videos, music and playlists in almost any format."));
     } else {
         const auto &v = volumes_.front();
         std::string detail = volume_detail(v);
-        if (volumes_.size() > 1) detail += " · " + std::to_string(volumes_.size() - 1) + " more";
-        if (!unshared_.empty()) detail += " · " + std::to_string(unshared_.size()) + " not shared by the TV";
-        hero_->set_texts(v.fs_type == "folder" ? "FOLDER" : "USB DRIVE", v.name, detail);
+        if (volumes_.size() > 1)
+            detail += " · " + trn("{n} more", "{n} more", static_cast<int64_t>(volumes_.size()) - 1);
+        if (!unshared_.empty()) {
+            detail += " · " + trn("{n} not shared by the TV", "{n} not shared by the TV",
+                                  static_cast<int64_t>(unshared_.size()));
+        }
+        hero_->set_texts(v.fs_type == "folder" ? tr("FOLDER") : tr("USB DRIVE"), v.name, detail);
     }
     if (!drives_changed) {  // only the note changed: the newest videos stay as they are
         if (volumes_.empty()) recent_empty_->set_text(no_drive_text());
         return;
     }
-    recent_empty_->set_text(volumes_.empty() ? no_drive_text() : "Looking for videos…");
+    recent_empty_->set_text(volumes_.empty() ? no_drive_text() : tr("Looking for videos…"));
     recent_empty_->set_visible(true);
     (void)ui;
 
@@ -299,7 +311,7 @@ void HomePage::refresh_volumes(Ui &ui, bool force) {
 
 std::string HomePage::no_drive_text() const {
     if (!unshared_.empty()) return unshared_text(unshared_) + ".";
-    return "Plug in a USB drive to see its newest videos here.";
+    return tr("Plug in a USB drive to see its newest videos here.");
 }
 
 void HomePage::show_recent(Ui &ui, std::vector<platform::FileEntry> files) {
@@ -331,14 +343,15 @@ void HomePage::show_rail(Ui &) {
                 e.modified_s = static_cast<int64_t>(st.st_mtime);
                 t.image_url = s_.thumbnails->get(e);
             }
-            t.subtitle = "From " + clock_text(h.position_ms) + (remote ? " · network" : "");
+            t.subtitle = remote ? tr("From {time} · network", {{"time", clock_text(h.position_ms)}})
+                                : tr("From {time}", {{"time", clock_text(h.position_ms)}});
             if (h.length_ms > h.position_ms) {
-                t.corner = std::to_string((h.length_ms - h.position_ms + 59'999) / 60'000) + " min left";
+                t.corner = trn("{n} min left", "{n} min left", (h.length_ms - h.position_ms + 59'999) / 60'000);
                 t.progress = static_cast<float>(h.position_ms) / static_cast<float>(h.length_ms);
             }
             return std::make_unique<Tile>(t);
         });
-        recent_source_->set_text("Where you stopped");
+        recent_source_->set_text(tr("Where you stopped"));
         recent_empty_->set_visible(false);
         return;
     }
@@ -348,10 +361,10 @@ void HomePage::show_rail(Ui &) {
         t.subtitle = base_name(parent_of(e.path)) + " · " + format_bytes(e.size);
         return std::make_unique<Tile>(t);
     });
-    recent_source_->set_text(recent_.empty() ? "" : "Newest videos on your drives");
+    recent_source_->set_text(recent_.empty() ? std::string() : tr("Newest videos on your drives"));
     recent_empty_->set_visible(recent_.empty() && recent_loaded_);
     if (recent_.empty()) {
-        recent_empty_->set_text(volumes_.empty() ? no_drive_text() : "No videos found on the connected drives.");
+        recent_empty_->set_text(volumes_.empty() ? no_drive_text() : tr("No videos found on the connected drives."));
     }
 }
 
@@ -467,7 +480,7 @@ void BrowsePage::update(Ui &ui, float dt) {
     } else {
         volumes_ = std::move(vols);
         if (volume_of(folder_) == nullptr) {
-            ui.toast("The drive was removed.");
+            ui.toast(tr("The drive was removed."));
             open(ui, "");
         }
     }
@@ -497,7 +510,7 @@ void BrowsePage::set_crumbs(const std::string &folder) {
         c.set_align(Align::Start, Align::Center);
     };
     const auto *vol = volume_of(folder);
-    crumb("USB drives", folder.empty() || vol == nullptr);
+    crumb(tr("USB drives"), folder.empty() || vol == nullptr);
     if (folder.empty() || vol == nullptr) return;
     std::vector<std::string> parts{vol->name};
     std::string rest = folder.substr(vol->path.size());
@@ -528,7 +541,7 @@ void BrowsePage::open(Ui &ui, const std::string &folder, const std::string &focu
     if (volumes_.empty()) volumes_ = media_volumes();
     folder_ = folder;
     set_crumbs(folder_);
-    count_->set_text("Loading…");
+    count_->set_text(tr("Loading…"));
     wnk::async::run_then_post<std::pair<std::vector<platform::FileEntry>, std::string>>(
         s_.ctx->pool(), s_.ctx->dispatcher(), lifetime_.weak(), listing_.token(),
         [folder](const wnk::async::CancellationToken &) {
@@ -548,8 +561,11 @@ void BrowsePage::show_volumes(Ui &ui, const std::string &focus_path) {
     unshared_ = unshared_volumes(tv_volumes(), volumes_);
     log_unshared(unshared_);
     set_crumbs("");
-    std::string count = volumes_.size() == 1 ? "1 drive" : std::to_string(volumes_.size()) + " drives";
-    if (!unshared_.empty()) count += " · " + std::to_string(unshared_.size()) + " not shared by the TV";
+    std::string count = trn("{n} drive", "{n} drives", static_cast<int64_t>(volumes_.size()));
+    if (!unshared_.empty()) {
+        count += " · " + trn("{n} not shared by the TV", "{n} not shared by the TV",
+                             static_cast<int64_t>(unshared_.size()));
+    }
     count_->set_text(count);
     view_ctl_->set_dates_available(false);  // drives are not sorted by date
     show_items();
@@ -557,7 +573,7 @@ void BrowsePage::show_volumes(Ui &ui, const std::string &focus_path) {
         // Connected, but the TV kept them out of the app's jail (docs/USB-DRIVES.md).
         message_->set_text(unshared_text(unshared_) + ".\n" + unshared_hint(unshared_));
     } else {
-        message_->set_text("No USB drive is connected.\nPlug one into the TV and it shows up here.");
+        message_->set_text(tr("No USB drive is connected.\nPlug one into the TV and it shows up here."));
     }
     message_->set_visible(volumes_.empty());
     place_focus(ui, focus_path);
@@ -577,12 +593,12 @@ void BrowsePage::show_entries(Ui &ui, std::vector<platform::FileEntry> entries, 
         entries_.insert(entries_.begin(), std::move(disc));
     }
     const size_t n = entries_.size();
-    count_->set_text(n == 1 ? "1 item" : std::to_string(n) + " items");
+    count_->set_text(trn("{n} item", "{n} items", static_cast<int64_t>(n)));
     show_items();
     if (!error.empty()) {
-        message_->set_text("This folder cannot be read.\n" + error);
+        message_->set_text(tr("This folder cannot be read.") + "\n" + error);
     } else {
-        message_->set_text("This folder is empty.");
+        message_->set_text(tr("This folder is empty."));
     }
     message_->set_visible(n == 0);
     place_focus(ui, focus_path);
@@ -620,13 +636,13 @@ void BrowsePage::activate(Ui &ui, size_t i) {
         case platform::FileKind::Audio:
         case platform::FileKind::Playlist: s_.play(e); break;
         case platform::FileKind::Subtitle:
-            ui.toast("Subtitle files are used automatically when the video next to them plays.");
+            ui.toast(tr("Subtitle files are used automatically when the video next to them plays."));
             break;
         default:
             if (is_disc(e)) {
                 s_.play(e);
             } else {
-                ui.toast("Pylon cannot open this kind of file yet.");
+                ui.toast(tr("Pylon cannot open this kind of file yet."));
             }
             break;
     }

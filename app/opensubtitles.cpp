@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "opensubtitles.hpp"
+#include "tr.hpp"
 
 #include "wnk/log.hpp"
 
@@ -98,7 +99,7 @@ bool parse_search(const std::string &text, std::vector<Result> *out, std::string
     out->clear();
     const auto j = json::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object() || !j.contains("data") || !j["data"].is_array()) {
-        *error = "an answer Pylon does not understand";
+        *error = tr("an answer Pylon does not understand");
         return false;
     }
     for (const auto &d : j["data"]) {
@@ -131,14 +132,14 @@ bool parse_search(const std::string &text, std::vector<Result> *out, std::string
 bool parse_login(const std::string &text, std::string *token, std::string *error) {
     const auto j = json::parse(text, nullptr, false);
     *token = j.is_object() ? str(j, "token") : std::string();
-    if (token->empty()) *error = "the sign-in gave no token";
+    if (token->empty()) *error = tr("the sign-in gave no token");
     return !token->empty();
 }
 
 bool parse_download(const std::string &text, Download *out, std::string *error) {
     const auto j = json::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object()) {
-        *error = "an answer Pylon does not understand";
+        *error = tr("an answer Pylon does not understand");
         return false;
     }
     out->link = str(j, "link");
@@ -147,7 +148,7 @@ bool parse_download(const std::string &text, Download *out, std::string *error) 
     out->reset_time = str(j, "reset_time");
     if (out->link.empty()) {
         const std::string message = str(j, "message");
-        *error = message.empty() ? "no download link" : message;
+        *error = message.empty() ? tr("no download link") : message;
         return false;
     }
     return true;
@@ -162,13 +163,13 @@ std::string error_text(long status, const std::string &body) {
             message = j["errors"][0].get<std::string>();
     }
     switch (status) {
-        case 401: return "OpenSubtitles did not accept the sign-in (user name, password or API key?)";
-        case 403: return "OpenSubtitles refused the API key";
-        case 406: return "today's downloads are used up" + (message.empty() ? std::string() : " (" + message + ")");
-        case 429: return "too many requests to OpenSubtitles: try again in a moment";
+        case 401: return tr("OpenSubtitles did not accept the sign-in (user name, password or API key?)");
+        case 403: return tr("OpenSubtitles refused the API key");
+        case 406: return tr("today's downloads are used up") + (message.empty() ? std::string() : " (" + message + ")");
+        case 429: return tr("too many requests to OpenSubtitles: try again in a moment");
         default: break;
     }
-    return message.empty() ? "OpenSubtitles answered " + std::to_string(status) : message;
+    return message.empty() ? tr("OpenSubtitles answered {status}", {{"status", std::to_string(status)}}) : message;
 }
 
 Client::Client(std::shared_ptr<wnk::net::HttpTransport> http, Account account)
@@ -191,14 +192,14 @@ wnk::net::HttpRequest Client::request(const std::string &method, const std::stri
 bool Client::search(const std::string &query, const std::string &hash, const std::string &language, std::vector<Result> *out,
                     std::string *error, const wnk::async::CancellationToken &cancel) {
     if (!http_) {
-        *error = "this device cannot fetch addresses";
+        *error = tr("this device cannot fetch addresses");
         return false;
     }
     auto req = request("GET", "");
     req.url = search_url(query, hash, language);
     const auto resp = http_->perform(req, cancel);
     if (resp.error != wnk::net::NetError::None) {
-        *error = std::string("network: ") + wnk::net::error_name(resp.error);
+        *error = tr("network: {error}", {{"error", wnk::net::error_name(resp.error)}});
         return false;
     }
     if (!resp.ok()) {
@@ -214,7 +215,7 @@ bool Client::login(std::string *error, const wnk::async::CancellationToken &canc
     const std::string body = json{{"username", account_.username}, {"password", account_.password}}.dump();
     const auto resp = http_->perform(request("POST", "/login", body), cancel);
     if (resp.error != wnk::net::NetError::None) {
-        *error = std::string("network: ") + wnk::net::error_name(resp.error);
+        *error = tr("network: {error}", {{"error", wnk::net::error_name(resp.error)}});
         return false;
     }
     if (!resp.ok()) {
@@ -233,7 +234,7 @@ bool Client::login(std::string *error, const wnk::async::CancellationToken &canc
 bool Client::download(int64_t file_id, std::string *text, Download *info, std::string *error,
                       const wnk::async::CancellationToken &cancel) {
     if (!http_) {
-        *error = "this device cannot fetch addresses";
+        *error = tr("this device cannot fetch addresses");
         return false;
     }
     for (int attempt = 0; attempt < 2; ++attempt) {
@@ -251,7 +252,7 @@ bool Client::download(int64_t file_id, std::string *text, Download *info, std::s
         req.headers.emplace_back("Authorization", "Bearer " + token);
         const auto resp = http_->perform(req, cancel);
         if (resp.error != wnk::net::NetError::None) {
-            *error = std::string("network: ") + wnk::net::error_name(resp.error);
+            *error = tr("network: {error}", {{"error", wnk::net::error_name(resp.error)}});
             return false;
         }
         if (resp.status == 401 && attempt == 0) {  // the token expired: sign in again, once
@@ -272,15 +273,16 @@ bool Client::download(int64_t file_id, std::string *text, Download *info, std::s
         get.max_response_bytes = 4u << 20;
         const auto file = http_->perform(get, cancel);
         if (!file.ok()) {
-            *error = file.error != wnk::net::NetError::None ? std::string("network: ") + wnk::net::error_name(file.error)
-                                                            : "the file answered " + std::to_string(file.status);
+            *error = file.error != wnk::net::NetError::None
+                         ? tr("network: {error}", {{"error", wnk::net::error_name(file.error)}})
+                         : tr("the file answered {status}", {{"status", std::to_string(file.status)}});
             return false;
         }
         *text = file.body;
         WNK_LOGI(kCat, "downloaded %s (%zu bytes), %d left today", info->file_name.c_str(), text->size(), info->remaining);
         return true;
     }
-    *error = "OpenSubtitles did not accept the sign-in";
+    *error = tr("OpenSubtitles did not accept the sign-in");
     return false;
 }
 

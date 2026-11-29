@@ -5,6 +5,7 @@
 // blends subtitles and runs its video filters (deinterlace, adjust) before the callback.
 #include "player/playback.hpp"
 #include "player/vlc_vars.hpp"
+#include "tr.hpp"
 #include "vlc_engine.hpp"
 
 #include "wnk/log.hpp"
@@ -69,7 +70,7 @@ std::string codec_name(uint32_t fourcc) {
 
 std::vector<TrackOption> to_options(libvlc_track_description_t *list) {
     std::vector<TrackOption> out;
-    for (auto *d = list; d; d = d->p_next) out.push_back({d->i_id, d->psz_name ? d->psz_name : "Track"});
+    for (auto *d = list; d; d = d->p_next) out.push_back({d->i_id, d->psz_name ? std::string(d->psz_name) : tr("Track")});
     if (list) libvlc_track_description_list_release(list);
     return out;
 }
@@ -82,7 +83,7 @@ class VlcPlayback final : public Playback {
         const bool url = mrl.find("://") != std::string::npos;
         libvlc_media_t *m = url ? libvlc_media_new_location(vlc, mrl.c_str()) : libvlc_media_new_path(vlc, mrl.c_str());
         if (m == nullptr) {
-            error_ = "cannot open " + mrl;
+            error_ = tr("cannot open {address}", {{"address", mrl}});
             return;
         }
         for (const auto &o : options) {
@@ -92,7 +93,7 @@ class VlcPlayback final : public Playback {
         mp_ = libvlc_media_player_new_from_media(m);
         libvlc_media_release(m);
         if (mp_ == nullptr) {
-            error_ = "cannot create a player";
+            error_ = tr("cannot create a player");
             return;
         }
         libvlc_video_set_callbacks(mp_, &VlcPlayback::lock_cb, &VlcPlayback::unlock_cb, &VlcPlayback::display_cb, this);
@@ -111,7 +112,7 @@ class VlcPlayback final : public Playback {
             if (effects.pitch != 0 && !set_player_option(mp_, "pitch-shift", static_cast<float>(effects.pitch)))
                 WNK_LOGW(kCat, "vlc: pitch not set");
         }
-        if (libvlc_media_player_play(mp_) != 0) error_ = "libVLC refused to play it";
+        if (libvlc_media_player_play(mp_) != 0) error_ = tr("libVLC refused to play it");
         WNK_LOGI(kCat, "vlc: play %s", loggable(mrl).c_str());
     }
 
@@ -153,7 +154,7 @@ class VlcPlayback final : public Playback {
         if (!error_.empty()) return error_;
         if (mp_ && libvlc_media_player_get_state(mp_) == libvlc_Error) {
             const char *e = libvlc_errmsg();
-            return e ? e : "VLC could not play this file";
+            return e ? std::string(e) : tr("VLC could not play this file");
         }
         return {};
     }
@@ -191,8 +192,8 @@ class VlcPlayback final : public Playback {
     }
     std::vector<TrackOption> subtitle_tracks() const override {
         auto v = mp_ ? to_options(libvlc_video_get_spu_description(mp_)) : std::vector<TrackOption>{};
-        if (v.empty() || v.front().id != -1) v.insert(v.begin(), TrackOption{-1, "Off"});
-        v.front().name = "Off";
+        if (v.empty() || v.front().id != -1) v.insert(v.begin(), TrackOption{-1, tr("Off")});
+        v.front().name = tr("Off");
         return v;
     }
     int subtitle_track() const override { return mp_ ? libvlc_video_get_spu(mp_) : -1; }
@@ -252,7 +253,9 @@ class VlcPlayback final : public Playback {
             t.length_ms = d[i]->i_duration;
             t.menu = (d[i]->i_flags & libvlc_title_menu) != 0;
             if (!t.menu) ++number;
-            t.name = d[i]->psz_name && *d[i]->psz_name ? d[i]->psz_name : (t.menu ? "Menu" : "Title " + std::to_string(number));
+            t.name = d[i]->psz_name && *d[i]->psz_name ? std::string(d[i]->psz_name)
+                     : t.menu                       ? tr("Menu")
+                                                    : tr("Title {number}", {{"number", std::to_string(number)}});
             out.push_back(std::move(t));
         }
         if (n > 0) libvlc_title_descriptions_release(d, static_cast<unsigned>(n));
@@ -288,7 +291,8 @@ class VlcPlayback final : public Playback {
         for (int i = 0; i < n; ++i) {
             Chapter c;
             c.start_ms = d[i]->i_time_offset;
-            c.name = d[i]->psz_name && *d[i]->psz_name ? d[i]->psz_name : "Chapter " + std::to_string(i + 1);
+            c.name = d[i]->psz_name && *d[i]->psz_name ? std::string(d[i]->psz_name)
+                                                      : tr("Chapter {number}", {{"number", std::to_string(i + 1)}});
             out.push_back(std::move(c));
         }
         if (n > 0) libvlc_chapter_descriptions_release(d, static_cast<unsigned>(n));
@@ -305,7 +309,7 @@ class VlcPlayback final : public Playback {
         const unsigned n = libvlc_audio_equalizer_get_preset_count();
         for (unsigned i = 0; i < n; ++i) {
             const char *name = libvlc_audio_equalizer_get_preset_name(i);
-            out.emplace_back(name ? name : "Preset");
+            out.emplace_back(name ? std::string(name) : tr("Preset"));
         }
         return out;
     }
@@ -378,25 +382,26 @@ class VlcPlayback final : public Playback {
                     val += buf;
                 }
                 ++v;
-                rows.emplace_back(v > 1 ? "Video " + std::to_string(v) : "Video", val + kbps + lang);
+                rows.emplace_back(v > 1 ? tr("Video {number}", {{"number", std::to_string(v)}}) : tr("Video"), val + kbps + lang);
             } else if (t->i_type == libvlc_track_audio && t->audio) {
                 std::snprintf(buf, sizeof buf, "%s · %u ch · %u Hz", codec.c_str(), t->audio->i_channels, t->audio->i_rate);
-                rows.emplace_back("Audio " + std::to_string(++a), buf + kbps + lang);
+                rows.emplace_back(tr("Audio {number}", {{"number", std::to_string(++a)}}), buf + kbps + lang);
             } else if (t->i_type == libvlc_track_text) {
-                rows.emplace_back("Subtitles " + std::to_string(++s), codec + lang);
+                rows.emplace_back(tr("Subtitles {number}", {{"number", std::to_string(++s)}}), codec + lang);
             }
         }
         if (n > 0) libvlc_media_tracks_release(tracks, n);
         libvlc_media_stats_t st{};
         if (libvlc_media_get_stats(m, &st)) {
-            std::snprintf(buf, sizeof buf, "%d shown · %d dropped", st.i_displayed_pictures, st.i_lost_pictures);
-            rows.emplace_back("Frames", buf);
+            rows.emplace_back(tr("Frames"), tr("{shown} shown · {dropped} dropped",
+                                               {{"shown", std::to_string(st.i_displayed_pictures)},
+                                                {"dropped", std::to_string(st.i_lost_pictures)}}));
             std::snprintf(buf, sizeof buf, "%.0f kb/s", st.f_input_bitrate * 8000);
-            rows.emplace_back("Input bitrate", buf);
+            rows.emplace_back(tr("Input bitrate"), buf);
         }
-        rows.emplace_back("Decoding", "Software (libVLC)");
+        rows.emplace_back(tr("Decoding"), tr("Software (libVLC)"));
         if (char *mrl = libvlc_media_get_mrl(m)) {
-            rows.emplace_back("Location", mrl);
+            rows.emplace_back(tr("Location"), mrl);
             libvlc_free(mrl);
         }
         libvlc_media_release(m);
@@ -413,14 +418,14 @@ class VlcPlayback final : public Playback {
             const libvlc_media_track_t *t = tracks[i];
             if (t->i_type != libvlc_track_video || t->video == nullptr) continue;
             char buf[96];
-            std::snprintf(buf, sizeof buf, "%s %u×%u · software", codec_name(t->i_codec).c_str(), t->video->i_width,
+            std::snprintf(buf, sizeof buf, "%s %u×%u", codec_name(t->i_codec).c_str(), t->video->i_width,
                           t->video->i_height);
-            describe_ = buf;
+            describe_ = tr("{format} · software", {{"format", buf}});
             if (!sar_reported_) sink_->set_sar(static_cast<int>(t->video->i_sar_num), static_cast<int>(t->video->i_sar_den));
             sink_->set_visible_size(static_cast<int>(t->video->i_width), static_cast<int>(t->video->i_height));
             break;
         }
-        if (describe_.empty() && n > 0) describe_ = "Audio";
+        if (describe_.empty() && n > 0) describe_ = tr("Audio");
         if (n > 0) libvlc_media_tracks_release(tracks, n);
         libvlc_media_release(m);
         WNK_LOGI(kCat, "vlc: %s", describe_.c_str());

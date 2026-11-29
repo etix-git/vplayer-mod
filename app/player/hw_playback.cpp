@@ -5,6 +5,7 @@
 #include "player/subtitle_text.hpp"
 #include "player/video_view.hpp"
 #include "player/vlc_source.hpp"
+#include "tr.hpp"
 
 #include "wnk/log.hpp"
 #include "wnk/media/auto_backend.hpp"
@@ -57,7 +58,7 @@ class HwPlayback final : public Playback {
         : effects_(effects) {
         auto backend = make_backend(options);
         if (!backend) {
-            error_ = "no hardware decoder";
+            error_ = tr("no hardware decoder");
             return;
         }
         backend_name_ = backend->name();
@@ -162,7 +163,7 @@ class HwPlayback final : public Playback {
         } else {
             d = codec_text(s.format.audio->codec);
         }
-        return d + " · TV decoder";
+        return tr("{format} · TV decoder", {{"format", d}});
     }
     std::string error() const override {
         if (!error_.empty()) return error_;
@@ -184,13 +185,14 @@ class HwPlayback final : public Playback {
         std::vector<TrackOption> out;
         if (!controller_) return out;
         for (const auto &t : source_->subtitle_tracks()) {
-            std::string name = t.id < 0 ? "Off" : t.name;  // as on the software path
-            if (t.id >= 0 && t.kind == media::SubtitleKind::None) name += " (not shown with the TV decoder yet)";
+            std::string name = t.id < 0 ? tr("Off") : t.name;  // as on the software path
+            if (t.id >= 0 && t.kind == media::SubtitleKind::None)
+                name = tr("{track} (not shown with the TV decoder yet)", {{"track", name}});
             out.push_back({t.id, name});
         }
-        if (source_->has_closed_captions()) out.push_back({VlcSource::kClosedCaptionsTrack, "Closed captions (CC1)"});
+        if (source_->has_closed_captions()) out.push_back({VlcSource::kClosedCaptionsTrack, tr("Closed captions (CC1)")});
         if (source_->has_closed_captions_708())
-            out.push_back({VlcSource::kClosedCaptions708Track, "Closed captions (CEA-708)"});
+            out.push_back({VlcSource::kClosedCaptions708Track, tr("Closed captions (CEA-708)")});
         return out;
     }
     // libVLC's selection (the controller follows it within tick()'s period).
@@ -313,9 +315,9 @@ class HwPlayback final : public Playback {
             if (t.type == media::TrackType::Video && t.index == s.video_track) {
                 char b[96];
                 std::snprintf(b, sizeof b, "%s %d×%d · %.3g fps", t.codec_label.c_str(), t.width, t.height, t.frame_rate);
-                rows.emplace_back("Video", b);
+                rows.emplace_back(tr("Video"), b);
             } else if (t.type == media::TrackType::Audio && t.index == s.audio_track) {
-                rows.emplace_back("Audio", track_name(t) + " · " + std::to_string(t.sample_rate) + " Hz");
+                rows.emplace_back(tr("Audio"), track_name(t) + " · " + std::to_string(t.sample_rate) + " Hz");
             }
         }
         if (s.format.audio) {
@@ -324,26 +326,28 @@ class HwPlayback final : public Playback {
                     if (t.index == s.audio_track) return t.codec == s.format.audio->codec;
                 return true;
             }();
-            rows.emplace_back("To the TV", codec_text(s.format.audio->codec) + " · " +
-                                               std::to_string(s.format.audio->channels) + " ch" +
-                                               (same ? "" : " (converted by VLC)"));
+            const std::string fed = codec_text(s.format.audio->codec) + " · " + std::to_string(s.format.audio->channels) + " ch";
+            rows.emplace_back(tr("To the TV"), same ? fed : tr("{format} (converted by VLC)", {{"format", fed}}));
         }
         const int sub = controller_->subtitle_track();
         if (sub >= 0) {
-            const std::string codec = sub == VlcSource::kClosedCaptionsTrack      ? "CEA-608 closed captions"
-                                      : sub == VlcSource::kClosedCaptions708Track ? "CEA-708 closed captions"
+            const std::string codec = sub == VlcSource::kClosedCaptionsTrack      ? tr("CEA-608 closed captions")
+                                      : sub == VlcSource::kClosedCaptions708Track ? tr("CEA-708 closed captions")
                                                                                   : source_->subtitle_codec(sub);
-            rows.emplace_back("Subtitles", (codec.empty() ? std::string("waiting for libVLC") : codec) + " · drawn by the app · " +
-                                               std::to_string(controller_->subtitle_store().count(sub)) + " cues read");
+            rows.emplace_back(tr("Subtitles"),
+                              trn("{codec} · drawn by the app · {n} cue read", "{codec} · drawn by the app · {n} cues read",
+                                  static_cast<int64_t>(controller_->subtitle_store().count(sub)),
+                                  {{"codec", codec.empty() ? tr("waiting for libVLC") : codec}}));
         }
         const std::string dv = source_->dovi_text();
         if (!dv.empty()) {
             const bool declared = s.format.video && s.format.video->dolby_vision_profile >= 0;
-            rows.emplace_back("Dolby Vision", dv + (declared ? "" : " · not declared to the TV"));
+            rows.emplace_back("Dolby Vision", declared ? dv : tr("{profile} · not declared to the TV", {{"profile", dv}}));
         }
-        rows.emplace_back("Decoding", std::string("TV decoder (") + controller_->backend_name() + ")");
-        rows.emplace_back("Packets fed", std::to_string(s.video_packets) + " video · " + std::to_string(s.audio_packets) + " audio");
-        rows.emplace_back("Rebuffers", std::to_string(s.rebuffers));
+        rows.emplace_back(tr("Decoding"), tr("TV decoder ({backend})", {{"backend", controller_->backend_name()}}));
+        rows.emplace_back(tr("Packets fed"), tr("{video} video · {audio} audio", {{"video", std::to_string(s.video_packets)},
+                                                                             {"audio", std::to_string(s.audio_packets)}}));
+        rows.emplace_back(tr("Rebuffers"), std::to_string(s.rebuffers));
         return rows;
     }
 
