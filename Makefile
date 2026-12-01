@@ -154,12 +154,14 @@ run: kit volumes ## run the app on the desktop (arrows, Enter, Escape)
 
 # Offscreen host runs with scripted keys (app/tools/host-shots.sh, player-shots.sh). SAMPLE: a folder
 # shown as an extra drive; VIDEO: a video in a folder with others, adds the player's panel tabs. They
-# may sit outside the repo: mounted read-only at their own paths.
+# may sit outside the repo: mounted read-only at their own paths. UI_LANG: the UI language
+# (a locale such as ru_RU.UTF-8, as the kit reads LANG on the host).
 OUT ?= build/shots
 shots: private EXTRA = \
 	$(if $(SAMPLE),-e SHOTS_SAMPLE=$(abspath $(SAMPLE)) -v $(abspath $(SAMPLE)):$(abspath $(SAMPLE)):ro) \
-	$(if $(VIDEO),-e SHOTS_VIDEO=$(abspath $(VIDEO)) -v $(abspath $(dir $(VIDEO))):$(abspath $(dir $(VIDEO))):ro)
-shots: kit volumes ## screenshots of the main screens: [OUT=build/shots] [SAMPLE=folder] [VIDEO=file]
+	$(if $(VIDEO),-e SHOTS_VIDEO=$(abspath $(VIDEO)) -v $(abspath $(dir $(VIDEO))):$(abspath $(dir $(VIDEO))):ro) \
+	$(if $(UI_LANG),-e LANG=$(UI_LANG))
+shots: kit volumes ## screenshots of the main screens: [OUT=build/shots] [SAMPLE=folder] [VIDEO=file] [UI_LANG=ru_RU.UTF-8]
 	$(RUN) app/build.sh shots $(abspath $(OUT))
 
 # --- libVLC (libvlc/build.sh) -------------------------------------------------------------------
