@@ -87,7 +87,8 @@ class Chip : public wnk::ui::Label {
 };
 
 // Pill-shaped tabs in a rounded tray. Moving focus onto a tab selects it (as the kit's Tabs do);
-// OK or a click selects it too.
+// OK or a click selects it too. When the labels do not fit the width the tray gets (a long
+// translation), the tabs narrow their padding, then their text, instead of running past its edge.
 class PillTabs : public wnk::ui::Row {
  public:
     using Handler = std::function<void(wnk::ui::Ui &, int)>;
@@ -96,8 +97,13 @@ class PillTabs : public wnk::ui::Row {
     int selected() const { return selected_; }
     View &tab(int index);
 
+ protected:
+    wnk::Size measure_content(wnk::ui::Ui &ui, wnk::Size available) override;
+    void layout_content(wnk::ui::Ui &ui, const wnk::Rect &content) override;
+
  private:
     class Tab;
+    void fit(wnk::ui::Ui &ui, float width);
     void select(wnk::ui::Ui &ui, int index);
     std::vector<Tab *> tabs_;
     int selected_ = 0;
