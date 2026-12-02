@@ -115,7 +115,17 @@ class PillTabs::Tab : public View {
         set_focus_ring(true, kHeight / 2);
         accessible_label = text_;
     }
+    static constexpr float kHeight = 50, kPadX = 28, kSize = 22;
     bool selected = false;
+    float pad_x = kPadX, text_size = kSize;  // narrower when the tray is short of room (PillTabs::fit)
+
+    // Measured in the bold face either way, so selecting a tab never shifts its neighbours.
+    float label_width(Ui &ui, float size) const {
+        render::TextStyle s;
+        s.font = ui.theme().bold;
+        s.size = size;
+        return ui.renderer().measure_text(s, text_);
+    }
 
     bool on_action(Ui &ui, const input::ActionEvent &e) override {
         if (e.action != input::Action::Confirm) return false;
@@ -124,21 +134,14 @@ class PillTabs::Tab : public View {
     }
 
  protected:
-    static constexpr float kHeight = 50, kPadX = 28, kSize = 22;
-
     render::TextStyle style(const Ui &ui) const {
         render::TextStyle s;
         s.font = selected ? ui.theme().bold : ui.theme().regular;
-        s.size = kSize;
+        s.size = text_size;
         s.color = selected ? col::background : col::text_soft;
         return s;
     }
-    Size measure_content(Ui &ui, Size) override {
-        // Measured in the bold face either way, so selecting a tab never shifts its neighbours.
-        render::TextStyle s = style(ui);
-        s.font = ui.theme().bold;
-        return {ui.renderer().measure_text(s, text_) + 2 * kPadX, kHeight};
-    }
+    Size measure_content(Ui &ui, Size) override { return {label_width(ui, text_size) + 2 * pad_x, kHeight}; }
     void on_focus_changed(Ui &ui, bool focused) override {
         if (focused && ui.focus_source() != FocusSource::Pointer) on_pick_(ui);
     }
@@ -158,7 +161,13 @@ class PillTabs::Tab : public View {
     std::function<void(Ui &)> on_pick_;
 };
 
-PillTabs::PillTabs(std::vector<std::string> titles, Handler on_select) : Row(6), on_select_(std::move(on_select)) {
+namespace {
+constexpr float kTabGap = 6;
+constexpr float kTabMinPadX = 14, kTabMinSize = 16;  // how far fit() narrows a tab
+}  // namespace
+
+PillTabs::PillTabs(std::vector<std::string> titles, Handler on_select)
+    : Row(kTabGap), on_select_(std::move(on_select)) {
     set_padding(Insets::all(6));
     set_background(col::surface, 31);
     set_focus_scope(false, true);
@@ -172,6 +181,41 @@ PillTabs::PillTabs(std::vector<std::string> titles, Handler on_select) : Row(6),
 }
 
 View &PillTabs::tab(int index) { return *tabs_.at(static_cast<size_t>(index)); }
+
+// The kit's Row never squeezes its children: tabs wider than the tray run past its right edge (the
+// player panel's six tabs in Russian, German, Spanish…). Narrow every tab's padding alike to make
+// them fit `width`, then, if even the least padding is too much, step their text down.
+void PillTabs::fit(Ui &ui, float width) {
+    if (tabs_.empty()) return;
+    const float n = static_cast<float>(tabs_.size());
+    const float room = width - kTabGap * (n - 1);
+    const auto labels = [&](float size) {
+        float w = 0;
+        for (const Tab *t : tabs_) w += t->label_width(ui, size);
+        return w;
+    };
+    float pad = Tab::kPadX, size = Tab::kSize;
+    const float text = labels(size);
+    if (text + 2 * pad * n > room + 0.5f) {  // a little slack: float sums of a tray that fits exactly
+        pad = std::max(kTabMinPadX, (room - text) / (2 * n));
+        // Text sizes round to whole device pixels: measure each step rather than scale.
+        while (size > kTabMinSize && labels(size) + 2 * pad * n > room + 0.5f) size -= 1;
+    }
+    for (Tab *t : tabs_) {
+        t->pad_x = pad;
+        t->text_size = size;
+    }
+}
+
+Size PillTabs::measure_content(Ui &ui, Size available) {
+    fit(ui, available.w);
+    return Row::measure_content(ui, available);
+}
+
+void PillTabs::layout_content(Ui &ui, const Rect &content) {
+    fit(ui, content.w);
+    Row::layout_content(ui, content);
+}
 
 void PillTabs::set_selected(int index) {
     if (index < 0 || index >= static_cast<int>(tabs_.size())) return;

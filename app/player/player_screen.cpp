@@ -369,7 +369,7 @@ class PlayerPanel : public View {
     enum Tab { TabAudio = 0, TabSubtitles, TabVideo, TabPlayback, TabInfo, TabPlayer };
 
     explicit PlayerPanel(PlayerScreen &screen) : screen_(screen) {
-        set_width(Dim::fixed(800));  // six tabs (Audio … Player) in one row
+        set_width(Dim::fixed(800));  // six tabs (Audio … Player) in one row; longer translations narrow them
         set_align(Align::End, Align::Stretch);
         set_padding(Insets::all(32));
         set_background(kSheet, 32);
