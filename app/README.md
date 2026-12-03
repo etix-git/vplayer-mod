@@ -10,7 +10,7 @@ From the repository root, `make test`, `make ipk` and `make deploy` run these in
 ```sh
 ./build.sh            # host build and smoke test (e2e.vplayer.starts_and_quits)
 ./build.sh run        # on the desktop: arrow keys, Enter, Escape
-./build.sh webos      # build/webos-release/dist/com.sostk.vplayer_0.1.2_arm.ipk, package-checked
+./build.sh webos      # build/webos-release/dist/com.sostk.vplayer_0.1.3_arm.ipk, package-checked
 ARES_DEVICE=tv ./build.sh install && ./build.sh launch
 ```
 
