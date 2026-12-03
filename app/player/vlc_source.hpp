@@ -146,6 +146,8 @@ class VlcSource final : public wnk::media::MediaSource {
                        int64_t length, unsigned flags);
     static void on_flush(void *opaque, void *id);
 
+    // A new media for uri_, with no options of its own (see start_player).
+    libvlc_media_t *new_media() const;
     bool start_player(std::string *error);
 
     // No track from the parse (some live streams): the first video and audio VLC delivers.

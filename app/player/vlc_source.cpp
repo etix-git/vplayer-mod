@@ -213,10 +213,15 @@ std::string VlcSource::audio_path_text() const {
     }
 }
 
+libvlc_media_t *VlcSource::new_media() const {
+    const bool url = uri_.find("://") != std::string::npos;
+    return url ? libvlc_media_new_location(vlc_, uri_.c_str()) : libvlc_media_new_path(vlc_, uri_.c_str());
+}
+
 bool VlcSource::open(const std::string &uri, std::string *error) {
     uri_ = uri;
     const bool url = uri.find("://") != std::string::npos;
-    media_ = url ? libvlc_media_new_location(vlc_, uri.c_str()) : libvlc_media_new_path(vlc_, uri.c_str());
+    media_ = new_media();
     if (media_ == nullptr) {
         if (error) *error = "libVLC cannot open " + uri;
         return false;
@@ -496,7 +501,15 @@ bool VlcSource::select(int video_track, int audio_track, const media::BackendCap
 }
 
 bool VlcSource::start_player(std::string *error) {
-    libvlc_media_t *m = libvlc_media_duplicate(media_);
+    // A new media every time, not libvlc_media_duplicate(media_): VLC 3's duplicate shares media_'s
+    // input item, so each restart's options piled up on it, and libvlc_media_add_option skips one the
+    // item already has. Back to an audio track played before, its ":audio-track-id=" was skipped and
+    // the last one added won: VLC streamed the previous track (and the switch was refused).
+    libvlc_media_t *m = new_media();
+    if (m == nullptr) {
+        if (error) *error = "libVLC cannot open " + uri_;
+        return false;
+    }
     const std::string chain = ":sout=" + sout_chain();
     libvlc_media_add_option(m, chain.c_str());
     {
