@@ -261,6 +261,11 @@ Driven with `app/tools/tv-keys.sh` (real remote events), on H.264 + AAC/AC-3 MKV
 - Audio track switch: the wrong track was taken. VLC 3 streams every ES by default (`sout-all` is on),
   so the source took whichever audio stream came first. It now accepts only the ids it selected,
   and `:no-sout-all` stops VLC reading (and transcoding) the others. AAC → AC-3 5.1 switch verified.
+- Audio track switch back to a track played before was refused (75WOS625D, 2026-12-03: 1→2→3→4 fine,
+  4→1 "audio stream 4 offered, 1 wanted"). VLC 3's `libvlc_media_duplicate` shares the original's
+  input item, so every restart's `:audio-track-id=`, `:sout=`, `:sub-track-id=` and subtitle slaves
+  piled up on it; `libvlc_media_add_option` skips an option the item already has, so the last *new*
+  id won. Each restart now makes a new media from the URI (`VlcSource::new_media`).
 - Speed: the kit's controller needs the source to time-stretch audio, which VlcSource does not, so
   the TV decoder path plays at 1× only; the panel and bar say so. A tempo filter in the `#transcode`
   chain would lift this.
