@@ -176,7 +176,8 @@ std::string settings_json(const AppSettings &s) {
                           {"views", views}, {"bar_opacity", s.bar_opacity}, {"bar_margin", s.bar_margin},
                           {"bar_hide_s", s.bar_hide_s}, {"skip_buttons", s.skip_buttons},
                           {"clock", clock_json(s.clock)}, {"ui_clock", ui_clock_json(s.ui_clock)},
-                          {"root_usb_share", s.root_usb_share}, {"ui_language", s.ui_language}, {"theme", s.theme}}
+                          {"root_usb_share", s.root_usb_share}, {"replace_tv_player", s.replace_tv_player},
+                          {"ui_language", s.ui_language}, {"theme", s.theme}}
         .dump();
 }
 
@@ -211,6 +212,8 @@ AppSettings settings_from_json(const std::string &text) {
     s.clock = clock_from_json(j);
     s.ui_clock = ui_clock_from_json(j);
     if (auto it = j.find("root_usb_share"); it != j.end() && it->is_boolean()) s.root_usb_share = it->get<bool>();
+    if (auto it = j.find("replace_tv_player"); it != j.end() && it->is_boolean())
+        s.replace_tv_player = it->get<bool>();
     if (auto it = j.find("ui_language"); it != j.end() && it->is_string()) s.ui_language = it->get<std::string>();
     if (auto it = j.find("theme"); it != j.end() && it->is_string()) s.theme = it->get<std::string>();
     return s;
@@ -229,9 +232,13 @@ AppSettings read_settings(wnk::storage::KeyValueStore *store) { return read_sett
 
 void save_settings(wnk::storage::KeyValueStore *store, const AppSettings &s, wnk::async::WorkerPool &pool) {
     if (store == nullptr) return;
-    pool.submit([store, json = settings_json(s)](const wnk::async::CancellationToken &) {
-        if (store->put(kKey, json).status != wnk::storage::Status::Ok) WNK_LOGW("settings", "settings not stored");
-    });
+    pool.submit([store, s](const wnk::async::CancellationToken &) { store_settings(store, s); });
+}
+
+bool store_settings(wnk::storage::KeyValueStore *store, const AppSettings &s) {
+    if (store != nullptr && store->put(kKey, settings_json(s)).status == wnk::storage::Status::Ok) return true;
+    WNK_LOGW("settings", "settings not stored");
+    return false;
 }
 
 }  // namespace vplayer

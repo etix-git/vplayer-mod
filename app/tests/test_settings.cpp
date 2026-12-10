@@ -242,6 +242,15 @@ TEST("settings_json_root_usb_share") {
     CHECK(!settings_from_json("{\"root_usb_share\":\"yes\"}").root_usb_share);  // not a boolean
 }
 
+TEST("settings_json_replace_tv_player") {
+    CHECK(!AppSettings{}.replace_tv_player);                            // off by default
+    CHECK(!settings_from_json("{\"resume\":true}").replace_tv_player);  // saved before it existed
+    AppSettings s;
+    s.replace_tv_player = true;
+    CHECK(settings_from_json(settings_json(s)).replace_tv_player);
+    CHECK(!settings_from_json("{\"replace_tv_player\":1}").replace_tv_player);  // not a boolean
+}
+
 TEST("settings_json_ui_language") {
     CHECK(AppSettings{}.ui_language.empty());                        // the TV's by default
     CHECK(settings_from_json("{\"resume\":true}").ui_language.empty());  // saved before it existed

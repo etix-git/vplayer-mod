@@ -12,6 +12,7 @@
 #include "music_page.hpp"
 #include "network_page.hpp"
 #include "playlists_page.hpp"
+#include "default_player.hpp"
 #include "root_usb.hpp"
 #include "search.hpp"
 #include "thumbnails.hpp"
@@ -36,6 +37,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -46,6 +48,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -351,9 +354,17 @@ class App : public wnk::app::Delegate {
     void on_start(wnk::app::Context &ctx) override {
         vui::set_icon_dir(themed_icon_dir(ctx.launch().app_dir, ctx.launch().app_id));
         auto &ui = ctx.ui();
+        // Standing in for Media Player: Pylon's own settings, history and playlists (default_player.hpp).
+        pylon_store_ = vplayer::open_pylon_store(ctx.launch().app_id);
+        store_ = pylon_store_ ? pylon_store_.get() : ctx.store();
+        if (pylon_store_) {
+            WNK_LOGI(kCat, "key/value store: Pylon's own, under %s", ctx.launch().app_id.c_str());
+        } else if (ctx.launch().app_id != vplayer::kPylonId) {
+            WNK_LOGW(kCat, "key/value store: %s's own (Pylon's is not open to it)", ctx.launch().app_id.c_str());
+        }
         // The UI language, before any text is made: the one picked in Settings (one blocking read of
         // the stored settings; the rest of them are read again on a worker below), else the TV's.
-        const auto stored = vplayer::read_settings_checked(ctx.store());
+        const auto stored = vplayer::read_settings_checked(store_);
         vplayer::init_language(ctx.i18n().locale(), stored ? stored->ui_language : std::string());
         // The theme was set in main() from its copy in a file; the stored one wins from the next start
         // (a copy lost with /tmp, or never written). Not when the store could not be read.
@@ -365,6 +376,7 @@ class App : public wnk::app::Delegate {
         }
 
         services_.ctx = &ctx;
+        services_.store = store_;
         services_.history = &history_;
         services_.settings = &settings_;
         services_.update_settings = [this](const std::function<void(vplayer::AppSettings &)> &change) {
@@ -375,12 +387,12 @@ class App : public wnk::app::Delegate {
                 early_changes_.push_back(change);
                 return;
             }
-            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+            vplayer::save_settings(store_, settings_, services_.ctx->pool());
         };
         services_.my_playlists = &my_playlists_;
         services_.set_subtitles_account = [this](const vplayer::opensubs::Account &a) {
             use_subtitles_account(a);
-            auto *store = services_.ctx->store();
+            auto *store = store_;
             if (store == nullptr) return;
             services_.ctx->pool().submit([store, a](const wnk::async::CancellationToken &) {
                 wnk::storage::SecretStore secrets(*store, wnk::storage::luna_keymanager3(), kSecretsKey);
@@ -391,7 +403,7 @@ class App : public wnk::app::Delegate {
             });
         };
         services_.save_my_playlists = [this] {
-            auto *store = services_.ctx->store();
+            auto *store = store_;
             if (store == nullptr) return;
             services_.ctx->pool().submit([store, json = vplayer::my_playlists_json(my_playlists_)](const wnk::async::CancellationToken &) {
                 store->put("playlists.mine", json);
@@ -418,7 +430,7 @@ class App : public wnk::app::Delegate {
         apply_launch_params(ctx, ctx.launch().params_json);
 
         const std::string app_dir = ctx.launch().app_dir;
-        auto *store = ctx.store();
+        auto *store = store_;
         wnk::async::run_then_post<EngineResult>(
             ctx.pool(), ctx.dispatcher(), lifetime_.weak(), cancel_.token(),
             [app_dir, store](const wnk::async::CancellationToken &) {
@@ -449,7 +461,7 @@ class App : public wnk::app::Delegate {
             [this, &ctx](EngineResult r) {
                 engine_ = std::move(r.engine);
                 vlc_info_ = std::move(r.info);
-                history_.adopt(ctx.store(), std::move(r.history));
+                history_.adopt(store_, std::move(r.history));
                 my_playlists_ = std::move(r.my_playlists);
                 use_subtitles_account(r.subtitles_account);
                 settings_ = r.settings;
@@ -457,8 +469,9 @@ class App : public wnk::app::Delegate {
                 if (!early_changes_.empty()) {
                     for (const auto &c : early_changes_) c(settings_);
                     early_changes_.clear();
-                    vplayer::save_settings(ctx.store(), settings_, ctx.pool());
+                    vplayer::save_settings(store_, settings_, ctx.pool());
                 }
+                check_tv_player(ctx);
                 main_->apply_view_prefs(ctx.ui());
                 main_->set_clock(settings_);
                 history_.set_resume(settings_.resume);
@@ -496,6 +509,54 @@ class App : public wnk::app::Delegate {
 
     void on_relaunch(wnk::app::Context &ctx, const std::string &params_json) override {
         apply_launch_params(ctx, params_json);
+    }
+
+    // Settings → "Open Pylon instead of the TV's Media Player" (default_player.hpp), at start: the
+    // script's last output (from the switch, or from the TV's start).
+    void check_tv_player(wnk::app::Context &) {
+        if constexpr (!wnk::platform::kIsWebOS) return;
+        const std::string log = read_file(vplayer::kDefaultPlayerLog);
+        if (!log.empty()) WNK_LOGI(kCat, "default-player.sh, last run:\n%s", log.c_str());
+    }
+
+    // Runs the script as root in the background, the settings stored first: when SAM restarts, it
+    // closes Pylon (and the script opens it again). Still running after the script ended (it did not
+    // restart SAM): its error, if any, as a toast.
+    void run_tv_player_script(wnk::app::Context &ctx, bool on) {
+        const std::string command = vplayer::default_player_command(ctx.launch().app_dir, on);
+        if (command.empty()) {
+            WNK_LOGW(kCat, "TV player: not run, a quote in the app's folder %s", ctx.launch().app_dir.c_str());
+            return;
+        }
+        const bool restarts = on != vplayer::tv_player_replaced(read_file("/proc/1/mounts"));
+        if (restarts) {
+            ctx.ui().toast(on ? tr("Pylon restarts and then opens instead of the TV's Media Player")
+                              : tr("Pylon restarts and the TV's Media Player is back"),
+                           6000);
+        }
+        WNK_LOGI(kCat, "TV player: running %s", command.c_str());
+        wnk::async::run_then_post<std::string>(
+            ctx.pool(), ctx.dispatcher(), lifetime_.weak(), cancel_.token(),
+            [store = store_, s = settings_, command](const wnk::async::CancellationToken &cancel) {
+                vplayer::store_settings(store, s);
+                const vplayer::ExecResult r = vplayer::root_exec(command);
+                if (!r.ok) return "error: " + (r.err.empty() ? r.why : r.err);
+                for (int i = 0; i < 90 && !cancel.cancelled(); ++i) {  // up to 45 s: SAM takes up to 30
+                    const std::string log = read_file(vplayer::kDefaultPlayerLog);
+                    if (log.find("on:") != std::string::npos || log.find("off:") != std::string::npos ||
+                        log.find("error:") != std::string::npos)
+                        return log;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                }
+                return std::string();
+            },
+            [&ctx](std::string log) {
+                WNK_LOGI(kCat, "TV player: script output:\n%s", log.c_str());
+                const size_t e = log.find("error:");
+                if (e == std::string::npos) return;
+                const std::string reason = log.substr(e + 7, log.find('\n', e) - e - 7);
+                ctx.ui().toast(tr("Could not replace the TV's player: {reason}", {{"reason", reason}}), 8000);
+            });
     }
 
     // Settings → "Share USB drives with root": drives the TV did not share, on any screen.
@@ -751,7 +812,7 @@ class App : public wnk::app::Delegate {
         } else if (auto it = j.find("payload"); it != j.end()) {
             // {"payload": [{"fullPath": ..., "fileName": ..., "lastPlayPosition": ...}, ...]}: the TV's
             // own player's parameters (Lampa's "WebOS" player, the TV's DLNA renderer and USB manager),
-            // when Pylon stands in for it.
+            // when Pylon stands in for it (scripts/default-player.sh).
             auto q = vplayer::parse_payload_launch(params_json);
             if (q.queue.empty()) {
                 WNK_LOGI(kCat, "launch: the system player's payload holds nothing Pylon plays");
@@ -847,7 +908,7 @@ class App : public wnk::app::Delegate {
                 const std::string tag = i == 0 ? std::string() : vplayer::ui_languages()[static_cast<size_t>(i - 1)].tag;
                 if (tag == settings_.ui_language) return;
                 settings_.ui_language = tag;
-                vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+                vplayer::save_settings(store_, settings_, services_.ctx->pool());
                 WNK_LOGI(kCat, "ui language set to %s", tag.empty() ? "the TV's" : tag.c_str());
                 u.toast(tr("The new language shows the next time Pylon starts."));
             });
@@ -862,7 +923,7 @@ class App : public wnk::app::Delegate {
                 const std::string id = vui::palettes()[static_cast<size_t>(i)].id;
                 if (id == vui::find_palette(settings_.theme).id) return;
                 settings_.theme = id;
-                vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+                vplayer::save_settings(store_, settings_, services_.ctx->pool());
                 const auto &launch = services_.ctx->launch();
                 const bool copied = vui::write_theme_cache(theme_cache_dir(launch.app_dir, launch.app_id), id);
                 WNK_LOGI(kCat, "theme set to %s (%s)", id.c_str(), copied ? "copied for the next start" : "copy not written");
@@ -875,16 +936,16 @@ class App : public wnk::app::Delegate {
         body.add<wnk::ui::Choice>(tr("Decoder"), decoders, settings_.software_only ? 1 : 0, [this](Ui &, int i) {
             settings_.software_only = i == 1;
             decoder_ = settings_.software_only ? "software" : "auto";
-            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+            vplayer::save_settings(store_, settings_, services_.ctx->pool());
         });
         body.add<wnk::ui::Toggle>(tr("Continue where I stopped"), settings_.resume, [this](Ui &, bool on) {
             settings_.resume = on;
             history_.set_resume(on);
-            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+            vplayer::save_settings(store_, settings_, services_.ctx->pool());
         });
         body.add<wnk::ui::Toggle>(tr("Disc menus (DVD and Blu-ray images)"), settings_.disc_menus, [this](Ui &, bool on) {
             settings_.disc_menus = on;
-            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+            vplayer::save_settings(store_, settings_, services_.ctx->pool());
         });
         section(N_("SUBTITLES"));
         // Subtitle downloads: the viewer's own OpenSubtitles account and API key. How subtitles look
@@ -899,7 +960,7 @@ class App : public wnk::app::Delegate {
                                        std::vector<std::string>{tr("Automatic (as it is, or AC-3)"), tr("Always decoded (PCM)")},
                                        settings_.audio_pcm ? 1 : 0, [this](Ui &, int i) {
                                            settings_.audio_pcm = i == 1;
-                                           vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+                                           vplayer::save_settings(store_, settings_, services_.ctx->pool());
                                        });
         // Languages: the audio track, and whether (and which) subtitles start on.
         const auto &langs = vplayer::languages();
@@ -914,13 +975,13 @@ class App : public wnk::app::Delegate {
         }
         body.add<wnk::ui::Choice>(tr("Audio language"), audio_names, audio_at, [this](Ui &, int i) {
             settings_.audio_language = i == 0 ? std::string() : vplayer::languages()[static_cast<size_t>(i - 1)].code;
-            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+            vplayer::save_settings(store_, settings_, services_.ctx->pool());
         });
         body.add<wnk::ui::Choice>(tr("Subtitle language"), sub_names, sub_at, [this](Ui &, int i) {
             settings_.subtitle_language = i == 0   ? std::string()
                                           : i == 1 ? std::string("any")
                                                    : vplayer::languages()[static_cast<size_t>(i - 2)].code;
-            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+            vplayer::save_settings(store_, settings_, services_.ctx->pool());
         });
         section(N_("CLOCK"));
         // The clock on the main screen and in Search (not the player's: that is set in the player).
@@ -928,7 +989,7 @@ class App : public wnk::app::Delegate {
         auto clock_changed = [this](const std::function<void(vplayer::UiClock &)> &change) {
             change(settings_.ui_clock);
             main_->set_clock(settings_);
-            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+            vplayer::save_settings(store_, settings_, services_.ctx->pool());
         };
         const vplayer::UiClock &uc = settings_.ui_clock;
         body.add<wnk::ui::Choice>(tr("Clock"), std::vector<std::string>{tr("Off"), tr("White"), tr("Theme colour")}, uc.mode,
@@ -980,10 +1041,18 @@ class App : public wnk::app::Delegate {
         section(N_("ROOT"));
         body.add<wnk::ui::Toggle>(tr("Share USB drives with root"), settings_.root_usb_share, [this](Ui &, bool on) {
                 settings_.root_usb_share = on;
-                vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+                vplayer::save_settings(store_, settings_, services_.ctx->pool());
             })
             .set_description(tr("Rooted TV with Homebrew Channel: runs scripts/usb-mount.sh once when the TV does not "
                                 "share a USB drive with Pylon"));
+        body.add<wnk::ui::Toggle>(tr("Open Pylon instead of the TV's Media Player"), settings_.replace_tv_player,
+                                  [this](Ui &, bool on) {
+                                      settings_.replace_tv_player = on;
+                                      run_tv_player_script(*services_.ctx, on);
+                                  })
+            .set_description(tr("Rooted TV with Homebrew Channel: runs scripts/default-player.sh, so what the "
+                                "TV sends to its player (Lampa's \"WebOS\", casting, USB files) opens in Pylon, "
+                                "from every TV start on. Switching restarts Pylon"));
         d->add_button(tr("About Pylon"), [this](Ui &u) { show_about(u); });
         d->add_button(tr("Close"));
         ui.show_dialog(std::move(d));
@@ -1008,6 +1077,8 @@ class App : public wnk::app::Delegate {
 
     wnk::async::Lifetime lifetime_;
     wnk::async::CancellationSource cancel_;
+    std::unique_ptr<wnk::storage::KeyValueStore> pylon_store_;  // Pylon's own, under another ID
+    wnk::storage::KeyValueStore *store_ = nullptr;               // that one, else the kit's
     vplayer::Services services_;
     Navigator *nav_ = nullptr;
     MainScreen *main_ = nullptr;

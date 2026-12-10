@@ -131,7 +131,7 @@ void PlaylistsPage::load_saved() {
     if (saved_loaded_) return;
     saved_loaded_ = true;
     wnk::storage::Entry e;
-    auto *store = s_.ctx->store();
+    auto *store = s_.store;
     if (store != nullptr && store->get(kSavedKey, &e) == wnk::storage::Status::Ok) saved_ = saved_playlists_from_json(e.value);
 }
 
@@ -377,7 +377,7 @@ bool PlaylistsPage::on_action(Ui &ui, const input::ActionEvent &e) {
 }
 
 void PlaylistsPage::save_lists() {
-    auto *store = s_.ctx->store();
+    auto *store = s_.store;
     if (store == nullptr) return;
     s_.ctx->pool().submit([store, json = saved_playlists_json(saved_)](const wnk::async::CancellationToken &) {
         if (store->put(kSavedKey, json).status != wnk::storage::Status::Ok) WNK_LOGW(kCat, "lists not stored");

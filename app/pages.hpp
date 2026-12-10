@@ -31,6 +31,8 @@ enum class PlayOrigin : uint8_t { Ui, Launch };
 // What pages need from the app: the shell's services and the main screen's navigation.
 struct Services {
     wnk::app::Context *ctx = nullptr;
+    // The key/value store: Pylon's own, also under Media Player's ID (default_player.hpp); not ctx->store().
+    wnk::storage::KeyValueStore *store = nullptr;
     PlayHistory *history = nullptr;  // resume points, "Continue watching" (main thread)
     const AppSettings *settings = nullptr;
     // Changes the settings and stores them (main thread). The change may be kept and run again once

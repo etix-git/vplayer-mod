@@ -10,6 +10,8 @@
 //   ui_clock        the clock in the app's own screens, in a corner ("Clock" in Settings)
 //   root_usb_share  share USB drives the TV kept from the app, through Homebrew Channel's root
 //                   service ("Share USB drives with root" in Settings; root_usb.hpp)
+//   replace_tv_player  Pylon opens instead of the TV's Media Player ("Open Pylon instead of the TV's
+//                   Media Player" in Settings; default_player.hpp)
 //   ui_language     the UI language picked in Settings ("ru"); empty: the TV's (tr.hpp)
 //   theme           the colour theme picked in Settings ("midnight"); empty: the default (ui/palette.hpp).
 //                   Applied at the next start, from its copy in a file (read_theme_cache)
@@ -52,6 +54,7 @@ struct AppSettings {
     ClockLook clock;
     UiClock ui_clock;
     bool root_usb_share = false;  // run scripts/usb-mount.sh as root for unshared drives (root_usb.hpp)
+    bool replace_tv_player = false;  // scripts/default-player.sh on (default_player.hpp)
     std::string ui_language;  // the UI language picked in Settings ("ru"); empty: the TV's (tr.hpp)
     std::string theme;        // the colour theme's id ("midnight"); empty: the default (ui/palette.hpp)
 };
@@ -72,5 +75,7 @@ AppSettings read_settings(wnk::storage::KeyValueStore *store);
 // The same, but nothing when there is no store or reading failed (the defaults: none were stored).
 std::optional<AppSettings> read_settings_checked(wnk::storage::KeyValueStore *store);
 void save_settings(wnk::storage::KeyValueStore *store, const AppSettings &s, wnk::async::WorkerPool &pool);
+// The same, blocking (a worker): false when it was not stored.
+bool store_settings(wnk::storage::KeyValueStore *store, const AppSettings &s);
 
 }  // namespace vplayer

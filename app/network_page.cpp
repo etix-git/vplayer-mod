@@ -186,7 +186,7 @@ void NetworkPage::set_vlc(libvlc_instance_t *vlc) {
 void NetworkPage::on_shown(Ui &ui) {
     if (!places_loaded_) {
         places_loaded_ = true;
-        places_ = load_saved_places(s_.ctx->store());
+        places_ = load_saved_places(s_.store);
     }
     if (folder_.empty()) show_root(ui, false);
 }
@@ -449,7 +449,7 @@ void NetworkPage::remove_place(Ui &ui, bool server, const std::string &mrl, cons
 }
 
 void NetworkPage::save_places() {
-    auto *store = s_.ctx->store();
+    auto *store = s_.store;
     const SavedPlaces copy = places_;
     s_.ctx->pool().submit([store, copy](const wnk::async::CancellationToken &) {
         if (!save_saved_places(store, copy)) WNK_LOGW(kCat, "saved servers not stored");

@@ -19,6 +19,13 @@
 > - another app can start the player with a list: `{"play": url, "queue": [{"url": …, "title": …}, …],
 >   "group": "…"}` (Lampa's [Vplayer plugin](https://github.com/etix-git/lampa-plugins) passes a
 >   series' episodes on TorrServer), so previous/next work and the next episode plays on by itself
+> - on a rooted TV, Settings → ROOT → "Open Pylon instead of the TV's Media Player" runs the
+>   package's `scripts/default-player.sh` as root: the installed Pylon answers to Media
+>   Player's ID (a read-only overlay with only `appinfo.json` on top), and Homebrew Channel turns it
+>   on again at every TV start (an entry in its `init.d`).
+>   It then plays what the TV's player gets, `{"payload": [{"fullPath": …, "lastPlayPosition": …}]}`:
+>   Lampa's "WebOS" player, DLNA casting to the TV, the TV's USB files. Under that ID it keeps
+>   Pylon's own settings, history and playlists (the script lets the ID into Pylon's DB8 kind)
 > - USB drives the TV did not share with apps: named on Home and in Browse, and opened as root through
 >   the Homebrew Channel on a rooted TV ([docs/USB-DRIVES.md](docs/USB-DRIVES.md))
 >
