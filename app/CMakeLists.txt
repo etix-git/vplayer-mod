@@ -380,3 +380,9 @@ wnk_add_app_test(NAME e2e.vplayer.locale_ru TARGET vplayer PREFIX APP_VPLAYER
 # Host smoke test: the Video page scans for drives and reports, then Back twice at the root quits.
 wnk_add_app_test(NAME e2e.vplayer.starts_and_quits TARGET vplayer PREFIX APP_VPLAYER
         KEYS "wait@800,Escape,Escape" PASS "home ready")
+# Core dumps are off unless a launch asks for them ({"coreDump": true}, a crash to look into).
+wnk_add_app_test(NAME e2e.vplayer.core_dumps_off TARGET vplayer PREFIX APP_VPLAYER
+        KEYS "wait@800,Escape,Escape" PASS "core dumps: off[^~]*home ready" FAIL "core dumps: on")
+wnk_add_app_test(NAME e2e.vplayer.core_dumps_on TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"coreDump\":true}"
+        KEYS "wait@800,Escape,Escape" PASS "core dumps: on[^~]*home ready" FAIL "core dumps: on .failed")

@@ -44,6 +44,7 @@
 #include <dirent.h>
 #include <fstream>
 #include <sstream>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <memory>
 #include <optional>
@@ -60,6 +61,21 @@ namespace input = wnk::input;
 
 constexpr const char *kCat = "vplayer";
 constexpr uint32_t kDoubleBackMs = 1500;  // as the shell's
+
+// Core dumps: off unless a launch asks for them. The TV's core_pattern is "core": the file goes into
+// the process's folder, the app's own, where four crashes left 1.5 GB (sparse, 233 MB on the disk)
+// that reinstalling keeps; in place of the system player (scripts/default-player.sh) that folder is
+// read-only. Only the soft limit changes: {"coreDump": true} can raise it again without root.
+bool core_dumps_on = true;  // as the launcher left the limit, until main() lowers it
+
+bool set_core_dumps(bool on) {
+    rlimit rl{};
+    if (getrlimit(RLIMIT_CORE, &rl) != 0) return false;
+    rl.rlim_cur = on ? rl.rlim_max : 0;
+    if (setrlimit(RLIMIT_CORE, &rl) != 0) return false;
+    core_dumps_on = on;
+    return true;
+}
 
 // A writable folder of the app's own (`name` under its state folder; /tmp when that is not writable),
 // created; empty when none is. `app_dir` and `app_id`: the launch's.
@@ -369,6 +385,7 @@ class App : public wnk::app::Delegate {
         // The theme was set in main() from its copy in a file; the stored one wins from the next start
         // (a copy lost with /tmp, or never written). Not when the store could not be read.
         WNK_LOGI(kCat, "theme %s", vui::palette().id);
+        WNK_LOGI(kCat, "core dumps: %s", core_dumps_on ? "on" : "off");  // main() set them; launch parameters may change it
         if (stored && vui::find_palette(stored->theme).id != std::string(vui::palette().id)) {
             const std::string id = vui::find_palette(stored->theme).id;
             const bool ok = vui::write_theme_cache(theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id), id);
@@ -764,6 +781,15 @@ class App : public wnk::app::Delegate {
             for (const auto &o : *it)
                 if (o.is_string()) vlc_options_.push_back(o.get<std::string>());
         }
+        // {"coreDump": true}: core dumps for this run, a crash to look into (else off, as main() set).
+        {
+            const auto it = j.find("coreDump");
+            const bool want = it != j.end() && it->is_boolean() && it->get<bool>();
+            if (want != core_dumps_on) {
+                const bool done = set_core_dumps(want);
+                WNK_LOGI(kCat, "core dumps: %s%s", want ? "on" : "off", done ? "" : " (failed)");
+            }
+        }
         // {"vlcDebug": ["dvdnav", "main"]}: those VLC modules' debug messages into the event log.
         if (auto it = j.find("vlcDebug"); it != j.end() && it->is_array()) {
             std::vector<std::string> modules;
@@ -1106,6 +1132,7 @@ class App : public wnk::app::Delegate {
 }  // namespace
 
 int main(int argc, char **argv) {
+    set_core_dumps(false);  // before anything can crash
     wnk::app::AppConfig config;
     config.fallback_app_id = "com.sostk.vplayer";  // used when $APPID is unset (host runs)
     config.title = "Pylon";

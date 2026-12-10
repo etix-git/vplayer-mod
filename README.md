@@ -27,6 +27,8 @@
 >   Lampa's "WebOS" player, DLNA casting to the TV, the TV's USB files. Under that ID it keeps
 >   Pylon's own settings, history and playlists (the script lets the ID into Pylon's DB8 kind), and
 >   "Share USB drives with root" works there too
+> - core dumps are off (a crash left hundreds of MB in the app's folder); `{"coreDump": true}`
+>   turns them on for one run
 > - USB drives the TV did not share with apps: named on Home and in Browse, and opened as root through
 >   the Homebrew Channel on a rooted TV ([docs/USB-DRIVES.md](docs/USB-DRIVES.md))
 >
