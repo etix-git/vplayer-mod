@@ -178,6 +178,11 @@ class PlayerScreen : public wnk::ui::Screen {
     // The queue's name under the title, instead of the folder's (launch parameter "group": the
     // series of a list another app gave, whose URLs have no folder worth showing).
     void set_group(std::string group) { group_ = std::move(group); }
+    // A subtitle file (a path or a URL) for the queue's file at `path`, added once that file plays
+    // (the system player's "subtitle": a DLNA controller's).
+    void add_subtitle_for(std::string path, std::string subtitle) {
+        given_subtitles_.emplace_back(std::move(path), std::move(subtitle));
+    }
 
  protected:
     void on_descendant_focused(wnk::ui::Ui &ui, View *child, View *focused) override;
@@ -202,6 +207,7 @@ class PlayerScreen : public wnk::ui::Screen {
     std::vector<wnk::platform::FileEntry> queue_;
     size_t index_;
     std::string group_;  // set_group()
+    std::vector<std::pair<std::string, std::string>> given_subtitles_;  // add_subtitle_for()
     std::unique_ptr<Playback> playback_;
     PlayerSettings settings_;
     wnk::app::WakeLock wake_;

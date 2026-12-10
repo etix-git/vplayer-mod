@@ -145,6 +145,11 @@ wnk_add_app_test(NAME e2e.vplayer.player_opens TARGET vplayer PREFIX APP_VPLAYER
 wnk_add_app_test(NAME e2e.vplayer.launch_queue TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/B.mkv\",\"queue\":[{\"url\":\"/nonexistent/A.mkv\",\"title\":\"A\"},{\"url\":\"/nonexistent/B.mkv\",\"title\":\"B\"}],\"group\":\"Show\",\"onClose\":\"back\"}"
         KEYS "wait@1500,Escape,wait@300,Escape,wait@300,Escape,Escape" PASS "open 2/2: ")
+# The TV's own player's parameters ({"payload": [...]}, Lampa's "WebOS" player, the TV's DLNA
+# renderer): the files in it as the queue, "startIndex" the one that plays.
+wnk_add_app_test(NAME e2e.vplayer.launch_payload TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"startIndex\":1,\"payload\":[{\"fullPath\":\"/nonexistent/A.mkv\",\"mediaType\":\"VIDEO\"},{\"fullPath\":\"/nonexistent/B.mkv\",\"fileName\":\"B.mkv\",\"mediaType\":\"VIDEO\",\"lastPlayPosition\":-1}],\"onClose\":\"back\"}"
+        KEYS "wait@1500,Escape,wait@300,Escape,wait@300,Escape,Escape" PASS "payload, 2 files[^~]*open 2/2: ")
 # A player started by launch parameters (another app, as Lampa's plugin does): Back (the second: the
 # first hides the controls) quits the app, after the playback is released and the history stored.
 wnk_add_app_test(NAME e2e.vplayer.launch_back_quits TARGET vplayer PREFIX APP_VPLAYER

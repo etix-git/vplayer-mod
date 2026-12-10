@@ -251,6 +251,56 @@ LaunchQueue parse_launch_queue(const std::string &params_json) {
     return out;
 }
 
+LaunchQueue parse_payload_launch(const std::string &params_json) {
+    LaunchQueue out;
+    const auto j = nlohmann::json::parse(params_json, nullptr, false);
+    if (!j.is_object()) return out;
+    const auto payload = j.find("payload");
+    if (payload == j.end() || !payload->is_array()) return out;
+    size_t start = 0;
+    for (const char *key : {"startIndex", "index"}) {
+        if (auto it = j.find(key); it != j.end() && it->is_number_integer() && it->get<int64_t>() > 0) {
+            start = static_cast<size_t>(it->get<int64_t>());
+            break;
+        }
+    }
+    auto text = [](const nlohmann::json &o, const char *key) {
+        const auto it = o.find(key);
+        return it != o.end() && it->is_string() ? it->get<std::string>() : std::string();
+    };
+    bool have_start = false;
+    for (size_t i = 0; i < payload->size(); ++i) {
+        const auto &x = (*payload)[i];
+        if (!x.is_object()) continue;
+        std::string path = text(x, "fullPath");
+        if (path.empty()) continue;
+        std::string type = text(x, "mediaType");
+        for (char &c : type) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        if (type == "PHOTO" || type == "IMAGE") continue;  // Pylon shows no pictures
+        if (path.rfind("file://", 0) == 0) path = percent_decode(path.substr(7));
+        wnk::platform::FileEntry e;
+        e.path = path;
+        // "fileName": Lampa's is the file's path in the torrent ("Show.S01/Show.S01E03.mkv").
+        std::string name = text(x, "fileName");
+        name = name.substr(name.find_last_of('/') == std::string::npos ? 0 : name.find_last_of('/') + 1);
+        e.name = name.empty() ? location_name(path) : name;
+        if (type == "AUDIO" || type == "MUSIC") e.kind = wnk::platform::FileKind::Audio;
+        else if (type == "VIDEO") e.kind = wnk::platform::FileKind::Video;
+        else e.kind = wnk::platform::file_kind(e.name);
+        // The one to start: "startIndex"'s, else the first playable after it.
+        if (!have_start && i >= start) {
+            have_start = true;
+            out.index = out.queue.size();
+            if (auto it = x.find("lastPlayPosition"); it != x.end() && it->is_number() && it->get<double>() > 0)
+                out.at_ms = static_cast<int64_t>(it->get<double>() * 1000);
+        }
+        if (std::string sub = text(x, "subtitle"); !sub.empty()) out.subtitles.emplace_back(e.path, std::move(sub));
+        out.queue.push_back(std::move(e));
+    }
+    if (!have_start) out.index = 0;  // "startIndex" past what plays: the first
+    return out;
+}
+
 // ---- saved places ----
 
 std::string saved_places_json(const SavedPlaces &places) {

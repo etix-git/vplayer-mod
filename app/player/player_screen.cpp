@@ -1497,6 +1497,11 @@ void PlayerScreen::apply_session() {
     // What carries over from the previous file, once this one plays (track lists exist by then).
     applied_ = true;
     if (!queue_.empty()) find_sidecars(queue_[index_].path);  // playing: any sign-in has happened
+    for (const auto &[path, sub] : given_subtitles_) {
+        if (queue_.empty() || path != queue_[index_].path) continue;
+        const bool ok = playback_->add_subtitle_file(sub);
+        WNK_LOGI(kCat, "subtitle file given with it: %s%s", loggable(sub).c_str(), ok ? "" : " (not added)");
+    }
     apply_speed();
     playback_->apply_audio_effects(settings_.effects());  // live parts (the rest came with the open)
     if (settings_.deinterlace > 0) playback_->set_deinterlace(kDeinterlace[settings_.deinterlace]);
@@ -2103,6 +2108,13 @@ void PlayerScreen::update(Ui &ui, float dt) {
     // Something on screen: a frame drawn by the app, or (video plane) the TV playing.
     const bool shown = playback_->video_plane() ? state == PlayState::Playing || state == PlayState::Paused
                                                 : video_->has_frame();
+    // A start point past the end (a caller's position in other units than ours): from the start.
+    if (start_at_ms_ >= 0 && shown && playback_->length_ms() > 0 && start_at_ms_ >= playback_->length_ms()) {
+        WNK_LOGI(kCat, "start point past the end (%lld ms of %lld): ignored", static_cast<long long>(start_at_ms_),
+                 static_cast<long long>(playback_->length_ms()));
+        resume_note_ = false;
+        start_at_ms_ = -1;
+    }
     if (start_at_ms_ >= 0 && shown && playback_->seekable()) {
         WNK_LOGI(kCat, "starting at %lld ms", static_cast<long long>(start_at_ms_));
         playback_->seek_ms(start_at_ms_);

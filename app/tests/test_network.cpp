@@ -115,6 +115,61 @@ TEST("launch_queue") {
     CHECK(parse_launch_queue("").queue.empty());
 }
 
+TEST("payload_launch") {
+    using FK = wnk::platform::FileKind;
+    // Lampa's "WebOS" player, word for word (runWebOSPlayer in src/interaction/player.js).
+    const std::string url = "http://10.0.0.5:8090/stream/Show.S01E03.mkv?link=abc&index=3&play";
+    auto q = parse_payload_launch(R"({"payload":[{"fullPath":")" + url + R"(","artist":"","subtitle":"",)"
+                                  R"("dlnaInfo":{"flagVal":4096,"cleartextSize":"-1","contentLength":"-1","opVal":1,)"
+                                  R"("protocolInfo":"http-get:*:video/x-matroska:DLNA.ORG_OP=01","duration":0},)"
+                                  R"("mediaType":"VIDEO","thumbnail":"","deviceType":"DMR","album":"",)"
+                                  R"("fileName":"Show.S01/Show.S01E03.mkv","lastPlayPosition":754.6}]})");
+    REQUIRE(q.queue.size() == 1);
+    CHECK_EQ(q.index, size_t{0});
+    CHECK_EQ(q.queue[0].path, url);
+    CHECK_EQ(q.queue[0].name, std::string("Show.S01E03.mkv"));  // the path's last part
+    CHECK(q.queue[0].kind == FK::Video);
+    CHECK_EQ(q.at_ms, int64_t{754600});  // seconds, as Lampa sends them
+    CHECK(q.subtitles.empty());
+    // No position (Lampa's -1); no fileName: the URL's name.
+    q = parse_payload_launch(R"({"payload":[{"fullPath":")" + url + R"(","lastPlayPosition":-1}]})");
+    REQUIRE(q.queue.size() == 1);
+    CHECK_EQ(q.at_ms, int64_t{-1});
+    CHECK_EQ(q.queue[0].name, std::string("Show.S01E03.mkv"));
+    // A local file as a file:// URL.
+    q = parse_payload_launch(R"({"payload":[{"fullPath":"file:///tmp/usb/sda/sda1/A%20B.mkv"}]})");
+    REQUIRE(q.queue.size() == 1);
+    CHECK_EQ(q.queue[0].path, std::string("/tmp/usb/sda/sda1/A B.mkv"));
+    CHECK_EQ(q.queue[0].name, std::string("A B.mkv"));
+    // A list: pictures left out, "startIndex" over the payload, its position, audio, a subtitle.
+    q = parse_payload_launch(R"({"startIndex":2,"payload":[)"
+                             R"({"fullPath":"/u/a.mkv","mediaType":"VIDEO"},)"
+                             R"({"fullPath":"/u/p.jpg","mediaType":"PHOTO"},)"
+                             R"({"fullPath":"/u/b.mkv","mediaType":"video","lastPlayPosition":30,"subtitle":"http://x/b.srt"},)"
+                             R"({"fullPath":"/u/c.flac","mediaType":"AUDIO"},)"
+                             R"({"fileName":"no path"},7]})");
+    REQUIRE(q.queue.size() == 3);
+    CHECK_EQ(q.index, size_t{1});  // b.mkv: third in the payload, second of what plays
+    CHECK_EQ(q.at_ms, int64_t{30000});
+    CHECK(q.queue[2].kind == FK::Audio);
+    REQUIRE(q.subtitles.size() == 1);
+    CHECK_EQ(q.subtitles[0].first, std::string("/u/b.mkv"));
+    CHECK_EQ(q.subtitles[0].second, std::string("http://x/b.srt"));
+    // "startIndex" at a picture: the next file that plays; past the end: the first.
+    q = parse_payload_launch(R"({"startIndex":1,"payload":[{"fullPath":"/u/a.mkv"},{"fullPath":"/u/p.jpg","mediaType":"PHOTO"},)"
+                             R"({"fullPath":"/u/b.mkv"}]})");
+    CHECK_EQ(q.index, size_t{1});
+    q = parse_payload_launch(R"({"index":9,"payload":[{"fullPath":"/u/a.mkv","lastPlayPosition":5},{"fullPath":"/u/b.mkv"}]})");
+    CHECK_EQ(q.index, size_t{0});
+    CHECK_EQ(q.at_ms, int64_t{-1});
+    // Nothing that plays: empty.
+    CHECK(parse_payload_launch(R"({"payload":[{"fullPath":"/u/p.jpg","mediaType":"PHOTO"}]})").queue.empty());
+    CHECK(parse_payload_launch(R"({"payload":[{"fileName":"x"}]})").queue.empty());
+    CHECK(parse_payload_launch(R"({"payload":"x"})").queue.empty());
+    CHECK(parse_payload_launch(R"({"play":"/u/a.mkv"})").queue.empty());
+    CHECK(parse_payload_launch("not json").queue.empty());
+}
+
 TEST("saved_places") {
     SavedPlaces p;
     p.servers.push_back({"NAS", "smb://nas/films/", K::Server, {}});

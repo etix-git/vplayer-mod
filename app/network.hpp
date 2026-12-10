@@ -23,8 +23,10 @@
 #include "wnk/platform/files.hpp"
 #include "wnk/storage/kv.hpp"
 
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct libvlc_instance_t;
@@ -102,6 +104,9 @@ struct LaunchQueue {
     std::vector<wnk::platform::FileEntry> queue;  // empty: no usable list, "play" plays alone
     size_t index = 0;                             // where "play" is in it
     std::string group;                            // the caller's name for the list ("group")
+    int64_t at_ms = -1;                           // where to start queue[index], -1: its resume point
+    // External subtitle files the caller gave: (an entry's path, the subtitle file's path or URL).
+    std::vector<std::pair<std::string, std::string>> subtitles;
 };
 // The list of a {"play": url, "queue": [{"url": ..., "title": ...} or url, ...], "index": n,
 // "group": "..."} launch (Lampa's plugin: a series' episodes on TorrServer). Each entry is named by
@@ -109,6 +114,14 @@ struct LaunchQueue {
 // else the first entry that is. `queue` stays empty when the list is missing or malformed, or does
 // not hold "play": the caller plays "play" alone, as before.
 LaunchQueue parse_launch_queue(const std::string &params_json);
+// The launch parameters of the TV's own player, as Lampa's "WebOS" player, the TV's DLNA renderer
+// (dmr) and its USB manager (asm) send them to com.webos.app.mediadiscovery/photovideo:
+// {"payload": [{"fullPath": url or path, "fileName": ..., "mediaType": "VIDEO"|"AUDIO"|"PHOTO",
+// "lastPlayPosition": seconds or -1, "subtitle": url or "", ...}], "startIndex": n}. The files in
+// it as the queue (pictures left out: Pylon shows none), named by "fileName"'s last part, else by
+// their own; "startIndex" (or "index") the one to start, its "lastPlayPosition" (seconds, as Lampa
+// sends it) the start point. `queue` stays empty without a payload or anything playable in it.
+LaunchQueue parse_payload_launch(const std::string &params_json);
 
 // ---- saved servers and addresses ----
 

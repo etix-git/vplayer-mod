@@ -601,10 +601,11 @@ class App : public wnk::app::Delegate {
         open_player(ui, std::move(l.queue), l.index, vplayer::PlayOrigin::Launch, l.group);
     }
 
-    // A {"play": ...} launch. Another app started it (Lampa's plugin): leaving the player quits
-    // Pylon, back to that app, unless {"onClose": "back"} asks to stay in Pylon (tests, callers that
-    // want that). Before the engine is up, a black screen instead of the home screen; Back on it: back
-    // to the app that started Pylon (or, with "onClose": "back", to the home screen), without the file.
+    // A launch that plays something ("play", "payload"). Another app started it (Lampa's plugin, the
+    // TV's own callers): leaving the player quits Pylon, back to that app, unless {"onClose":
+    // "back"} asks to stay in Pylon (tests, callers that want that). Before the engine is up, a
+    // black screen instead of the home screen; Back on it: back to the app that started Pylon (or,
+    // with "onClose": "back", to the home screen), without the file.
     void start_launch(wnk::app::Context &ctx, const nlohmann::json &j, LaunchPlay l) {
         launch_exit_ = true;
         if (auto oc = j.find("onClose"); oc != j.end() && oc->is_string()) launch_exit_ = oc->get<std::string>() != "back";
@@ -650,6 +651,8 @@ class App : public wnk::app::Delegate {
             });
         }
         if (!group.empty()) player->set_group(group);
+        for (const auto &[path, sub] : pending_subtitles_) player->add_subtitle_for(path, sub);
+        pending_subtitles_.clear();
         if (pending_panel_ >= 0) player->open_panel_when_playing(pending_panel_);
         if (pending_at_ms_ >= 0) player->start_at(pending_at_ms_);
         pending_panel_ = -1;
@@ -689,6 +692,9 @@ class App : public wnk::app::Delegate {
     // Launch parameters (SAM's JSON): {"browse": "/tmp/usb/sda/sda1/Movies"} opens Browse there.
     void apply_launch_params(wnk::app::Context &ctx, const std::string &params_json) {
         if (params_json.empty()) return;
+        // As they came (the logger masks query values): what other apps send, the system player's
+        // callers (dmr, asm) among them.
+        WNK_LOGI(kCat, "launch parameters: %s%s", params_json.substr(0, 1500).c_str(), params_json.size() > 1500 ? "…" : "");
         const auto j = nlohmann::json::parse(params_json, nullptr, false);
         if (!j.is_object()) return;
         // {"vlcOptions": [":no-audio", ...]}: per-media libVLC options for the next plays (debugging).
@@ -742,6 +748,19 @@ class App : public wnk::app::Delegate {
             if (auto q = vplayer::parse_launch_queue(params_json); !q.queue.empty())
                 l = {std::move(q.queue), q.index, std::move(q.group)};
             start_launch(ctx, j, std::move(l));
+        } else if (auto it = j.find("payload"); it != j.end()) {
+            // {"payload": [{"fullPath": ..., "fileName": ..., "lastPlayPosition": ...}, ...]}: the TV's
+            // own player's parameters (Lampa's "WebOS" player, the TV's DLNA renderer and USB manager),
+            // when Pylon stands in for it.
+            auto q = vplayer::parse_payload_launch(params_json);
+            if (q.queue.empty()) {
+                WNK_LOGI(kCat, "launch: the system player's payload holds nothing Pylon plays");
+            } else {
+                WNK_LOGI(kCat, "launch: the system player's payload, %zu files", q.queue.size());
+                if (pending_at_ms_ < 0 && q.at_ms > 0) pending_at_ms_ = q.at_ms;
+                pending_subtitles_ = std::move(q.subtitles);
+                start_launch(ctx, j, LaunchPlay{std::move(q.queue), q.index, {}});
+            }
         }
         if (auto it = j.find("browse"); it != j.end() && it->is_string()) {
             WNK_LOGI(kCat, "launch: browse %s", it->get<std::string>().c_str());
@@ -1010,6 +1029,7 @@ class App : public wnk::app::Delegate {
     bool hw_available_ = false;
     std::string decoder_ = "auto";
     int64_t pending_at_ms_ = -1;
+    std::vector<std::pair<std::string, std::string>> pending_subtitles_;  // (file, subtitle file) from a launch
 };
 
 }  // namespace
