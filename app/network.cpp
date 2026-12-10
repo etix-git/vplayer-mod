@@ -203,6 +203,54 @@ wnk::platform::FileEntry to_file_entry(const NetEntry &e) {
     return f;
 }
 
+std::string location_name(const std::string &location) {
+    if (location.find("://") != std::string::npos) return mrl_display_name(location);
+    return location.substr(location.rfind('/') + 1);
+}
+
+// ---- launch parameters ----
+
+LaunchQueue parse_launch_queue(const std::string &params_json) {
+    LaunchQueue out;
+    const auto j = nlohmann::json::parse(params_json, nullptr, false);
+    if (!j.is_object()) return out;
+    if (auto it = j.find("group"); it != j.end() && it->is_string()) out.group = it->get<std::string>();
+    const auto play = j.find("play");
+    const auto list = j.find("queue");
+    if (play == j.end() || !play->is_string() || list == j.end() || !list->is_array()) return out;
+    const std::string current = play->get<std::string>();
+    std::vector<wnk::platform::FileEntry> queue;
+    for (const auto &x : *list) {
+        std::string url, title;
+        if (x.is_string()) {
+            url = x.get<std::string>();
+        } else if (x.is_object()) {
+            if (auto u = x.find("url"); u != x.end() && u->is_string()) url = u->get<std::string>();
+            if (auto t = x.find("title"); t != x.end() && t->is_string()) title = t->get<std::string>();
+        }
+        if (url.empty()) continue;
+        wnk::platform::FileEntry e;
+        e.path = url;
+        const std::string file = location_name(url);
+        e.name = title.empty() ? file : title;
+        // By the file name, not the URL: a query ("?link=...&play") hides the extension.
+        e.kind = wnk::platform::file_kind(file);
+        queue.push_back(std::move(e));
+    }
+    size_t index = queue.size();
+    if (auto it = j.find("index"); it != j.end() && it->is_number_integer()) {
+        const auto n = it->get<int64_t>();
+        if (n >= 0 && static_cast<uint64_t>(n) < queue.size() && queue[static_cast<size_t>(n)].path == current)
+            index = static_cast<size_t>(n);
+    }
+    for (size_t i = 0; index == queue.size() && i < queue.size(); ++i)
+        if (queue[i].path == current) index = i;
+    if (index == queue.size()) return out;  // "play" is not in the list
+    out.queue = std::move(queue);
+    out.index = index;
+    return out;
+}
+
 // ---- saved places ----
 
 std::string saved_places_json(const SavedPlaces &places) {

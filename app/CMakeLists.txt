@@ -140,6 +140,11 @@ wnk_add_webos_package(
 wnk_add_app_test(NAME e2e.vplayer.player_opens TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"onClose\":\"back\"}"
         KEYS "wait@1500,Escape,wait@300,Escape,wait@300,Escape,Escape" PASS "first frame shown")
+# A launch with a list ("queue", as Lampa's plugin gives a series' episodes): the player opens on
+# "play" in it, the list its queue (previous/next, the next one played on).
+wnk_add_app_test(NAME e2e.vplayer.launch_queue TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/B.mkv\",\"queue\":[{\"url\":\"/nonexistent/A.mkv\",\"title\":\"A\"},{\"url\":\"/nonexistent/B.mkv\",\"title\":\"B\"}],\"group\":\"Show\",\"onClose\":\"back\"}"
+        KEYS "wait@1500,Escape,wait@300,Escape,wait@300,Escape,Escape" PASS "open 2/2: ")
 # A player started by launch parameters (another app, as Lampa's plugin does): Back (the second: the
 # first hides the controls) quits the app, after the playback is released and the history stored.
 wnk_add_app_test(NAME e2e.vplayer.launch_back_quits TARGET vplayer PREFIX APP_VPLAYER

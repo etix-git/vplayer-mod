@@ -482,9 +482,9 @@ class App : public wnk::app::Delegate {
                          r.hw_available ? "" : (", " + r.hw_why).c_str(), r.hw.dolby_vision ? "yes" : "no",
                          r.hw.atmos ? "yes" : "no");
                 if (pending_play_) {  // a {"play": ...} launch waited for the engine
-                    auto e = *pending_play_;
+                    auto l = std::move(*pending_play_);
                     pending_play_.reset();
-                    play(ctx.ui(), e, vplayer::PlayOrigin::Launch);
+                    play_launch(ctx.ui(), std::move(l));
                 }
                 if (main_->covered()) {  // no player came after all: the home screen, with play()'s toast
                     main_->uncover(ctx.ui(), false);
@@ -582,8 +582,50 @@ class App : public wnk::app::Delegate {
         open_player(ui, std::move(queue), index, origin);
     }
 
+    // What a {"play": ...} launch opens: the file, or the caller's list with the file at `index`.
+    struct LaunchPlay {
+        std::vector<wnk::platform::FileEntry> queue;  // never empty
+        size_t index = 0;
+        std::string group;  // the list's name ("group"), under the title
+    };
+
+    // A {"play": ...} launch: the caller's list as the queue (its "group" under the title), else the
+    // file with its folder, as play() does.
+    void play_launch(Ui &ui, LaunchPlay l) {
+        if (l.queue.size() < 2) {
+            play(ui, l.queue.front(), vplayer::PlayOrigin::Launch);
+            return;
+        }
+        WNK_LOGI(kCat, "play: %s (%zu of a list of %zu)", vplayer::loggable(l.queue[l.index].path).c_str(), l.index + 1,
+                 l.queue.size());
+        open_player(ui, std::move(l.queue), l.index, vplayer::PlayOrigin::Launch, l.group);
+    }
+
+    // A {"play": ...} launch. Another app started it (Lampa's plugin): leaving the player quits
+    // Pylon, back to that app, unless {"onClose": "back"} asks to stay in Pylon (tests, callers that
+    // want that). Before the engine is up, a black screen instead of the home screen; Back on it: back
+    // to the app that started Pylon (or, with "onClose": "back", to the home screen), without the file.
+    void start_launch(wnk::app::Context &ctx, const nlohmann::json &j, LaunchPlay l) {
+        launch_exit_ = true;
+        if (auto oc = j.find("onClose"); oc != j.end() && oc->is_string()) launch_exit_ = oc->get<std::string>() != "back";
+        if (vlc_info_) {
+            play_launch(ctx.ui(), std::move(l));  // the engine is up (a relaunch)
+            return;
+        }
+        pending_play_ = std::move(l);  // played when the engine reports
+        main_->cover(ctx.ui(), [this, &ctx](Ui &ui) {
+            pending_play_.reset();
+            if (launch_exit_) {
+                WNK_LOGI(kCat, "Back before the player opened: quitting");
+                ctx.quit("Back before the player opened");
+            } else {
+                main_->uncover(ui, false);
+            }
+        });
+    }
+
     void open_player(Ui &ui, std::vector<wnk::platform::FileEntry> queue, size_t index,
-                     vplayer::PlayOrigin origin = vplayer::PlayOrigin::Ui) {
+                     vplayer::PlayOrigin origin = vplayer::PlayOrigin::Ui, const std::string &group = {}) {
         if (queue.empty()) return;
         if (!engine_ && !vlc_info_) {
             ui.toast(tr("The player is still starting. Try again in a moment."));
@@ -607,6 +649,7 @@ class App : public wnk::app::Delegate {
                 quit_after_player(std::move(release), notice);
             });
         }
+        if (!group.empty()) player->set_group(group);
         if (pending_panel_ >= 0) player->open_panel_when_playing(pending_panel_);
         if (pending_at_ms_ >= 0) player->start_at(pending_at_ms_);
         pending_panel_ = -1;
@@ -682,36 +725,23 @@ class App : public wnk::app::Delegate {
                 if (t == tabs[i]) pending_panel_ = i;
         }
         if (auto it = j.find("play"); it != j.end() && it->is_string()) {
-            // {"play": "/tmp/usb/sda/sda1/Film.mkv"}: straight into the player. Another app started
-            // it (Lampa's plugin): leaving the player quits Pylon, back to that app, unless
-            // {"onClose": "back"} asks to stay in Pylon (tests, callers that want that).
-            launch_exit_ = true;
-            if (auto oc = j.find("onClose"); oc != j.end() && oc->is_string()) launch_exit_ = oc->get<std::string>() != "back";
+            // {"play": "/tmp/usb/sda/sda1/Film.mkv"}: straight into the player.
             wnk::platform::FileEntry e;
             e.path = it->get<std::string>();
             // A URL's name: its last path segment, decoded, without the query (TorrServer's
             // "/stream/%D0%92...mkv?link=...&play"); a local path's file name as it is.
-            e.name = e.path.find("://") != std::string::npos ? vplayer::mrl_display_name(e.path)
-                                                              : e.path.substr(e.path.rfind('/') + 1);
+            e.name = vplayer::location_name(e.path);
             // {"title": "..."}: the caller's name for it (Lampa knows the film's), shown instead.
             if (auto t = j.find("title"); t != j.end() && t->is_string() && !t->get<std::string>().empty())
                 e.name = t->get<std::string>();
-            if (vlc_info_) {
-                play(ctx.ui(), e, vplayer::PlayOrigin::Launch);  // the engine is up (a relaunch)
-            } else {
-                pending_play_ = e;  // played when the engine reports
-                // Meanwhile a black screen, not the home screen. Back on it: back to the app that
-                // started Pylon (or, with "onClose": "back", to the home screen), without the file.
-                main_->cover(ctx.ui(), [this, &ctx](Ui &ui) {
-                    pending_play_.reset();
-                    if (launch_exit_) {
-                        WNK_LOGI(kCat, "Back before the player opened: quitting");
-                        ctx.quit("Back before the player opened");
-                    } else {
-                        main_->uncover(ui, false);
-                    }
-                });
-            }
+            // {"queue": [{"url": ..., "title": ...}, ...], "index": n, "group": "..."}: the caller's list
+            // with "play" in it (Lampa's plugin: a series' episodes on TorrServer) as the player's
+            // queue, for previous/next and playing the next one on. Without one, or when "play" is
+            // not in it, the file alone, as before.
+            LaunchPlay l{{e}, 0, {}};
+            if (auto q = vplayer::parse_launch_queue(params_json); !q.queue.empty())
+                l = {std::move(q.queue), q.index, std::move(q.group)};
+            start_launch(ctx, j, std::move(l));
         }
         if (auto it = j.find("browse"); it != j.end() && it->is_string()) {
             WNK_LOGI(kCat, "launch: browse %s", it->get<std::string>().c_str());
@@ -972,7 +1002,7 @@ class App : public wnk::app::Delegate {
     std::vector<std::function<void(vplayer::AppSettings &)>> early_changes_;  // made before they were read
     std::vector<vplayer::MyPlaylist> my_playlists_;
     std::optional<vplayer::VlcInfo> vlc_info_;
-    std::optional<wnk::platform::FileEntry> pending_play_;
+    std::optional<LaunchPlay> pending_play_;
     std::vector<std::string> vlc_options_;
     int pending_panel_ = -1;
     bool launch_exit_ = true;  // a player started by launch parameters quits the app when left

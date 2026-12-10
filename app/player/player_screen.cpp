@@ -1406,7 +1406,7 @@ void PlayerScreen::start(Ui &ui) {
         art_->set_url(cover.empty() ? ui::icon("music") : "file://" + cover);
     }
     const std::string folder = e.path.substr(0, e.path.rfind('/'));
-    std::string sub = folder.substr(folder.rfind('/') + 1);
+    std::string sub = group_.empty() ? folder.substr(folder.rfind('/') + 1) : group_;
     if (queue_.size() > 1)
         sub = tr("{folder} · {index} of {count}",
                  {{"folder", sub}, {"index", std::to_string(index_ + 1)}, {"count", std::to_string(queue_.size())}});
@@ -1732,6 +1732,10 @@ void PlayerScreen::go_to(Ui &ui, int delta) {
     stop_current();
     reopen_.reset();
     effects_wait_s_ = 0;  // the next file opens with the effects as they are
+    // Another file: its own resume point, not the one this file had yet to reach (the launch
+    // parameter "at", a resume point, when it failed or was skipped before its first frame).
+    start_at_ms_ = -1;
+    resume_note_ = false;
     index_ = static_cast<size_t>(target);
     software_ = false;
     start(ui);

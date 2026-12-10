@@ -92,6 +92,23 @@ void sort_net_entries(std::vector<NetEntry> *entries, SortMode mode);
 bool net_has_dates(const std::vector<NetEntry> &entries);
 // For the player: the entry as a FileEntry whose path is the MRL.
 wnk::platform::FileEntry to_file_entry(const NetEntry &e);
+// The file name of something to play: a URL's last path segment, decoded, without its query
+// (TorrServer's "/stream/Film.mkv?link=...&play" → "Film.mkv"); a local path's file name as it is.
+std::string location_name(const std::string &location);
+
+// ---- launch parameters ----
+
+struct LaunchQueue {
+    std::vector<wnk::platform::FileEntry> queue;  // empty: no usable list, "play" plays alone
+    size_t index = 0;                             // where "play" is in it
+    std::string group;                            // the caller's name for the list ("group")
+};
+// The list of a {"play": url, "queue": [{"url": ..., "title": ...} or url, ...], "index": n,
+// "group": "..."} launch (Lampa's plugin: a series' episodes on TorrServer). Each entry is named by
+// its "title", else by its file name. `index` is "play"'s place: "index" when that entry is "play",
+// else the first entry that is. `queue` stays empty when the list is missing or malformed, or does
+// not hold "play": the caller plays "play" alone, as before.
+LaunchQueue parse_launch_queue(const std::string &params_json);
 
 // ---- saved servers and addresses ----
 

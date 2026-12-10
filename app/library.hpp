@@ -78,7 +78,8 @@ bool has_dates(const std::vector<wnk::platform::FileEntry> &entries);
 // A date for people: "Today", "Yesterday", else "12 Mar 2026" (local time); empty for 0.
 std::string date_text(int64_t seconds, int64_t now_seconds);
 
-// The file name without its extension, for titles ("Film (2025)" for "Film (2025).mkv").
+// The file name without its extension, for titles ("Film (2025)" for "Film (2025).mkv"); a name
+// whose last dot starts no extension ("Mr. Robot") as it is.
 std::string display_name(const std::string &name);
 // A position for people: "4:05", "1:02:03".
 std::string clock_text(int64_t ms);

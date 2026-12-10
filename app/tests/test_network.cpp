@@ -61,6 +61,60 @@ TEST("kinds") {
     CHECK_EQ(f.path, std::string("smb://nas/Film.mkv"));
 }
 
+TEST("location_names") {
+    CHECK_EQ(location_name("http://10.0.0.5:8090/stream/Show.S01E02.mkv?link=abc&index=2&play"),
+             std::string("Show.S01E02.mkv"));
+    CHECK_EQ(location_name("/tmp/usb/sda/sda1/Film%20A.mkv"), std::string("Film%20A.mkv"));  // as it is
+    CHECK_EQ(location_name("Film.mkv"), std::string("Film.mkv"));
+}
+
+TEST("launch_queue") {
+    using FK = wnk::platform::FileKind;
+    const std::string a = "http://10.0.0.5:8090/stream/Show.S01E01.mkv?link=abc&index=1&play";
+    const std::string b = "http://10.0.0.5:8090/stream/Show.S01E02.mkv?link=abc&index=2&play";
+    const std::string c = "http://10.0.0.5:8090/stream/Show.S01E03.mkv?link=abc&index=3&play";
+    // Lampa's plugin: objects with titles, "index" at "play", the series' name.
+    auto q = parse_launch_queue(R"({"play":")" + b + R"(","index":1,"group":"Show","queue":[{"url":")" + a +
+                                R"(","title":"Pilot"},{"url":")" + b + R"(","title":"Mr. Second"},{"url":")" + c + R"("}]})");
+    REQUIRE(q.queue.size() == 3);
+    CHECK_EQ(q.index, size_t{1});
+    CHECK_EQ(q.group, std::string("Show"));
+    CHECK_EQ(q.queue[0].name, std::string("Pilot"));
+    CHECK_EQ(q.queue[1].path, b);
+    CHECK_EQ(q.queue[2].name, std::string("Show.S01E03.mkv"));  // no title: the file name
+    CHECK(q.queue[0].kind == FK::Video);                        // by the name, not the query
+    // Plain strings; no "index": found by "play".
+    q = parse_launch_queue(R"({"play":")" + c + R"(","queue":[")" + a + R"(",")" + b + R"(",")" + c + R"("]})");
+    REQUIRE(q.queue.size() == 3);
+    CHECK_EQ(q.index, size_t{2});
+    CHECK(q.group.empty());
+    // A wrong "index" (another entry, out of range, negative, not a number): found by "play".
+    q = parse_launch_queue(R"({"play":")" + b + R"(","index":0,"queue":[")" + a + R"(",")" + b + R"("]})");
+    CHECK_EQ(q.index, size_t{1});
+    q = parse_launch_queue(R"({"play":")" + b + R"(","index":7,"queue":[")" + a + R"(",")" + b + R"("]})");
+    CHECK_EQ(q.index, size_t{1});
+    q = parse_launch_queue(R"({"play":")" + b + R"(","index":-1,"queue":[")" + a + R"(",")" + b + R"("]})");
+    CHECK_EQ(q.index, size_t{1});
+    q = parse_launch_queue(R"({"play":")" + b + R"(","index":"0","queue":[")" + a + R"(",")" + b + R"("]})");
+    CHECK_EQ(q.index, size_t{1});
+    // Entries without a URL are left out; the index counts what is kept.
+    q = parse_launch_queue(R"({"play":")" + b + R"(","queue":[{"title":"x"},5,"",")" + a + R"(",{"url":")" + b + R"("}]})");
+    REQUIRE(q.queue.size() == 2);
+    CHECK_EQ(q.index, size_t{1});
+    // Audio by its extension.
+    q = parse_launch_queue(R"({"play":"http://x/a.flac","queue":["http://x/a.flac"]})");
+    REQUIRE(q.queue.size() == 1);
+    CHECK(q.queue[0].kind == FK::Audio);
+    // No usable list: empty, "play" plays alone.
+    CHECK(parse_launch_queue(R"({"play":")" + c + R"(","queue":[")" + a + R"(",")" + b + R"("]})").queue.empty());
+    CHECK(parse_launch_queue(R"({"play":")" + a + R"("})").queue.empty());
+    CHECK(parse_launch_queue(R"({"play":")" + a + R"(","queue":"x"})").queue.empty());
+    CHECK(parse_launch_queue(R"({"play":")" + a + R"(","queue":[]})").queue.empty());
+    CHECK(parse_launch_queue(R"({"queue":[")" + a + R"("]})").queue.empty());
+    CHECK(parse_launch_queue("not json").queue.empty());
+    CHECK(parse_launch_queue("").queue.empty());
+}
+
 TEST("saved_places") {
     SavedPlaces p;
     p.servers.push_back({"NAS", "smb://nas/films/", K::Server, {}});
