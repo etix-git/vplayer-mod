@@ -30,9 +30,22 @@ std::vector<wnk::platform::RemovableVolume> vols(const std::vector<std::string> 
 }  // namespace
 
 TEST("usb_mount_script_path") {
-    CHECK_EQ(usb_mount_script("com.sostk.vplayer"),
+    // The app's own folder, as standing in for Media Player (scripts/default-player.sh).
+    CHECK_EQ(usb_mount_script("/usr/palm/applications/com.webos.app.mediadiscovery", "com.webos.app.mediadiscovery"),
+             std::string("/usr/palm/applications/com.webos.app.mediadiscovery/scripts/usb-mount.sh"));
+    CHECK_EQ(usb_mount_script("/media/cryptofs/apps/usr/palm/applications/com.sostk.vplayer", "com.sostk.vplayer"),
+             std::string("/media/cryptofs/apps/usr/palm/applications/com.sostk.vplayer/scripts/usb-mount.sh"));
+    // No folder known: the Developer Mode one.
+    CHECK_EQ(usb_mount_script("", "com.sostk.vplayer"),
              std::string("/media/developer/apps/usr/palm/applications/com.sostk.vplayer/scripts/usb-mount.sh"));
-    CHECK_EQ(usb_mount_command("/a/b.sh"), std::string("/bin/sh '/a/b.sh'"));
+}
+
+TEST("usb_mount_jail_and_command") {
+    CHECK_EQ(usb_mount_jail("com.webos.app.mediadiscovery"), std::string("/var/palm/jail/com.webos.app.mediadiscovery"));
+    CHECK_EQ(usb_mount_command("/a/b.sh", "/var/palm/jail/x"), std::string("/bin/sh '/a/b.sh' '/var/palm/jail/x'"));
+    // A quote would break out of the root shell's quoting: no command.
+    CHECK(usb_mount_command("/a/it's/b.sh", "/var/palm/jail/x").empty());
+    CHECK(usb_mount_command("/a/b.sh", "/var/palm/jail/x'y").empty());
 }
 
 TEST("exec_payload_is_json") {

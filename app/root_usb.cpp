@@ -41,11 +41,18 @@ std::string string_field(const nlohmann::json &j, const char *key) {
 
 }  // namespace
 
-std::string usb_mount_script(const std::string &app_id) {
-    return "/media/developer/apps/usr/palm/applications/" + app_id + "/scripts/usb-mount.sh";
+std::string usb_mount_script(const std::string &app_dir, const std::string &app_id) {
+    const std::string dir =
+        app_dir.empty() ? "/media/developer/apps/usr/palm/applications/" + app_id : app_dir;
+    return dir + "/scripts/usb-mount.sh";
 }
 
-std::string usb_mount_command(const std::string &script) { return "/bin/sh '" + script + "'"; }
+std::string usb_mount_jail(const std::string &app_id) { return "/var/palm/jail/" + app_id; }
+
+std::string usb_mount_command(const std::string &script, const std::string &jail) {
+    if (script.find('\'') != std::string::npos || jail.find('\'') != std::string::npos) return {};
+    return "/bin/sh '" + script + "' '" + jail + "'";
+}
 
 std::string exec_payload(const std::string &command) { return nlohmann::json{{"command", command}}.dump(); }
 
@@ -96,7 +103,14 @@ void RootUsbShare::poll(wnk::app::Context &ctx, bool enabled, float dt) {
 
     std::string names;
     for (const auto &p : fresh) names += (names.empty() ? "" : ", ") + last_part(p);
-    const std::string command = usb_mount_command(usb_mount_script(ctx.launch().app_id));
+    const auto &launch = ctx.launch();
+    const std::string command =
+        usb_mount_command(usb_mount_script(launch.app_dir, launch.app_id), usb_mount_jail(launch.app_id));
+    if (command.empty()) {  // a quote in the app's folder or ID: not passed to a root shell
+        WNK_LOGW(kCat, "root USB share: %s not shared by the TV: skipped, a quote in the app's folder %s or ID %s",
+                 names.c_str(), launch.app_dir.c_str(), launch.app_id.c_str());
+        return;
+    }
     WNK_LOGI(kCat, "root USB share: %s not shared by the TV: running %s", names.c_str(), command.c_str());
     busy_ = true;
     const bool queued = wnk::async::run_then_post<ExecResult>(

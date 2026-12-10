@@ -25,7 +25,8 @@
 >   on again at every TV start (an entry in its `init.d`).
 >   It then plays what the TV's player gets, `{"payload": [{"fullPath": …, "lastPlayPosition": …}]}`:
 >   Lampa's "WebOS" player, DLNA casting to the TV, the TV's USB files. Under that ID it keeps
->   Pylon's own settings, history and playlists (the script lets the ID into Pylon's DB8 kind)
+>   Pylon's own settings, history and playlists (the script lets the ID into Pylon's DB8 kind), and
+>   "Share USB drives with root" works there too
 > - USB drives the TV did not share with apps: named on Home and in Browse, and opened as root through
 >   the Homebrew Channel on a rooted TV ([docs/USB-DRIVES.md](docs/USB-DRIVES.md))
 >
