@@ -166,6 +166,11 @@ UiClock ui_clock_from_json(const nlohmann::json &j) {
 
 }  // namespace
 
+const std::vector<int> &slideshow_intervals() {
+    static const std::vector<int> list = {2, 5, 10, 20, 30, 60};
+    return list;
+}
+
 std::string settings_json(const AppSettings &s) {
     nlohmann::json views = nlohmann::json::object();
     for (const auto &[key, v] : s.views) views[key] = {{"list", v.list}, {"sort", v.sort}};
@@ -174,7 +179,7 @@ std::string settings_json(const AppSettings &s) {
                           {"disc_menus", s.disc_menus},
                           {"audio_language", s.audio_language}, {"subtitle_language", s.subtitle_language},
                           {"views", views}, {"bar_opacity", s.bar_opacity}, {"bar_margin", s.bar_margin},
-                          {"bar_hide_s", s.bar_hide_s}, {"skip_buttons", s.skip_buttons},
+                          {"bar_hide_s", s.bar_hide_s}, {"skip_buttons", s.skip_buttons}, {"slideshow_s", s.slideshow_s},
                           {"clock", clock_json(s.clock)}, {"ui_clock", ui_clock_json(s.ui_clock)},
                           {"root_usb_share", s.root_usb_share}, {"replace_tv_player", s.replace_tv_player},
                           {"ui_language", s.ui_language}, {"theme", s.theme}}
@@ -209,6 +214,8 @@ AppSettings settings_from_json(const std::string &text) {
     if (auto it = j.find("bar_hide_s"); it != j.end() && it->is_number_integer())
         s.bar_hide_s = std::clamp(it->get<int>(), 1, 10);
     if (auto it = j.find("skip_buttons"); it != j.end() && it->is_boolean()) s.skip_buttons = it->get<bool>();
+    if (auto it = j.find("slideshow_s"); it != j.end() && it->is_number_integer())
+        s.slideshow_s = slideshow_intervals()[static_cast<size_t>(nearest_index(slideshow_intervals(), it->get<int>()))];
     s.clock = clock_from_json(j);
     s.ui_clock = ui_clock_from_json(j);
     if (auto it = j.find("root_usb_share"); it != j.end() && it->is_boolean()) s.root_usb_share = it->get<bool>();

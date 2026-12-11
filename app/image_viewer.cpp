@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "image_viewer.hpp"
 
+#include "app_settings.hpp"
 #include "library.hpp"
 #include "thumbnails.hpp"
 #include "tr.hpp"
@@ -17,6 +18,7 @@ namespace vplayer {
 using namespace wnk::ui;
 namespace input = wnk::input;
 namespace render = wnk::render;
+using wnk::render::Color;
 namespace col = vplayer::ui::col;
 namespace metric = vplayer::ui::metric;
 
@@ -24,6 +26,9 @@ namespace {
 
 constexpr const char *kCat = "vplayer";
 constexpr float kInfoSeconds = 4;
+constexpr Color kButton = Color::hex(0xFFFFFF14);  // the player bar's round buttons
+
+bool is_press(const input::ActionEvent &e) { return e.phase == input::Phase::Press; }
 
 std::string upper_extension(const std::string &name) {
     const size_t dot = name.rfind('.');
@@ -87,6 +92,31 @@ ImageViewerScreen::ImageViewerScreen(Services &services, std::shared_ptr<ImageLo
     detail_->set_color(col::text_soft);
     detail_->set_max_lines(1);
 
+    // The panel, at the bottom as the player's bar (player_screen.cpp): hidden until Down.
+    auto &bottom = add<View>();
+    bottom.set_padding(Insets{metric::screen_x, metric::screen_y, metric::screen_x, 56});
+    auto &bar = bottom.add<Row>(20);
+    bar_ = &bar;
+    bar.set_align(Align::Center, Align::End);
+    bar.set_padding(Insets{40, 24, 40, 24});
+    // The bar's look from the settings: its opacity is the whole panel's, so its own background is opaque.
+    const Color c{col::panel.r, col::panel.g, col::panel.b, 1.0f};
+    bar.set_background(c, 32);
+    bar.set_opacity(std::clamp(s_.settings != nullptr ? s_.settings->bar_opacity : 85, 40, 100) / 100.0f);
+    auto round = [&bar](const char *icon, const std::string &label, ClickHandler h) {
+        auto &b = bar.add<ui::IconButton>(ui::icon(icon), label, std::move(h), 64);
+        b.set_background(kButton, 32);
+        b.set_align(Align::Start, Align::Center);
+        return &b;
+    };
+    prev_btn_ = round("prev", tr("Previous picture"), [this](Ui &u) { step(u, -1); });
+    play_btn_ = &bar.add<ui::IconButton>(ui::icon("play-dark"), tr("Play"), [this](Ui &u) { toggle_slideshow(u); }, 92);
+    play_btn_->set_background(render::kWhite, 46);
+    play_btn_->set_align(Align::Start, Align::Center);
+    play_btn_->name = "viewer.play";
+    next_btn_ = round("next", tr("Next picture"), [this](Ui &u) { step(u, +1); });
+    bar.set_visible(false);
+
     catcher_ = &add<View>();
     catcher_->set_focusable(true);
     catcher_->set_focus_ring(false);
@@ -116,7 +146,7 @@ void ImageViewerScreen::on_hide(Ui &ui) {
     if (s_.thumbnails != nullptr) s_.thumbnails->set_paused(false);
 }
 
-void ImageViewerScreen::open(Ui &ui, size_t index) {
+void ImageViewerScreen::open(Ui &ui, size_t index, bool quiet) {
     (void)ui;
     if (queue_.empty()) return;
     index_ = std::min(index, queue_.size() - 1);
@@ -130,7 +160,11 @@ void ImageViewerScreen::open(Ui &ui, size_t index) {
     const auto &e = queue_[index_];
     WNK_LOGI(kCat, "image viewer: open %zu/%zu: %s", index_ + 1, queue_.size(), loggable(e.path).c_str());
     update_details();
-    set_info(true, kInfoSeconds);
+    if (bar_->visible()) set_info(true);  // with the panel: until it hides
+    else if (!quiet) set_info(true, kInfoSeconds);
+    prev_btn_->set_enabled(index_ > 0);
+    next_btn_->set_enabled(index_ + 1 < queue_.size());
+    slide_left_ = slide_seconds();
     ticket_ = loader_->request(e, [this](const ImageLoader::Result &r) {
         ticket_ = 0;
         loaded(r);
@@ -196,11 +230,54 @@ void ImageViewerScreen::set_info(bool visible, float seconds) {
     info_left_ = visible ? seconds : 0;
 }
 
+float ImageViewerScreen::slide_seconds() const {
+    return static_cast<float>(s_.settings != nullptr ? s_.settings->slideshow_s : 5);
+}
+
+void ImageViewerScreen::step(Ui &ui, int by) {
+    if (by < 0 ? index_ == 0 : index_ + 1 >= queue_.size()) return;
+    open(ui, by < 0 ? index_ - 1 : index_ + 1);
+}
+
+void ImageViewerScreen::show_panel(Ui &ui) {
+    idle_s_ = 0;
+    if (bar_->visible()) return;
+    bar_->set_visible(true);
+    set_info(true);
+    ui.focus(play_btn_);
+}
+
+void ImageViewerScreen::hide_panel(Ui &ui) {
+    if (!bar_->visible()) return;
+    bar_->set_visible(false);
+    set_info(false);
+    ui.snap_focus_ring();
+    ui.focus(catcher_);
+}
+
+void ImageViewerScreen::toggle_slideshow(Ui &ui) {
+    (void)ui;
+    playing_ = !playing_;
+    play_btn_->set_icon(ui::icon(playing_ ? "pause-dark" : "play-dark"));
+    play_btn_->set_label(playing_ ? tr("Pause") : tr("Play"));
+    slide_left_ = slide_seconds();
+    if (playing_ && s_.ctx != nullptr) wake_ = s_.ctx->keep_screen_on("slideshow");
+    else wake_.release();
+    WNK_LOGI(kCat, "image viewer: slideshow %s (%.0f s)", playing_ ? "on" : "off", slide_left_);
+}
+
 void ImageViewerScreen::update(Ui &ui, float dt) {
     Screen::update(ui, dt);
     if (info_left_ > 0) {
         info_left_ -= dt;
         if (info_left_ <= 0) set_info(false);
+    }
+    if (bar_->visible() && s_.settings != nullptr && (idle_s_ += dt) >= static_cast<float>(s_.settings->bar_hide_s))
+        hide_panel(ui);
+    // The slideshow counts once the picture shows (or failed): a slow one is not skipped.
+    if (playing_ && reported_ && queue_.size() > 1 && (slide_left_ -= dt) <= 0) {
+        open(ui, index_ + 1 < queue_.size() ? index_ + 1 : 0, true);
+        return;
     }
     if (reported_ || image_->url().empty()) return;
     if (image_->state() == ImageView::State::Ready) {
@@ -213,37 +290,61 @@ void ImageViewerScreen::update(Ui &ui, float dt) {
 }
 
 bool ImageViewerScreen::on_action(Ui &ui, const input::ActionEvent &e) {
+    using input::Action;
     if (e.phase == input::Phase::Release) return Screen::on_action(ui, e);
+    idle_s_ = 0;
     switch (e.action) {
-        case input::Action::Left:
-        case input::Action::Rewind:
-        case input::Action::ChannelDown:
-            if (index_ > 0) open(ui, index_ - 1);
+        case Action::PlayPause:
+            if (is_press(e)) toggle_slideshow(ui);
             return true;
-        case input::Action::Right:
-        case input::Action::FastForward:
-        case input::Action::ChannelUp:
-            if (index_ + 1 < queue_.size()) open(ui, index_ + 1);
+        case Action::Play:
+        case Action::Pause:
+            if (is_press(e) && playing_ != (e.action == Action::Play)) toggle_slideshow(ui);
             return true;
-        case input::Action::Confirm:
-            if (e.phase == input::Phase::Press) set_info(!info_->visible());
+        case Action::Rewind:
+        case Action::ChannelDown:
+            step(ui, -1);
             return true;
-        case input::Action::Up:
-        case input::Action::Down:
-            if (e.phase == input::Phase::Press) set_info(true, kInfoSeconds);
+        case Action::FastForward:
+        case Action::ChannelUp:
+            step(ui, +1);
+            return true;
+        default: break;
+    }
+    if (bar_->visible()) {
+        // The panel: Up hides it, the arrows move between its buttons, OK presses one.
+        if (e.action == Action::Up) {
+            if (is_press(e)) hide_panel(ui);
+            return true;
+        }
+        return Screen::on_action(ui, e);
+    }
+    switch (e.action) {
+        case Action::Left: step(ui, -1); return true;
+        case Action::Right: step(ui, +1); return true;
+        case Action::Confirm:
+            if (is_press(e)) set_info(!info_->visible());
+            return true;
+        case Action::Down:
+            if (is_press(e)) show_panel(ui);
+            return true;
+        case Action::Up:
+            if (is_press(e)) set_info(true, kInfoSeconds);
             return true;
         default: return Screen::on_action(ui, e);
     }
 }
 
 bool ImageViewerScreen::on_back(Ui &ui) {
-    close(ui);
+    if (bar_->visible()) hide_panel(ui);  // the panel first, then the viewer
+    else close(ui);
     return true;
 }
 
 void ImageViewerScreen::close(Ui &ui) {
     if (closing_) return;
     closing_ = true;
+    wake_.release();
     if (ticket_ != 0) loader_->cancel(ticket_);
     ticket_ = 0;
     loader_->clear_prefetch();

@@ -16,6 +16,8 @@
 >   French and Spanish
 > - the seek bar's time in a balloon, optional −10 s / +10 s buttons
 > - Magic Remote: the pointer brings the hidden controls back, a click on the seek bar seeks there
+> - the picture viewer: Down shows a panel with previous, play/pause and next; play starts a
+>   slideshow, a picture every 2 to 60 s (Settings → Playback → "Slideshow interval"), round and round
 > - another app can start the player with a list: `{"play": url, "queue": [{"url": …, "title": …}, …],
 >   "group": "…"}` (Lampa's [Vplayer plugin](https://github.com/etix-git/lampa-plugins) passes a
 >   series' episodes on TorrServer), so previous/next work and the next episode plays on by itself

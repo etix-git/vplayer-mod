@@ -1042,6 +1042,14 @@ class App : public wnk::app::Delegate {
             settings_.disc_menus = on;
             vplayer::save_settings(store_, settings_, services_.ctx->pool());
         });
+        std::vector<std::string> intervals;
+        for (const int v : vplayer::slideshow_intervals()) intervals.push_back(tr("{seconds} s", {{"seconds", std::to_string(v)}}));
+        body.add<wnk::ui::Choice>(tr("Slideshow interval"), intervals,
+                                  vplayer::nearest_index(vplayer::slideshow_intervals(), settings_.slideshow_s),
+                                  [this](Ui &, int i) {
+                                      settings_.slideshow_s = vplayer::slideshow_intervals()[static_cast<size_t>(i)];
+                                      vplayer::save_settings(store_, settings_, services_.ctx->pool());
+                                  });
         section(N_("SUBTITLES"));
         // Subtitle downloads: the viewer's own OpenSubtitles account and API key. How subtitles look
         // is set in the player, where the change shows on the picture.
