@@ -58,11 +58,16 @@ On a rooted TV with Homebrew Channel, Pylon can run the script below by itself. 
 **Settings → ROOT → Share USB drives with root** (off by default). While it is on, Pylon looks for
 partitions the TV mounted but did not share every couple of seconds. For each new one it asks Homebrew
 Channel's root service (`luna://org.webosbrew.hbchannel.service/exec`) once to run the copy that
-comes in the package:
+comes in the package, from Pylon's own folder and with Pylon's own jail as the argument:
 
 ```
-/bin/sh /media/developer/apps/usr/palm/applications/com.sostk.vplayer/scripts/usb-mount.sh
+/bin/sh '/media/developer/apps/usr/palm/applications/com.sostk.vplayer/scripts/usb-mount.sh' '/var/palm/jail/com.sostk.vplayer'
 ```
+
+Installed through Homebrew Channel, the folder is under `/media/cryptofs/apps/` instead. While
+Pylon stands in for the TV's Media Player (Settings → ROOT → Open Pylon instead of the TV's Media
+Player), both the folder and the jail are Media Player's: `/usr/palm/applications/com.webos.app.mediadiscovery` and
+`/var/palm/jail/com.webos.app.mediadiscovery`.
 
 The drive then shows up within a few seconds. A partition gets one try: if the script fails (no
 root, Homebrew Channel missing, a mount refused), Pylon shows a notification and does not try that
@@ -72,9 +77,10 @@ shared itself never start the script. What happened is in Pylon's log (`root USB
 ## The script
 
 The package carries it as `scripts/usb-mount.sh` ([app/scripts/usb-mount.sh](../app/scripts/usb-mount.sh)),
-which also exits with an error when a mount fails. To run it by hand, save it on the TV as
-`pylon-usb-share.sh` (plain POSIX sh for the TV's BusyBox shell). It mounts a copy of every
-partition the TV mounted into Pylon's jail, unless one is already there, and exits.
+which also takes another app's jail as its argument (`/var/palm/jail/<app id>`, nothing else) and
+exits with an error when the jail is not there yet or a mount fails. To run it by hand, save it on
+the TV as `pylon-usb-share.sh` (plain POSIX sh for the TV's BusyBox shell). It mounts a copy of
+every partition the TV mounted into Pylon's jail, unless one is already there, and exits.
 
 ```sh
 #!/bin/sh
@@ -85,7 +91,7 @@ JAIL=/var/palm/jail/com.sostk.vplayer   # Pylon's app jail, made when Pylon star
 
 if ! mountpoint -q "$JAIL/tmp"; then
     echo "Start Pylon first, then run this again"
-    exit 0
+    exit 1
 fi
 
 # Every /tmp/usb/<disk>/<partition> the TV has mounted (sda1, sda2, sdb1, ...) that the jail lacks.

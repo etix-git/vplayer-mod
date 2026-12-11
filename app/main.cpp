@@ -12,6 +12,8 @@
 #include "music_page.hpp"
 #include "network_page.hpp"
 #include "playlists_page.hpp"
+#include "default_player.hpp"
+#include "image_viewer.hpp"
 #include "root_usb.hpp"
 #include "search.hpp"
 #include "thumbnails.hpp"
@@ -36,16 +38,19 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
 #include <dirent.h>
 #include <fstream>
 #include <sstream>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -57,6 +62,21 @@ namespace input = wnk::input;
 
 constexpr const char *kCat = "vplayer";
 constexpr uint32_t kDoubleBackMs = 1500;  // as the shell's
+
+// Core dumps: off unless a launch asks for them. The TV's core_pattern is "core": the file goes into
+// the process's folder, the app's own, where four crashes left 1.5 GB (sparse, 233 MB on the disk)
+// that reinstalling keeps; in place of the system player (scripts/default-player.sh) that folder is
+// read-only. Only the soft limit changes: {"coreDump": true} can raise it again without root.
+bool core_dumps_on = true;  // as the launcher left the limit, until main() lowers it
+
+bool set_core_dumps(bool on) {
+    rlimit rl{};
+    if (getrlimit(RLIMIT_CORE, &rl) != 0) return false;
+    rl.rlim_cur = on ? rl.rlim_max : 0;
+    if (setrlimit(RLIMIT_CORE, &rl) != 0) return false;
+    core_dumps_on = on;
+    return true;
+}
 
 // A writable folder of the app's own (`name` under its state folder; /tmp when that is not writable),
 // created; empty when none is. `app_dir` and `app_id`: the launch's.
@@ -82,6 +102,27 @@ std::string app_dir_for(const std::string &app_dir, const std::string &app_id, c
         }
     }
     return {};
+}
+
+// Cache sizes (bounded_cache.hpp). On the TV's flash, or smaller in RAM: /tmp is a tmpfs, where
+// app_dir_for falls back when the app's folder cannot be written (standing in for Media Player).
+vplayer::CacheLimits thumbnail_limits(const std::string &dir) {
+    vplayer::CacheLimits l;
+    const bool ram = vplayer::on_tmpfs(dir);
+    l.max_bytes = ram ? 16u << 20 : 48u << 20;
+    l.max_entries = ram ? 64 : 400;
+    l.max_file_bytes = 1u << 20;  // a BMP 320 wide: ~230 KB for 16:9, ~730 KB for a 9:16 phone video
+    return l;
+}
+
+// The picture viewer's ready-made pictures (image_loader.hpp): a 1920×1080 JPEG is 0.3-1 MB.
+vplayer::CacheLimits still_limits(const std::string &dir) {
+    vplayer::CacheLimits l;
+    const bool ram = vplayer::on_tmpfs(dir);
+    l.max_bytes = ram ? 12u << 20 : 32u << 20;
+    l.max_entries = ram ? 16 : 64;
+    l.max_file_bytes = 3u << 20;
+    return l;
 }
 
 // Where the theme's copy for the next start is kept (ui/palette.hpp: read_theme_cache).
@@ -351,13 +392,22 @@ class App : public wnk::app::Delegate {
     void on_start(wnk::app::Context &ctx) override {
         vui::set_icon_dir(themed_icon_dir(ctx.launch().app_dir, ctx.launch().app_id));
         auto &ui = ctx.ui();
+        // Standing in for Media Player: Pylon's own settings, history and playlists (default_player.hpp).
+        pylon_store_ = vplayer::open_pylon_store(ctx.launch().app_id);
+        store_ = pylon_store_ ? pylon_store_.get() : ctx.store();
+        if (pylon_store_) {
+            WNK_LOGI(kCat, "key/value store: Pylon's own, under %s", ctx.launch().app_id.c_str());
+        } else if (ctx.launch().app_id != vplayer::kPylonId) {
+            WNK_LOGW(kCat, "key/value store: %s's own (Pylon's is not open to it)", ctx.launch().app_id.c_str());
+        }
         // The UI language, before any text is made: the one picked in Settings (one blocking read of
         // the stored settings; the rest of them are read again on a worker below), else the TV's.
-        const auto stored = vplayer::read_settings_checked(ctx.store());
+        const auto stored = vplayer::read_settings_checked(store_);
         vplayer::init_language(ctx.i18n().locale(), stored ? stored->ui_language : std::string());
         // The theme was set in main() from its copy in a file; the stored one wins from the next start
         // (a copy lost with /tmp, or never written). Not when the store could not be read.
         WNK_LOGI(kCat, "theme %s", vui::palette().id);
+        WNK_LOGI(kCat, "core dumps: %s", core_dumps_on ? "on" : "off");  // main() set them; launch parameters may change it
         if (stored && vui::find_palette(stored->theme).id != std::string(vui::palette().id)) {
             const std::string id = vui::find_palette(stored->theme).id;
             const bool ok = vui::write_theme_cache(theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id), id);
@@ -365,6 +415,7 @@ class App : public wnk::app::Delegate {
         }
 
         services_.ctx = &ctx;
+        services_.store = store_;
         services_.history = &history_;
         services_.settings = &settings_;
         services_.update_settings = [this](const std::function<void(vplayer::AppSettings &)> &change) {
@@ -375,12 +426,12 @@ class App : public wnk::app::Delegate {
                 early_changes_.push_back(change);
                 return;
             }
-            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+            vplayer::save_settings(store_, settings_, services_.ctx->pool());
         };
         services_.my_playlists = &my_playlists_;
         services_.set_subtitles_account = [this](const vplayer::opensubs::Account &a) {
             use_subtitles_account(a);
-            auto *store = services_.ctx->store();
+            auto *store = store_;
             if (store == nullptr) return;
             services_.ctx->pool().submit([store, a](const wnk::async::CancellationToken &) {
                 wnk::storage::SecretStore secrets(*store, wnk::storage::luna_keymanager3(), kSecretsKey);
@@ -391,7 +442,7 @@ class App : public wnk::app::Delegate {
             });
         };
         services_.save_my_playlists = [this] {
-            auto *store = services_.ctx->store();
+            auto *store = store_;
             if (store == nullptr) return;
             services_.ctx->pool().submit([store, json = vplayer::my_playlists_json(my_playlists_)](const wnk::async::CancellationToken &) {
                 store->put("playlists.mine", json);
@@ -407,6 +458,9 @@ class App : public wnk::app::Delegate {
         services_.play_queue = [this, &ctx](std::vector<wnk::platform::FileEntry> queue, size_t index) {
             open_player(ctx.ui(), std::move(queue), index);
         };
+        services_.view_images = [this, &ctx](std::vector<wnk::platform::FileEntry> queue, size_t index) {
+            open_viewer(ctx.ui(), std::move(queue), index);
+        };
 
         nav_ = &ui.root().add<Navigator>();
         auto main = std::make_unique<MainScreen>(
@@ -418,7 +472,7 @@ class App : public wnk::app::Delegate {
         apply_launch_params(ctx, ctx.launch().params_json);
 
         const std::string app_dir = ctx.launch().app_dir;
-        auto *store = ctx.store();
+        auto *store = store_;
         wnk::async::run_then_post<EngineResult>(
             ctx.pool(), ctx.dispatcher(), lifetime_.weak(), cancel_.token(),
             [app_dir, store](const wnk::async::CancellationToken &) {
@@ -449,7 +503,7 @@ class App : public wnk::app::Delegate {
             [this, &ctx](EngineResult r) {
                 engine_ = std::move(r.engine);
                 vlc_info_ = std::move(r.info);
-                history_.adopt(ctx.store(), std::move(r.history));
+                history_.adopt(store_, std::move(r.history));
                 my_playlists_ = std::move(r.my_playlists);
                 use_subtitles_account(r.subtitles_account);
                 settings_ = r.settings;
@@ -457,8 +511,9 @@ class App : public wnk::app::Delegate {
                 if (!early_changes_.empty()) {
                     for (const auto &c : early_changes_) c(settings_);
                     early_changes_.clear();
-                    vplayer::save_settings(ctx.store(), settings_, ctx.pool());
+                    vplayer::save_settings(store_, settings_, ctx.pool());
                 }
+                check_tv_player(ctx);
                 main_->apply_view_prefs(ctx.ui());
                 main_->set_clock(settings_);
                 history_.set_resume(settings_.resume);
@@ -473,18 +528,20 @@ class App : public wnk::app::Delegate {
                     if (engine_->remembers_signins() && !engine_->signins_encrypted())
                         dialogs_->remember_label = tr("Remember on this TV (this TV stores it unencrypted)");
                     main_->network().set_vlc(engine_->instance());
-                    thumbnails_ = std::make_unique<vplayer::Thumbnails>(engine_->instance(), thumbnail_dir(ctx),
-                                                                        ctx.dispatcher());
+                    const std::string thumbs = thumbnail_dir(ctx);
+                    thumbnails_ = std::make_unique<vplayer::Thumbnails>(engine_->instance(), thumbs,
+                                                                        thumbnail_limits(thumbs), ctx.dispatcher());
                     services_.thumbnails = thumbnails_.get();
                     services_.vlc = engine_->instance();
+                    if (images_) images_->set_vlc(engine_->instance());
                 }
                 WNK_LOGI(kCat, "hardware decoding: %s%s (Dolby Vision %s, Atmos %s)", r.hw_available ? "yes" : "no",
                          r.hw_available ? "" : (", " + r.hw_why).c_str(), r.hw.dolby_vision ? "yes" : "no",
                          r.hw.atmos ? "yes" : "no");
                 if (pending_play_) {  // a {"play": ...} launch waited for the engine
-                    auto e = *pending_play_;
+                    auto l = std::move(*pending_play_);
                     pending_play_.reset();
-                    play(ctx.ui(), e, vplayer::PlayOrigin::Launch);
+                    play_launch(ctx.ui(), std::move(l));
                 }
                 if (main_->covered()) {  // no player came after all: the home screen, with play()'s toast
                     main_->uncover(ctx.ui(), false);
@@ -498,6 +555,54 @@ class App : public wnk::app::Delegate {
         apply_launch_params(ctx, params_json);
     }
 
+    // Settings → "Open Pylon instead of the TV's Media Player" (default_player.hpp), at start: the
+    // script's last output (from the switch, or from the TV's start).
+    void check_tv_player(wnk::app::Context &) {
+        if constexpr (!wnk::platform::kIsWebOS) return;
+        const std::string log = read_file(vplayer::kDefaultPlayerLog);
+        if (!log.empty()) WNK_LOGI(kCat, "default-player.sh, last run:\n%s", log.c_str());
+    }
+
+    // Runs the script as root in the background, the settings stored first: when SAM restarts, it
+    // closes Pylon (the toast says so). Still running after the script ended (it did not
+    // restart SAM): its error, if any, as a toast.
+    void run_tv_player_script(wnk::app::Context &ctx, bool on) {
+        const std::string command = vplayer::default_player_command(ctx.launch().app_dir, on);
+        if (command.empty()) {
+            WNK_LOGW(kCat, "TV player: not run, a quote in the app's folder %s", ctx.launch().app_dir.c_str());
+            return;
+        }
+        const bool restarts = on != vplayer::tv_player_replaced(read_file("/proc/1/mounts"));
+        if (restarts) {
+            ctx.ui().toast(on ? tr("Pylon closes and then opens instead of the TV's Media Player")
+                              : tr("Pylon closes and the TV's Media Player is back"),
+                           6000);
+        }
+        WNK_LOGI(kCat, "TV player: running %s", command.c_str());
+        wnk::async::run_then_post<std::string>(
+            ctx.pool(), ctx.dispatcher(), lifetime_.weak(), cancel_.token(),
+            [store = store_, s = settings_, command](const wnk::async::CancellationToken &cancel) {
+                vplayer::store_settings(store, s);
+                const vplayer::ExecResult r = vplayer::root_exec(command);
+                if (!r.ok) return "error: " + (r.err.empty() ? r.why : r.err);
+                for (int i = 0; i < 90 && !cancel.cancelled(); ++i) {  // up to 45 s: SAM takes up to 30
+                    const std::string log = read_file(vplayer::kDefaultPlayerLog);
+                    if (log.find("on:") != std::string::npos || log.find("off:") != std::string::npos ||
+                        log.find("error:") != std::string::npos)
+                        return log;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                }
+                return std::string();
+            },
+            [&ctx](std::string log) {
+                WNK_LOGI(kCat, "TV player: script output:\n%s", log.c_str());
+                const size_t e = log.find("error:");
+                if (e == std::string::npos) return;
+                const std::string reason = log.substr(e + 7, log.find('\n', e) - e - 7);
+                ctx.ui().toast(tr("Could not replace the TV's player: {reason}", {{"reason", reason}}), 8000);
+            });
+    }
+
     // Settings → "Share USB drives with root": drives the TV did not share, on any screen.
     void on_frame(wnk::app::Context &ctx, float dt) override {
         root_usb_.poll(ctx, settings_loaded_ && settings_.root_usb_share, dt);
@@ -508,6 +613,7 @@ class App : public wnk::app::Delegate {
         services_.thumbnails = nullptr;
         services_.vlc = nullptr;
         thumbnails_.reset();  // its thread uses libVLC: before the engine
+        if (images_) images_->shutdown();  // so does the picture loader's (a viewer may still hold it)
         dialogs_.reset();
         engine_.reset();
     }
@@ -582,8 +688,58 @@ class App : public wnk::app::Delegate {
         open_player(ui, std::move(queue), index, origin);
     }
 
+    // What a {"play": ...} launch opens: the file, or the caller's list with the file at `index`.
+    struct LaunchPlay {
+        std::vector<wnk::platform::FileEntry> queue;  // never empty
+        size_t index = 0;
+        std::string group;  // the list's name ("group"), under the title
+        bool pictures = false;  // pictures (the system player's payload): the picture viewer, not the player
+    };
+
+    // A {"play": ...} launch: the caller's list as the queue (its "group" under the title), else the
+    // file with its folder, as play() does.
+    void play_launch(Ui &ui, LaunchPlay l) {
+        if (l.pictures) {
+            WNK_LOGI(kCat, "view: %s (%zu of %zu)", vplayer::loggable(l.queue[l.index].path).c_str(), l.index + 1,
+                     l.queue.size());
+            open_viewer(ui, std::move(l.queue), l.index, vplayer::PlayOrigin::Launch);
+            return;
+        }
+        if (l.queue.size() < 2) {
+            play(ui, l.queue.front(), vplayer::PlayOrigin::Launch);
+            return;
+        }
+        WNK_LOGI(kCat, "play: %s (%zu of a list of %zu)", vplayer::loggable(l.queue[l.index].path).c_str(), l.index + 1,
+                 l.queue.size());
+        open_player(ui, std::move(l.queue), l.index, vplayer::PlayOrigin::Launch, l.group);
+    }
+
+    // A launch that plays something ("play", "payload"). Another app started it (Lampa's plugin, the
+    // TV's own callers): leaving the player quits Pylon, back to that app, unless {"onClose":
+    // "back"} asks to stay in Pylon (tests, callers that want that). Before the engine is up, a
+    // black screen instead of the home screen; Back on it: back to the app that started Pylon (or,
+    // with "onClose": "back", to the home screen), without the file.
+    void start_launch(wnk::app::Context &ctx, const nlohmann::json &j, LaunchPlay l) {
+        launch_exit_ = true;
+        if (auto oc = j.find("onClose"); oc != j.end() && oc->is_string()) launch_exit_ = oc->get<std::string>() != "back";
+        if (vlc_info_) {
+            play_launch(ctx.ui(), std::move(l));  // the engine is up (a relaunch)
+            return;
+        }
+        pending_play_ = std::move(l);  // played when the engine reports
+        main_->cover(ctx.ui(), [this, &ctx](Ui &ui) {
+            pending_play_.reset();
+            if (launch_exit_) {
+                WNK_LOGI(kCat, "Back before the player opened: quitting");
+                ctx.quit("Back before the player opened");
+            } else {
+                main_->uncover(ui, false);
+            }
+        });
+    }
+
     void open_player(Ui &ui, std::vector<wnk::platform::FileEntry> queue, size_t index,
-                     vplayer::PlayOrigin origin = vplayer::PlayOrigin::Ui) {
+                     vplayer::PlayOrigin origin = vplayer::PlayOrigin::Ui, const std::string &group = {}) {
         if (queue.empty()) return;
         if (!engine_ && !vlc_info_) {
             ui.toast(tr("The player is still starting. Try again in a moment."));
@@ -607,6 +763,9 @@ class App : public wnk::app::Delegate {
                 quit_after_player(std::move(release), notice);
             });
         }
+        if (!group.empty()) player->set_group(group);
+        for (const auto &[path, sub] : pending_subtitles_) player->add_subtitle_for(path, sub);
+        pending_subtitles_.clear();
         if (pending_panel_ >= 0) player->open_panel_when_playing(pending_panel_);
         if (pending_at_ms_ >= 0) player->start_at(pending_at_ms_);
         pending_panel_ = -1;
@@ -618,6 +777,40 @@ class App : public wnk::app::Delegate {
             WNK_LOGI(kCat, "launch cover lifted: player");
         }
         nav_->push(ui, std::move(player));
+    }
+
+    // The picture viewer on queue[index], the list's other pictures for left/right. One already open
+    // (a relaunch) is replaced, as a player is.
+    void open_viewer(Ui &ui, std::vector<wnk::platform::FileEntry> queue, size_t index,
+                     vplayer::PlayOrigin origin = vplayer::PlayOrigin::Ui) {
+        if (queue.empty()) return;
+        if (auto *open = dynamic_cast<vplayer::ImageViewerScreen *>(nav_->top())) {
+            open->set_on_leave(nullptr);
+            open->close(ui);
+        } else if (auto *open_player = dynamic_cast<vplayer::PlayerScreen *>(nav_->top())) {
+            open_player->set_on_leave(nullptr);
+            open_player->close(ui);
+        }
+        auto viewer = std::make_unique<vplayer::ImageViewerScreen>(services_, image_loader(), std::move(queue), index);
+        // Sent by another app (the system player's payload): leaving quits, back to that app.
+        if (origin == vplayer::PlayOrigin::Launch && launch_exit_)
+            viewer->set_on_leave([this](Ui &) { quit_after_player([] {}, ""); });
+        if (main_->covered()) {
+            main_->uncover(ui, true);
+            WNK_LOGI(kCat, "launch cover lifted: picture viewer");
+        }
+        nav_->push(ui, std::move(viewer));
+    }
+
+    // The picture loader, made on first use (it reads its cache folder): ready-made pictures in the
+    // app's "stills" folder.
+    std::shared_ptr<vplayer::ImageLoader> image_loader() {
+        if (!images_) {
+            const std::string dir = app_dir_for(*services_.ctx, "stills");
+            images_ = std::make_shared<vplayer::ImageLoader>(dir, still_limits(dir), services_.ctx->dispatcher());
+            if (engine_) images_->set_vlc(engine_->instance());
+        }
+        return images_;
     }
 
     // A player another app started was left: release the playback, then store the history (both on
@@ -646,6 +839,9 @@ class App : public wnk::app::Delegate {
     // Launch parameters (SAM's JSON): {"browse": "/tmp/usb/sda/sda1/Movies"} opens Browse there.
     void apply_launch_params(wnk::app::Context &ctx, const std::string &params_json) {
         if (params_json.empty()) return;
+        // As they came (the logger masks query values): what other apps send, the system player's
+        // callers (dmr, asm) among them.
+        WNK_LOGI(kCat, "launch parameters: %s%s", params_json.substr(0, 1500).c_str(), params_json.size() > 1500 ? "…" : "");
         const auto j = nlohmann::json::parse(params_json, nullptr, false);
         if (!j.is_object()) return;
         // {"vlcOptions": [":no-audio", ...]}: per-media libVLC options for the next plays (debugging).
@@ -653,6 +849,15 @@ class App : public wnk::app::Delegate {
         if (auto it = j.find("vlcOptions"); it != j.end() && it->is_array()) {
             for (const auto &o : *it)
                 if (o.is_string()) vlc_options_.push_back(o.get<std::string>());
+        }
+        // {"coreDump": true}: core dumps for this run, a crash to look into (else off, as main() set).
+        {
+            const auto it = j.find("coreDump");
+            const bool want = it != j.end() && it->is_boolean() && it->get<bool>();
+            if (want != core_dumps_on) {
+                const bool done = set_core_dumps(want);
+                WNK_LOGI(kCat, "core dumps: %s%s", want ? "on" : "off", done ? "" : " (failed)");
+            }
         }
         // {"vlcDebug": ["dvdnav", "main"]}: those VLC modules' debug messages into the event log.
         if (auto it = j.find("vlcDebug"); it != j.end() && it->is_array()) {
@@ -682,35 +887,35 @@ class App : public wnk::app::Delegate {
                 if (t == tabs[i]) pending_panel_ = i;
         }
         if (auto it = j.find("play"); it != j.end() && it->is_string()) {
-            // {"play": "/tmp/usb/sda/sda1/Film.mkv"}: straight into the player. Another app started
-            // it (Lampa's plugin): leaving the player quits Pylon, back to that app, unless
-            // {"onClose": "back"} asks to stay in Pylon (tests, callers that want that).
-            launch_exit_ = true;
-            if (auto oc = j.find("onClose"); oc != j.end() && oc->is_string()) launch_exit_ = oc->get<std::string>() != "back";
+            // {"play": "/tmp/usb/sda/sda1/Film.mkv"}: straight into the player.
             wnk::platform::FileEntry e;
             e.path = it->get<std::string>();
             // A URL's name: its last path segment, decoded, without the query (TorrServer's
             // "/stream/%D0%92...mkv?link=...&play"); a local path's file name as it is.
-            e.name = e.path.find("://") != std::string::npos ? vplayer::mrl_display_name(e.path)
-                                                              : e.path.substr(e.path.rfind('/') + 1);
+            e.name = vplayer::location_name(e.path);
             // {"title": "..."}: the caller's name for it (Lampa knows the film's), shown instead.
             if (auto t = j.find("title"); t != j.end() && t->is_string() && !t->get<std::string>().empty())
                 e.name = t->get<std::string>();
-            if (vlc_info_) {
-                play(ctx.ui(), e, vplayer::PlayOrigin::Launch);  // the engine is up (a relaunch)
+            // {"queue": [{"url": ..., "title": ...}, ...], "index": n, "group": "..."}: the caller's list
+            // with "play" in it (Lampa's plugin: a series' episodes on TorrServer) as the player's
+            // queue, for previous/next and playing the next one on. Without one, or when "play" is
+            // not in it, the file alone, as before.
+            LaunchPlay l{{e}, 0, {}};
+            if (auto q = vplayer::parse_launch_queue(params_json); !q.queue.empty())
+                l = {std::move(q.queue), q.index, std::move(q.group)};
+            start_launch(ctx, j, std::move(l));
+        } else if (auto it = j.find("payload"); it != j.end()) {
+            // {"payload": [{"fullPath": ..., "fileName": ..., "lastPlayPosition": ...}, ...]}: the TV's
+            // own player's parameters (Lampa's "WebOS" player, the TV's DLNA renderer and USB manager),
+            // when Pylon stands in for it (scripts/default-player.sh).
+            auto q = vplayer::parse_payload_launch(params_json);
+            if (q.queue.empty()) {
+                WNK_LOGI(kCat, "launch: the system player's payload holds nothing Pylon plays");
             } else {
-                pending_play_ = e;  // played when the engine reports
-                // Meanwhile a black screen, not the home screen. Back on it: back to the app that
-                // started Pylon (or, with "onClose": "back", to the home screen), without the file.
-                main_->cover(ctx.ui(), [this, &ctx](Ui &ui) {
-                    pending_play_.reset();
-                    if (launch_exit_) {
-                        WNK_LOGI(kCat, "Back before the player opened: quitting");
-                        ctx.quit("Back before the player opened");
-                    } else {
-                        main_->uncover(ui, false);
-                    }
-                });
+                WNK_LOGI(kCat, "launch: the system player's payload, %zu %s", q.queue.size(), q.pictures ? "pictures" : "files");
+                if (pending_at_ms_ < 0 && q.at_ms > 0) pending_at_ms_ = q.at_ms;
+                pending_subtitles_ = std::move(q.subtitles);
+                start_launch(ctx, j, LaunchPlay{std::move(q.queue), q.index, {}, q.pictures});
             }
         }
         if (auto it = j.find("browse"); it != j.end() && it->is_string()) {
@@ -798,7 +1003,7 @@ class App : public wnk::app::Delegate {
                 const std::string tag = i == 0 ? std::string() : vplayer::ui_languages()[static_cast<size_t>(i - 1)].tag;
                 if (tag == settings_.ui_language) return;
                 settings_.ui_language = tag;
-                vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+                vplayer::save_settings(store_, settings_, services_.ctx->pool());
                 WNK_LOGI(kCat, "ui language set to %s", tag.empty() ? "the TV's" : tag.c_str());
                 u.toast(tr("The new language shows the next time Pylon starts."));
             });
@@ -813,7 +1018,7 @@ class App : public wnk::app::Delegate {
                 const std::string id = vui::palettes()[static_cast<size_t>(i)].id;
                 if (id == vui::find_palette(settings_.theme).id) return;
                 settings_.theme = id;
-                vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+                vplayer::save_settings(store_, settings_, services_.ctx->pool());
                 const auto &launch = services_.ctx->launch();
                 const bool copied = vui::write_theme_cache(theme_cache_dir(launch.app_dir, launch.app_id), id);
                 WNK_LOGI(kCat, "theme set to %s (%s)", id.c_str(), copied ? "copied for the next start" : "copy not written");
@@ -826,17 +1031,25 @@ class App : public wnk::app::Delegate {
         body.add<wnk::ui::Choice>(tr("Decoder"), decoders, settings_.software_only ? 1 : 0, [this](Ui &, int i) {
             settings_.software_only = i == 1;
             decoder_ = settings_.software_only ? "software" : "auto";
-            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+            vplayer::save_settings(store_, settings_, services_.ctx->pool());
         });
         body.add<wnk::ui::Toggle>(tr("Continue where I stopped"), settings_.resume, [this](Ui &, bool on) {
             settings_.resume = on;
             history_.set_resume(on);
-            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+            vplayer::save_settings(store_, settings_, services_.ctx->pool());
         });
         body.add<wnk::ui::Toggle>(tr("Disc menus (DVD and Blu-ray images)"), settings_.disc_menus, [this](Ui &, bool on) {
             settings_.disc_menus = on;
-            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+            vplayer::save_settings(store_, settings_, services_.ctx->pool());
         });
+        std::vector<std::string> intervals;
+        for (const int v : vplayer::slideshow_intervals()) intervals.push_back(tr("{seconds} s", {{"seconds", std::to_string(v)}}));
+        body.add<wnk::ui::Choice>(tr("Slideshow interval"), intervals,
+                                  vplayer::nearest_index(vplayer::slideshow_intervals(), settings_.slideshow_s),
+                                  [this](Ui &, int i) {
+                                      settings_.slideshow_s = vplayer::slideshow_intervals()[static_cast<size_t>(i)];
+                                      vplayer::save_settings(store_, settings_, services_.ctx->pool());
+                                  });
         section(N_("SUBTITLES"));
         // Subtitle downloads: the viewer's own OpenSubtitles account and API key. How subtitles look
         // is set in the player, where the change shows on the picture.
@@ -850,7 +1063,7 @@ class App : public wnk::app::Delegate {
                                        std::vector<std::string>{tr("Automatic (as it is, or AC-3)"), tr("Always decoded (PCM)")},
                                        settings_.audio_pcm ? 1 : 0, [this](Ui &, int i) {
                                            settings_.audio_pcm = i == 1;
-                                           vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+                                           vplayer::save_settings(store_, settings_, services_.ctx->pool());
                                        });
         // Languages: the audio track, and whether (and which) subtitles start on.
         const auto &langs = vplayer::languages();
@@ -865,13 +1078,13 @@ class App : public wnk::app::Delegate {
         }
         body.add<wnk::ui::Choice>(tr("Audio language"), audio_names, audio_at, [this](Ui &, int i) {
             settings_.audio_language = i == 0 ? std::string() : vplayer::languages()[static_cast<size_t>(i - 1)].code;
-            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+            vplayer::save_settings(store_, settings_, services_.ctx->pool());
         });
         body.add<wnk::ui::Choice>(tr("Subtitle language"), sub_names, sub_at, [this](Ui &, int i) {
             settings_.subtitle_language = i == 0   ? std::string()
                                           : i == 1 ? std::string("any")
                                                    : vplayer::languages()[static_cast<size_t>(i - 2)].code;
-            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+            vplayer::save_settings(store_, settings_, services_.ctx->pool());
         });
         section(N_("CLOCK"));
         // The clock on the main screen and in Search (not the player's: that is set in the player).
@@ -879,7 +1092,7 @@ class App : public wnk::app::Delegate {
         auto clock_changed = [this](const std::function<void(vplayer::UiClock &)> &change) {
             change(settings_.ui_clock);
             main_->set_clock(settings_);
-            vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+            vplayer::save_settings(store_, settings_, services_.ctx->pool());
         };
         const vplayer::UiClock &uc = settings_.ui_clock;
         body.add<wnk::ui::Choice>(tr("Clock"), std::vector<std::string>{tr("Off"), tr("White"), tr("Theme colour")}, uc.mode,
@@ -931,10 +1144,15 @@ class App : public wnk::app::Delegate {
         section(N_("ROOT"));
         body.add<wnk::ui::Toggle>(tr("Share USB drives with root"), settings_.root_usb_share, [this](Ui &, bool on) {
                 settings_.root_usb_share = on;
-                vplayer::save_settings(services_.ctx->store(), settings_, services_.ctx->pool());
+                vplayer::save_settings(store_, settings_, services_.ctx->pool());
             })
-            .set_description(tr("Rooted TV with Homebrew Channel: runs scripts/usb-mount.sh once when the TV does not "
-                                "share a USB drive with Pylon"));
+            .set_description(tr("Runs scripts/usb-mount.sh"));
+        body.add<wnk::ui::Toggle>(tr("Open Pylon instead of the TV's Media Player"), settings_.replace_tv_player,
+                                  [this](Ui &, bool on) {
+                                      settings_.replace_tv_player = on;
+                                      run_tv_player_script(*services_.ctx, on);
+                                  })
+            .set_description(tr("Runs scripts/default-player.sh"));
         d->add_button(tr("About Pylon"), [this](Ui &u) { show_about(u); });
         d->add_button(tr("Close"));
         ui.show_dialog(std::move(d));
@@ -959,12 +1177,15 @@ class App : public wnk::app::Delegate {
 
     wnk::async::Lifetime lifetime_;
     wnk::async::CancellationSource cancel_;
+    std::unique_ptr<wnk::storage::KeyValueStore> pylon_store_;  // Pylon's own, under another ID
+    wnk::storage::KeyValueStore *store_ = nullptr;               // that one, else the kit's
     vplayer::Services services_;
     Navigator *nav_ = nullptr;
     MainScreen *main_ = nullptr;
     std::shared_ptr<vplayer::VlcEngine> engine_;
     std::unique_ptr<vplayer::VlcDialogs> dialogs_;
     std::unique_ptr<vplayer::Thumbnails> thumbnails_;
+    std::shared_ptr<vplayer::ImageLoader> images_;  // the picture viewer's (image_loader())
     vplayer::PlayHistory history_;
     vplayer::RootUsbShare root_usb_;
     vplayer::AppSettings settings_;
@@ -972,7 +1193,7 @@ class App : public wnk::app::Delegate {
     std::vector<std::function<void(vplayer::AppSettings &)>> early_changes_;  // made before they were read
     std::vector<vplayer::MyPlaylist> my_playlists_;
     std::optional<vplayer::VlcInfo> vlc_info_;
-    std::optional<wnk::platform::FileEntry> pending_play_;
+    std::optional<LaunchPlay> pending_play_;
     std::vector<std::string> vlc_options_;
     int pending_panel_ = -1;
     bool launch_exit_ = true;  // a player started by launch parameters quits the app when left
@@ -980,11 +1201,13 @@ class App : public wnk::app::Delegate {
     bool hw_available_ = false;
     std::string decoder_ = "auto";
     int64_t pending_at_ms_ = -1;
+    std::vector<std::pair<std::string, std::string>> pending_subtitles_;  // (file, subtitle file) from a launch
 };
 
 }  // namespace
 
 int main(int argc, char **argv) {
+    set_core_dumps(false);  // before anything can crash
     wnk::app::AppConfig config;
     config.fallback_app_id = "com.sostk.vplayer";  // used when $APPID is unset (host runs)
     config.title = "Pylon";

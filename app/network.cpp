@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "network.hpp"
+#include "kit_compat/image_kinds.hpp"
 #include "tr.hpp"
 #include "vlc_engine.hpp"
 
@@ -183,11 +184,11 @@ bool looks_like_url(const std::string &text) {
 
 NetEntry::Kind net_kind(const std::string &name, bool folder) {
     if (folder) return NetEntry::Kind::Folder;
-    switch (wnk::platform::file_kind(name)) {
+    switch (compat::file_kind(name)) {  // KIT-GAP(image-ext)
         case wnk::platform::FileKind::Video: return NetEntry::Kind::Video;
         case wnk::platform::FileKind::Audio: return NetEntry::Kind::Audio;
         case wnk::platform::FileKind::Subtitle: return NetEntry::Kind::Subtitle;
-        case wnk::platform::FileKind::Image:
+        case wnk::platform::FileKind::Image: return NetEntry::Kind::Image;
         case wnk::platform::FileKind::Playlist: return NetEntry::Kind::Other;
         default: break;
     }
@@ -199,8 +200,126 @@ wnk::platform::FileEntry to_file_entry(const NetEntry &e) {
     wnk::platform::FileEntry f;
     f.name = e.name;
     f.path = e.mrl;
-    f.kind = e.kind == NetEntry::Kind::Audio ? wnk::platform::FileKind::Audio : wnk::platform::FileKind::Video;
+    f.kind = e.kind == NetEntry::Kind::Audio   ? wnk::platform::FileKind::Audio
+             : e.kind == NetEntry::Kind::Image ? wnk::platform::FileKind::Image
+                                               : wnk::platform::FileKind::Video;
+    f.modified_s = e.date_s;
     return f;
+}
+
+std::string location_name(const std::string &location) {
+    if (location.find("://") != std::string::npos) return mrl_display_name(location);
+    return location.substr(location.rfind('/') + 1);
+}
+
+// ---- launch parameters ----
+
+LaunchQueue parse_launch_queue(const std::string &params_json) {
+    LaunchQueue out;
+    const auto j = nlohmann::json::parse(params_json, nullptr, false);
+    if (!j.is_object()) return out;
+    if (auto it = j.find("group"); it != j.end() && it->is_string()) out.group = it->get<std::string>();
+    const auto play = j.find("play");
+    const auto list = j.find("queue");
+    if (play == j.end() || !play->is_string() || list == j.end() || !list->is_array()) return out;
+    const std::string current = play->get<std::string>();
+    std::vector<wnk::platform::FileEntry> queue;
+    for (const auto &x : *list) {
+        std::string url, title;
+        if (x.is_string()) {
+            url = x.get<std::string>();
+        } else if (x.is_object()) {
+            if (auto u = x.find("url"); u != x.end() && u->is_string()) url = u->get<std::string>();
+            if (auto t = x.find("title"); t != x.end() && t->is_string()) title = t->get<std::string>();
+        }
+        if (url.empty()) continue;
+        wnk::platform::FileEntry e;
+        e.path = url;
+        const std::string file = location_name(url);
+        e.name = title.empty() ? file : title;
+        // By the file name, not the URL: a query ("?link=...&play") hides the extension.
+        e.kind = wnk::platform::file_kind(file);
+        queue.push_back(std::move(e));
+    }
+    size_t index = queue.size();
+    if (auto it = j.find("index"); it != j.end() && it->is_number_integer()) {
+        const auto n = it->get<int64_t>();
+        if (n >= 0 && static_cast<uint64_t>(n) < queue.size() && queue[static_cast<size_t>(n)].path == current)
+            index = static_cast<size_t>(n);
+    }
+    for (size_t i = 0; index == queue.size() && i < queue.size(); ++i)
+        if (queue[i].path == current) index = i;
+    if (index == queue.size()) return out;  // "play" is not in the list
+    out.queue = std::move(queue);
+    out.index = index;
+    return out;
+}
+
+LaunchQueue parse_payload_launch(const std::string &params_json) {
+    LaunchQueue out;
+    const auto j = nlohmann::json::parse(params_json, nullptr, false);
+    if (!j.is_object()) return out;
+    const auto payload = j.find("payload");
+    if (payload == j.end() || !payload->is_array()) return out;
+    size_t start = 0;
+    for (const char *key : {"startIndex", "index"}) {
+        if (auto it = j.find(key); it != j.end() && it->is_number_integer() && it->get<int64_t>() > 0) {
+            start = static_cast<size_t>(it->get<int64_t>());
+            break;
+        }
+    }
+    auto text = [](const nlohmann::json &o, const char *key) {
+        const auto it = o.find(key);
+        return it != o.end() && it->is_string() ? it->get<std::string>() : std::string();
+    };
+    struct Item {
+        wnk::platform::FileEntry entry;
+        int64_t at_ms = -1;
+        std::string subtitle;
+    };
+    std::vector<Item> items;
+    size_t first = SIZE_MAX;  // the one to start, among `items`
+    for (size_t i = 0; i < payload->size(); ++i) {
+        const auto &x = (*payload)[i];
+        if (!x.is_object()) continue;
+        std::string path = text(x, "fullPath");
+        if (path.empty()) continue;
+        std::string type = text(x, "mediaType");
+        for (char &c : type) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        if (path.rfind("file://", 0) == 0) path = percent_decode(path.substr(7));
+        Item item;
+        auto &e = item.entry;
+        e.path = path;
+        // "fileName": Lampa's is the file's path in the torrent ("Show.S01/Show.S01E03.mkv").
+        std::string name = text(x, "fileName");
+        name = name.substr(name.find_last_of('/') == std::string::npos ? 0 : name.find_last_of('/') + 1);
+        e.name = name.empty() ? location_name(path) : name;
+        if (type == "PHOTO" || type == "IMAGE") e.kind = wnk::platform::FileKind::Image;
+        else if (type == "AUDIO" || type == "MUSIC") e.kind = wnk::platform::FileKind::Audio;
+        else if (type == "VIDEO") e.kind = wnk::platform::FileKind::Video;
+        else e.kind = compat::file_kind(e.name);  // KIT-GAP(image-ext)
+        if (auto it = x.find("lastPlayPosition"); it != x.end() && it->is_number() && it->get<double>() > 0)
+            item.at_ms = static_cast<int64_t>(it->get<double>() * 1000);
+        item.subtitle = text(x, "subtitle");
+        if (first == SIZE_MAX && i >= start) first = items.size();
+        items.push_back(std::move(item));
+    }
+    if (items.empty()) return out;
+    const bool past_end = first == SIZE_MAX;  // "startIndex" past the end: the first, from its start
+    if (past_end) first = 0;
+    // The start's kind picks the screen: pictures go to the viewer, the rest to the player.
+    out.pictures = items[first].entry.kind == wnk::platform::FileKind::Image;
+    for (size_t i = 0; i < items.size(); ++i) {
+        auto &it = items[i];
+        if ((it.entry.kind == wnk::platform::FileKind::Image) != out.pictures) continue;
+        if (i == first) {
+            out.index = out.queue.size();
+            if (!out.pictures && !past_end) out.at_ms = it.at_ms;
+        }
+        if (!out.pictures && !it.subtitle.empty()) out.subtitles.emplace_back(it.entry.path, std::move(it.subtitle));
+        out.queue.push_back(std::move(it.entry));
+    }
+    return out;
 }
 
 // ---- saved places ----

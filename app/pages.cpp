@@ -3,6 +3,9 @@
 
 #include <sys/stat.h>
 
+#include "images.hpp"
+#include "kit_compat/cell_refresh.hpp"
+#include "kit_compat/image_kinds.hpp"
 #include "library.hpp"
 #include "thumbnails.hpp"
 #include "tr.hpp"
@@ -61,6 +64,9 @@ std::string parent_of(const std::string &path) {
     return slash == std::string::npos || slash == 0 ? std::string("/") : path.substr(0, slash);
 }
 
+// A picture larger than this shows its icon on its tile, not itself.
+constexpr uint64_t kTilePictureMaxBytes = 8u << 20;
+
 TileSpec entry_tile(const platform::FileEntry &e, Thumbnails *thumbs = nullptr) {
     TileSpec t;
     if (const std::string kind = disc_folder_kind(e.path); !kind.empty()) {  // a disc folder (first)
@@ -117,7 +123,12 @@ TileSpec entry_tile(const platform::FileEntry &e, Thumbnails *thumbs = nullptr) 
             t.subtitle = tr("Playlist · {format}", {{"format", extension_upper(e.name)}});
             break;
         case platform::FileKind::Image:
+            // The picture itself where the kit reads it as it is (it decodes at the tile's size); the
+            // icon for the formats libVLC makes and for files too big to decode for a tile.
+            if (!vlc_image(e.name) && e.size > 0 && e.size <= kTilePictureMaxBytes) t.image_url = "file://" + e.path;
             t.icon_url = ui::icon("image");
+            t.tint = ui::tint_for(e.name);
+            t.badge = extension_upper(e.name);
             t.subtitle = tr("Picture · {size}", {{"size", size}});
             break;
         default:
@@ -233,12 +244,11 @@ void HomePage::update(Ui &ui, float dt) {
     Page::update(ui, dt);
     if (s_.thumbnails != nullptr && s_.thumbnails->generation() != thumbs_gen_) {  // new thumbnails
         thumbs_gen_ = s_.thumbnails->generation();
-        if ((rail_mode_ == 1 && !recent_.empty()) || (rail_mode_ == 0 && !continue_.empty())) {
-            const bool had = ui.has_focus_within(rail_);
-            const size_t at = rail_->focused_index();
-            show_rail(ui);
-            if (had) rail_->focus_index(ui, at);
-        }
+        // Into the tiles on screen, in place (KIT-GAP(cell-refresh)): show_rail would make every tile
+        // again, and each would blink. Tiles made later take theirs from the factory.
+        compat::for_each_live_cell(*rail_, [this](size_t i, View &cell) {
+            if (const std::string url = rail_thumbnail(i); !url.empty()) ui::set_thumbnail(&cell, url);
+        });
     }
     // Resume points changed (a file was played): the "Continue watching" list follows.
     if (s_.history != nullptr && s_.history->loaded() && s_.history->generation() != history_gen_) {
@@ -331,18 +341,7 @@ void HomePage::show_rail(Ui &) {
             t.tint = ui::tint_for(h.name);
             t.badge = extension_upper(h.name);
             const bool remote = h.path.find("://") != std::string::npos;
-            // A local video's thumbnail (the cache knows a file by its path, size and date).
-            struct stat st {};
-            if (!remote && s_.thumbnails != nullptr && platform::file_kind(h.name) == platform::FileKind::Video &&
-                ::stat(h.path.c_str(), &st) == 0) {
-                platform::FileEntry e;
-                e.name = h.name;
-                e.path = h.path;
-                e.kind = platform::FileKind::Video;
-                e.size = static_cast<uint64_t>(st.st_size);
-                e.modified_s = static_cast<int64_t>(st.st_mtime);
-                t.image_url = s_.thumbnails->get(e);
-            }
+            t.image_url = rail_thumbnail(i);
             t.subtitle = remote ? tr("From {time} · network", {{"time", clock_text(h.position_ms)}})
                                 : tr("From {time}", {{"time", clock_text(h.position_ms)}});
             if (h.length_ms > h.position_ms) {
@@ -366,6 +365,25 @@ void HomePage::show_rail(Ui &) {
     if (recent_.empty()) {
         recent_empty_->set_text(volumes_.empty() ? no_drive_text() : tr("No videos found on the connected drives."));
     }
+}
+
+std::string HomePage::rail_thumbnail(size_t i) {
+    if (s_.thumbnails == nullptr) return {};
+    if (rail_mode_ != 0) return i < recent_.size() ? s_.thumbnails->get(recent_[i]) : std::string();
+    if (i >= continue_.size()) return {};
+    // A local video's thumbnail (the cache knows a file by its path, size and date).
+    const auto &h = continue_[i];
+    struct stat st {};
+    if (h.path.find("://") != std::string::npos || platform::file_kind(h.name) != platform::FileKind::Video ||
+        ::stat(h.path.c_str(), &st) != 0)
+        return {};
+    platform::FileEntry e;
+    e.name = h.name;
+    e.path = h.path;
+    e.kind = platform::FileKind::Video;
+    e.size = static_cast<uint64_t>(st.st_size);
+    e.modified_s = static_cast<int64_t>(st.st_mtime);
+    return s_.thumbnails->get(e);
 }
 
 // ==== BrowsePage =====================================================================================
@@ -460,11 +478,12 @@ void BrowsePage::update(Ui &ui, float dt) {
     Page::update(ui, dt);
     if (s_.thumbnails != nullptr && s_.thumbnails->generation() != thumbs_gen_) {  // new thumbnails
         thumbs_gen_ = s_.thumbnails->generation();
-        if (!folder_.empty() && !entries_.empty()) {
-            const bool had = ui.has_focus_within(items_);
-            const size_t at = items_->focused_index();
-            show_items();
-            if (had) items_->focus_index(ui, at);
+        // In place, as on Home (KIT-GAP(cell-refresh)); the drives' list has none.
+        if (!folder_.empty()) {
+            compat::for_each_live_cell(items_->collection(), [this](size_t i, View &cell) {
+                if (i >= entries_.size()) return;
+                if (const std::string url = s_.thumbnails->get(entries_[i]); !url.empty()) ui::set_thumbnail(&cell, url);
+            });
         }
     }
     poll_ += dt;
@@ -547,6 +566,7 @@ void BrowsePage::open(Ui &ui, const std::string &folder, const std::string &focu
         [folder](const wnk::async::CancellationToken &) {
             std::pair<std::vector<platform::FileEntry>, std::string> r;
             platform::list_folder(folder, &r.first, &r.second);
+            for (auto &e : r.first) compat::fix_kind(e);  // KIT-GAP(image-ext): TIFF, PSD... as pictures
             return r;
         },
         [this, focus_path](std::pair<std::vector<platform::FileEntry>, std::string> r) {
@@ -638,6 +658,18 @@ void BrowsePage::activate(Ui &ui, size_t i) {
         case platform::FileKind::Subtitle:
             ui.toast(tr("Subtitle files are used automatically when the video next to them plays."));
             break;
+        case platform::FileKind::Image: {
+            // The folder's pictures, in the order shown, for left/right.
+            std::vector<platform::FileEntry> pictures;
+            size_t at = 0;
+            for (const auto &x : entries_) {
+                if (x.kind != platform::FileKind::Image) continue;
+                if (x.path == e.path) at = pictures.size();
+                pictures.push_back(x);
+            }
+            if (s_.view_images) s_.view_images(std::move(pictures), at);
+            break;
+        }
         default:
             if (is_disc(e)) {
                 s_.play(e);

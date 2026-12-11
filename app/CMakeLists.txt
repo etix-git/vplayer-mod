@@ -32,7 +32,9 @@ add_library(vplayer_tr STATIC tr.cpp "${VPLAYER_I18N_CPP}")
 target_include_directories(vplayer_tr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(vplayer_tr PUBLIC wnk_i18n wnk_logging)
 
-add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cpp ui/palette.cpp network.cpp network_page.cpp vlc_dialogs.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp playlist.cpp playlists_page.cpp music.cpp music_page.cpp search.cpp thumbnails.cpp opensubtitles.cpp root_usb.cpp
+add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cpp ui/palette.cpp network.cpp network_page.cpp vlc_dialogs.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp playlist.cpp playlists_page.cpp music.cpp music_page.cpp search.cpp thumbnails.cpp opensubtitles.cpp root_usb.cpp default_player.cpp
+        bounded_cache.cpp images.cpp still_encode.cpp vlc_still.cpp image_loader.cpp image_viewer.cpp
+        kit_compat/image_kinds.cpp kit_compat/exif.cpp kit_compat/jpeg_prepare.cpp kit_compat/image_fade.cpp
         player/frame_sink.cpp player/vlc_playback.cpp player/vlc_vars.cpp player/demo_playback.cpp player/video_view.cpp
         player/player_screen.cpp player/vlc_source.cpp player/hw_playback.cpp player/subtitle_text.cpp
         player/subtitle_bitmap.cpp player/dovi_detect.cpp player/clock_view.cpp
@@ -56,7 +58,7 @@ if (WNK_WEBOS AND EXISTS "${_vlc_runtime}/lib/libvlc.so.5" AND EXISTS "${_vlc_in
     target_include_directories(vplayer SYSTEM PRIVATE "${_vlc_include}")
     target_include_directories(vplayer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../modules/wnk_keystore")
     # VLC's plugin headers (they include one another by bare name), for the one file that needs them.
-    set_source_files_properties(player/vlc_vars.cpp PROPERTIES COMPILE_OPTIONS "-isystem;${_vlc_include}/vlc/plugins")
+    set_source_files_properties(player/vlc_vars.cpp vlc_still.cpp PROPERTIES COMPILE_OPTIONS "-isystem;${_vlc_include}/vlc/plugins")
     target_link_libraries(vplayer PRIVATE "${_vlc_runtime}/lib/libvlc.so.5" "${_vlc_runtime}/lib/libvlccore.so.9")
     target_link_options(vplayer PRIVATE "LINKER:-rpath-link,${_vlc_runtime}/lib")  # libvlccore.so.9
     # lib/ (libvlc.so.5, libvlccore.so.9, vlc/plugins, vlc/lua) and share/ (vlc/lua) are merged into
@@ -66,9 +68,19 @@ elseif (WNK_WEBOS)
     message(WARNING "vplayer: no libVLC at ${VPLAYER_LIBVLC_DIR} (run ../libvlc/build.sh); building without it")
 endif ()
 
+# KIT-GAP(decode-limits): libjpeg (IJG 10, static, from libVLC's contribs: the same build as inside its
+# jpeg plugin) for kit_compat/jpeg_prepare.cpp, the one file that includes it (kit_compat.hpp). Without
+# it (the host) that file decodes with the kit's decoder. Delete with kit_compat/jpeg_prepare.*.
+set(_vlc_contrib "${VPLAYER_LIBVLC_DIR}/contrib/arm-webos-linux-gnueabi")
+if (WNK_WEBOS AND EXISTS "${_vlc_contrib}/lib/libjpeg.a" AND EXISTS "${_vlc_contrib}/include/jpeglib.h")
+    set_source_files_properties(kit_compat/jpeg_prepare.cpp PROPERTIES
+            COMPILE_DEFINITIONS VPLAYER_HAVE_LIBJPEG=1 COMPILE_OPTIONS "-isystem;${_vlc_contrib}/include")
+    target_link_libraries(vplayer PRIVATE "${_vlc_contrib}/lib/libjpeg.a")
+endif ()
+
 # Fonts (Inter, OFL: assets/fonts/OFL.txt) and the SVG icons live in fonts/ and icons/ next to the
-# executable, on the host and in the ipk. scripts/ (usb-mount.sh, run as root through Homebrew
-# Channel: root_usb.hpp) goes into the ipk only.
+# executable, on the host and in the ipk. scripts/ (usb-mount.sh and default-player.sh, run
+# as root through Homebrew Channel: root_usb.hpp, default_player.hpp) goes into the ipk only.
 set(VPLAYER_FONT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts")
 set(VPLAYER_SCRIPT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/scripts")
 set(VPLAYER_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons")
@@ -80,7 +92,7 @@ add_custom_command(TARGET vplayer POST_BUILD
 
 set(VPLAYER_APPID com.sostk.vplayer)
 set(VPLAYER_TITLE "Pylon")
-set(VPLAYER_VERSION 0.1.3)
+set(VPLAYER_VERSION 0.1.4)
 # Named in the package's licenses/SOURCE.txt: where this build's corresponding source is published
 # (-DVPLAYER_SOURCE_URL=... for another release).
 if (NOT VPLAYER_SOURCE_URL)
@@ -140,6 +152,16 @@ wnk_add_webos_package(
 wnk_add_app_test(NAME e2e.vplayer.player_opens TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"onClose\":\"back\"}"
         KEYS "wait@1500,Escape,wait@300,Escape,wait@300,Escape,Escape" PASS "first frame shown")
+# A launch with a list ("queue", as Lampa's plugin gives a series' episodes): the player opens on
+# "play" in it, the list its queue (previous/next, the next one played on).
+wnk_add_app_test(NAME e2e.vplayer.launch_queue TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/B.mkv\",\"queue\":[{\"url\":\"/nonexistent/A.mkv\",\"title\":\"A\"},{\"url\":\"/nonexistent/B.mkv\",\"title\":\"B\"}],\"group\":\"Show\",\"onClose\":\"back\"}"
+        KEYS "wait@1500,Escape,wait@300,Escape,wait@300,Escape,Escape" PASS "open 2/2: ")
+# The TV's own player's parameters ({"payload": [...]}, Lampa's "WebOS" player, the TV's DLNA
+# renderer): the files in it as the queue, "startIndex" the one that plays.
+wnk_add_app_test(NAME e2e.vplayer.launch_payload TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"startIndex\":1,\"payload\":[{\"fullPath\":\"/nonexistent/A.mkv\",\"mediaType\":\"VIDEO\"},{\"fullPath\":\"/nonexistent/B.mkv\",\"fileName\":\"B.mkv\",\"mediaType\":\"VIDEO\",\"lastPlayPosition\":-1}],\"onClose\":\"back\"}"
+        KEYS "wait@1500,Escape,wait@300,Escape,wait@300,Escape,Escape" PASS "payload, 2 files[^~]*open 2/2: ")
 # A player started by launch parameters (another app, as Lampa's plugin does): Back (the second: the
 # first hides the controls) quits the app, after the playback is released and the history stored.
 wnk_add_app_test(NAME e2e.vplayer.launch_back_quits TARGET vplayer PREFIX APP_VPLAYER
@@ -238,6 +260,21 @@ wnk_add_app_test(NAME e2e.vplayer.hidden_bar_keeps_catcher TARGET vplayer PREFIX
 wnk_add_app_test(NAME e2e.vplayer.browse_view_sort TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"browse\":\"${CMAKE_CURRENT_SOURCE_DIR}/assets/icons\"}"
         KEYS "wait@1500,F2,wait@200,F3,wait@300" PASS "browse view list sort newest")
+# Browse: OK on a picture opens the viewer, the folder's pictures its list; Right shows the next one,
+# Back returns to the folder.
+wnk_add_app_test(NAME e2e.vplayer.image_opens TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"browse\":\"${CMAKE_CURRENT_SOURCE_DIR}/assets/icons\"}"
+        KEYS "wait@1500,Return,wait@800,Right,wait@800,Escape,wait@300"
+        PASS "image viewer: open 1/[0-9]+: [^~]*image viewer: open 2/[0-9]+: [^~]*image viewer: closed")
+# The TV's own player's parameters with a photo (the USB manager, a DLNA renderer): the picture viewer.
+wnk_add_app_test(NAME e2e.vplayer.launch_payload_photo TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"payload\":[{\"fullPath\":\"${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/audio.svg\",\"mediaType\":\"PHOTO\"}],\"onClose\":\"back\"}"
+        KEYS "wait@2000,Escape,wait@300,Escape,Escape"
+        PASS "payload, 1 pictures[^~]*image viewer: open 1/1: " FAIL "first frame shown")
+# Without "onClose": "back", leaving the viewer quits, back to the app that sent the photo.
+wnk_add_app_test(NAME e2e.vplayer.launch_payload_photo_quits TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"payload\":[{\"fullPath\":\"${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/audio.svg\",\"mediaType\":\"PHOTO\"}]}"
+        KEYS "wait@1500,Escape,wait@1500" PASS "image viewer: closed[^~]*launched by another app.: quitting")
 # It starts from the stored defaults (grid, by name): the views a previous run stored are removed first.
 if (WNK_HOST)
     add_test(NAME e2e.vplayer.browse_view_sort.reset
@@ -264,7 +301,7 @@ if (NOT WNK_WEBOS)
     target_include_directories(test_dovi_detect PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_dovi_detect PRIVATE wnk_media)
     add_test(NAME unit.vplayer.dovi_detect COMMAND test_dovi_detect)
-    add_executable(test_network tests/test_network.cpp network.cpp vlc_engine.cpp)
+    add_executable(test_network tests/test_network.cpp network.cpp vlc_engine.cpp kit_compat/image_kinds.cpp)
     target_link_libraries(test_network PRIVATE vplayer_tr)
     target_include_directories(test_network PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_network SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
@@ -298,14 +335,14 @@ if (NOT WNK_WEBOS)
     target_include_directories(test_library PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_library PRIVATE wnk_platform wnk_media)  # wnk_media: player/playback.hpp
     add_test(NAME unit.vplayer.library COMMAND test_library)
-    add_executable(test_root_usb tests/test_root_usb.cpp root_usb.cpp library.cpp)
+    add_executable(test_root_usb tests/test_root_usb.cpp root_usb.cpp default_player.cpp library.cpp)
     target_link_libraries(test_root_usb PRIVATE vplayer_tr)
     target_include_directories(test_root_usb PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_root_usb SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_root_usb PRIVATE wnk_app wnk_media)
     add_test(NAME unit.vplayer.root_usb COMMAND test_root_usb)
     # search.cpp's matcher only; the screen needs the whole app.
-    add_executable(test_search tests/test_search.cpp search.cpp library.cpp network.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp ui/theme.cpp ui/palette.cpp)
+    add_executable(test_search tests/test_search.cpp search.cpp library.cpp network.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp ui/theme.cpp ui/palette.cpp kit_compat/image_kinds.cpp kit_compat/image_fade.cpp)
     target_link_libraries(test_search PRIVATE vplayer_tr)
     target_include_directories(test_search PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_search SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
@@ -331,11 +368,29 @@ if (NOT WNK_WEBOS)
     target_include_directories(test_opensubtitles SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_opensubtitles PRIVATE wnk_app wnk_media wnk_net)
     add_test(NAME unit.vplayer.opensubtitles COMMAND test_opensubtitles)
-    add_executable(test_thumbnails tests/test_thumbnails.cpp thumbnails.cpp)
+    add_executable(test_thumbnails tests/test_thumbnails.cpp thumbnails.cpp bounded_cache.cpp vlc_still.cpp)
     target_link_libraries(test_thumbnails PRIVATE vplayer_tr)
     target_include_directories(test_thumbnails PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
-    target_link_libraries(test_thumbnails PRIVATE wnk_media wnk_platform wnk_async)
+    target_link_libraries(test_thumbnails PRIVATE wnk_media wnk_platform wnk_async wnk_image)
     add_test(NAME unit.vplayer.thumbnails COMMAND test_thumbnails)
+    # The picture viewer's parts: the bounded cache folder, the routes, and the kit_compat layer (its
+    # canaries fail on a kit that closed a gap: kit_compat/kit_compat.hpp).
+    add_executable(test_bounded_cache tests/test_bounded_cache.cpp bounded_cache.cpp)
+    target_include_directories(test_bounded_cache PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
+    target_link_libraries(test_bounded_cache PRIVATE wnk_logging)
+    add_test(NAME unit.vplayer.bounded_cache COMMAND test_bounded_cache)
+    add_executable(test_images tests/test_images.cpp images.cpp bounded_cache.cpp still_encode.cpp
+            kit_compat/image_kinds.cpp kit_compat/exif.cpp kit_compat/jpeg_prepare.cpp)
+    target_include_directories(test_images PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
+    target_include_directories(test_images SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
+    target_link_libraries(test_images PRIVATE wnk_image wnk_platform)
+    add_test(NAME unit.vplayer.images COMMAND test_images)
+    add_executable(test_kit_compat tests/test_kit_compat.cpp still_encode.cpp
+            kit_compat/image_kinds.cpp kit_compat/exif.cpp kit_compat/jpeg_prepare.cpp kit_compat/image_fade.cpp)
+    target_include_directories(test_kit_compat PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
+    target_include_directories(test_kit_compat SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
+    target_link_libraries(test_kit_compat PRIVATE wnk_image wnk_platform wnk_ui)
+    add_test(NAME unit.vplayer.kit_compat COMMAND test_kit_compat)
     add_executable(test_teletext tests/test_teletext.cpp player/teletext.cpp)
     target_link_libraries(test_teletext PRIVATE vplayer_tr)
     target_include_directories(test_teletext PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
@@ -370,3 +425,9 @@ wnk_add_app_test(NAME e2e.vplayer.locale_ru TARGET vplayer PREFIX APP_VPLAYER
 # Host smoke test: the Video page scans for drives and reports, then Back twice at the root quits.
 wnk_add_app_test(NAME e2e.vplayer.starts_and_quits TARGET vplayer PREFIX APP_VPLAYER
         KEYS "wait@800,Escape,Escape" PASS "home ready")
+# Core dumps are off unless a launch asks for them ({"coreDump": true}, a crash to look into).
+wnk_add_app_test(NAME e2e.vplayer.core_dumps_off TARGET vplayer PREFIX APP_VPLAYER
+        KEYS "wait@800,Escape,Escape" PASS "core dumps: off[^~]*home ready" FAIL "core dumps: on")
+wnk_add_app_test(NAME e2e.vplayer.core_dumps_on TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"coreDump\":true}"
+        KEYS "wait@800,Escape,Escape" PASS "core dumps: on[^~]*home ready" FAIL "core dumps: on .failed")

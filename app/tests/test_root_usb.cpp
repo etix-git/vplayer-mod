@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Sharing unshared USB drives through Homebrew Channel (root_usb.hpp): the pure parts.
+// Root through Homebrew Channel, the pure parts: sharing unshared USB drives (root_usb.hpp) and Pylon
+// in place of the TV's Media Player (default_player.hpp).
 #define WNK_TEST_MAIN
 #include "wnk_test.hpp"
 
 #include "root_usb.hpp"
+#include "default_player.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -28,9 +30,22 @@ std::vector<wnk::platform::RemovableVolume> vols(const std::vector<std::string> 
 }  // namespace
 
 TEST("usb_mount_script_path") {
-    CHECK_EQ(usb_mount_script("com.sostk.vplayer"),
+    // The app's own folder, as standing in for Media Player (scripts/default-player.sh).
+    CHECK_EQ(usb_mount_script("/usr/palm/applications/com.webos.app.mediadiscovery", "com.webos.app.mediadiscovery"),
+             std::string("/usr/palm/applications/com.webos.app.mediadiscovery/scripts/usb-mount.sh"));
+    CHECK_EQ(usb_mount_script("/media/cryptofs/apps/usr/palm/applications/com.sostk.vplayer", "com.sostk.vplayer"),
+             std::string("/media/cryptofs/apps/usr/palm/applications/com.sostk.vplayer/scripts/usb-mount.sh"));
+    // No folder known: the Developer Mode one.
+    CHECK_EQ(usb_mount_script("", "com.sostk.vplayer"),
              std::string("/media/developer/apps/usr/palm/applications/com.sostk.vplayer/scripts/usb-mount.sh"));
-    CHECK_EQ(usb_mount_command("/a/b.sh"), std::string("/bin/sh '/a/b.sh'"));
+}
+
+TEST("usb_mount_jail_and_command") {
+    CHECK_EQ(usb_mount_jail("com.webos.app.mediadiscovery"), std::string("/var/palm/jail/com.webos.app.mediadiscovery"));
+    CHECK_EQ(usb_mount_command("/a/b.sh", "/var/palm/jail/x"), std::string("/bin/sh '/a/b.sh' '/var/palm/jail/x'"));
+    // A quote would break out of the root shell's quoting: no command.
+    CHECK(usb_mount_command("/a/it's/b.sh", "/var/palm/jail/x").empty());
+    CHECK(usb_mount_command("/a/b.sh", "/var/palm/jail/x'y").empty());
 }
 
 TEST("exec_payload_is_json") {
@@ -79,4 +94,65 @@ TEST("take_new_once_per_partition") {
     // Plugged in again: acted on again.
     fresh = take_new(vols({"/tmp/usb/sda/sda1"}), &tried);
     CHECK_EQ(fresh.size(), size_t{1});
+}
+
+TEST("default_player_command") {
+    CHECK_EQ(default_player_command("/media/developer/apps/usr/palm/applications/com.sostk.vplayer", true),
+             std::string("setsid /bin/sh '/media/developer/apps/usr/palm/applications/com.sostk.vplayer"
+                         "/scripts/default-player.sh' on </dev/null >/tmp/pylon-default-player.log 2>&1 &"));
+    CHECK_EQ(default_player_command("/usr/palm/applications/com.webos.app.mediadiscovery", false),
+             std::string("setsid /bin/sh '/usr/palm/applications/com.webos.app.mediadiscovery"
+                         "/scripts/default-player.sh' off </dev/null >/tmp/pylon-default-player.log 2>&1 &"));
+    CHECK(default_player_command("", true).empty());
+    CHECK(default_player_command("/a/it's", true).empty());
+}
+
+TEST("tv_player_replaced") {
+    const std::string tv = "/dev/root / squashfs ro,relatime 0 0\n"
+                           "overlay /usr rw,relatime 0 0\n";
+    CHECK(!tv_player_replaced(tv));
+    CHECK(tv_player_replaced(tv + "pylon-default-player /usr/palm/applications/com.webos.app.mediadiscovery overlay "
+                                  "ro,relatime,lowerdir=/tmp/pylon-default-player:/media/developer 0 0\n"));
+    CHECK(tv_player_replaced(tv + "tmpfs /usr/palm/applications/com.webos.app.mediadiscovery tmpfs ro 0 0\n"));
+    // Media Player's folder inside an app's jail is not the TV's own.
+    CHECK(!tv_player_replaced(tv + "tmpfs /var/palm/jail/x/usr/palm/applications/com.webos.app.mediadiscovery tmpfs ro 0 0\n"));
+    CHECK(!tv_player_replaced(""));
+}
+
+namespace {
+
+// DB8 that records the calls: find answers with no results, or with `refuse` as the error.
+struct RecordingDb8 final : wnk::storage::Db8Transport {
+    std::vector<std::string> *methods;
+    std::string *last_payload;
+    std::string refuse;
+    RecordingDb8(std::vector<std::string> *m, std::string *p, std::string r = {})
+        : methods(m), last_payload(p), refuse(std::move(r)) {}
+    bool call(const std::string &method, const std::string &payload, std::string *reply) override {
+        methods->push_back(method);
+        *last_payload = payload;
+        *reply = refuse.empty() ? R"({"returnValue":true,"results":[]})"
+                                : R"({"returnValue":false,"errorCode":-3963,"errorText":")" + refuse + "\"}";
+        return true;
+    }
+};
+
+}  // namespace
+
+TEST("open_pylon_store_never_registers_the_kind") {
+    std::vector<std::string> methods;
+    std::string payload;
+    auto store = open_pylon_store(std::make_unique<RecordingDb8>(&methods, &payload));
+    REQUIRE(store != nullptr);
+    wnk::storage::Entry e;
+    CHECK(store->get("settings", &e) == wnk::storage::Status::NotFound);
+    for (const auto &m : methods) CHECK(m != "putKind");  // only Pylon may register its kind
+    CHECK(payload.find("\"com.sostk.vplayer.kv:1\"") != std::string::npos);
+}
+
+TEST("open_pylon_store_refused") {
+    std::vector<std::string> methods;
+    std::string payload;
+    CHECK(open_pylon_store(std::make_unique<RecordingDb8>(&methods, &payload, "db: permission denied")) == nullptr);
+    CHECK(open_pylon_store(kPylonId) == nullptr);  // Pylon under its own ID: the kit's store
 }

@@ -25,11 +25,17 @@ namespace vplayer {
 // Homebrew Channel's root shell: {"command": "..."} runs through /bin/sh as root.
 inline constexpr const char *kRootExecUri = "luna://org.webosbrew.hbchannel.service/exec";
 
-// The script as root sees it, outside the jail:
-// /media/developer/apps/usr/palm/applications/<app_id>/scripts/usb-mount.sh.
-std::string usb_mount_script(const std::string &app_id);
-// The shell command that runs `script` ("/bin/sh '<script>'": no exec bit needed).
-std::string usb_mount_command(const std::string &script);
+// The script as root sees it, outside the jail: <app_dir>/scripts/usb-mount.sh. `app_dir` is the
+// app's folder as the jailed app sees it (LaunchInfo::app_dir), the same path outside the jail:
+// /media/developer/apps/usr/palm/applications/<id> (Developer Mode), /media/cryptofs/apps/... (Homebrew
+// Channel), /usr/palm/applications/<id> (standing in for a system app, scripts/default-player.sh). An
+// empty `app_dir` gives the Developer Mode path for `app_id`.
+std::string usb_mount_script(const std::string &app_dir, const std::string &app_id);
+// The app's jail, where the script mounts the drives: /var/palm/jail/<app_id>.
+std::string usb_mount_jail(const std::string &app_id);
+// The shell command that runs `script` for `jail` ("/bin/sh '<script>' '<jail>'": no exec bit
+// needed), or empty when either holds a single quote.
+std::string usb_mount_command(const std::string &script, const std::string &jail);
 // {"command": command}.
 std::string exec_payload(const std::string &command);
 

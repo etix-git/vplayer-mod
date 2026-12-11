@@ -23,8 +23,10 @@
 #include "wnk/platform/files.hpp"
 #include "wnk/storage/kv.hpp"
 
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct libvlc_instance_t;
@@ -32,7 +34,7 @@ struct libvlc_instance_t;
 namespace vplayer {
 
 struct NetEntry {
-    enum class Kind : uint8_t { Server, Folder, Video, Audio, Subtitle, Media, Other };
+    enum class Kind : uint8_t { Server, Folder, Video, Audio, Subtitle, Media, Image, Other };
     std::string name;
     std::string mrl;     // what libVLC opens (and lists, for servers and folders)
     Kind kind = Kind::Other;
@@ -92,6 +94,37 @@ void sort_net_entries(std::vector<NetEntry> *entries, SortMode mode);
 bool net_has_dates(const std::vector<NetEntry> &entries);
 // For the player: the entry as a FileEntry whose path is the MRL.
 wnk::platform::FileEntry to_file_entry(const NetEntry &e);
+// The file name of something to play: a URL's last path segment, decoded, without its query
+// (TorrServer's "/stream/Film.mkv?link=...&play" → "Film.mkv"); a local path's file name as it is.
+std::string location_name(const std::string &location);
+
+// ---- launch parameters ----
+
+struct LaunchQueue {
+    std::vector<wnk::platform::FileEntry> queue;  // empty: no usable list, "play" plays alone
+    size_t index = 0;                             // where "play" is in it
+    std::string group;                            // the caller's name for the list ("group")
+    int64_t at_ms = -1;                           // where to start queue[index], -1: its resume point
+    // External subtitle files the caller gave: (an entry's path, the subtitle file's path or URL).
+    std::vector<std::pair<std::string, std::string>> subtitles;
+    bool pictures = false;                        // the queue is pictures, for the viewer (payload)
+};
+// The list of a {"play": url, "queue": [{"url": ..., "title": ...} or url, ...], "index": n,
+// "group": "..."} launch (Lampa's plugin: a series' episodes on TorrServer). Each entry is named by
+// its "title", else by its file name. `index` is "play"'s place: "index" when that entry is "play",
+// else the first entry that is. `queue` stays empty when the list is missing or malformed, or does
+// not hold "play": the caller plays "play" alone, as before.
+LaunchQueue parse_launch_queue(const std::string &params_json);
+// The launch parameters of the TV's own player, as Lampa's "WebOS" player, the TV's DLNA renderer
+// (dmr) and its USB manager (asm) send them to com.webos.app.mediadiscovery/photovideo:
+// {"payload": [{"fullPath": url or path, "fileName": ..., "mediaType": "VIDEO"|"AUDIO"|"PHOTO",
+// "lastPlayPosition": seconds or -1, "subtitle": url or "", ...}], "startIndex": n}. "startIndex" (or
+// "index") is the one to start (the first with a path from there, else the first). When it is a
+// picture ("PHOTO", "IMAGE", or a picture's name without a type), the queue is the payload's pictures
+// for the viewer (`pictures`); else its other files for the player, its "lastPlayPosition" (seconds,
+// as Lampa sends it) the start point. Entries are named by "fileName"'s last part, else by their own.
+// `queue` stays empty without a payload or anything in it.
+LaunchQueue parse_payload_launch(const std::string &params_json);
 
 // ---- saved servers and addresses ----
 

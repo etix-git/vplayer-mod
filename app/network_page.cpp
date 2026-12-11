@@ -61,6 +61,12 @@ TileSpec entry_tile(const NetEntry &e) {
             t.icon_url = ui::icon("subtitle");
             t.subtitle = tr("Subtitles · {type}", {{"type", extension_upper(e.name)}});
             break;
+        case NetEntry::Kind::Image:
+            t.icon_url = ui::icon("image");
+            t.tint = ui::tint_for(e.name);
+            t.badge = extension_upper(e.name);
+            t.subtitle = tr("Picture");
+            break;
         default:
             t.icon_url = ui::icon("file");
             t.subtitle = tr("File");
@@ -186,7 +192,7 @@ void NetworkPage::set_vlc(libvlc_instance_t *vlc) {
 void NetworkPage::on_shown(Ui &ui) {
     if (!places_loaded_) {
         places_loaded_ = true;
-        places_ = load_saved_places(s_.ctx->store());
+        places_ = load_saved_places(s_.store);
     }
     if (folder_.empty()) show_root(ui, false);
 }
@@ -339,6 +345,17 @@ void NetworkPage::activate(Ui &ui, size_t i) {
         ui.toast(tr("Subtitle files are used automatically when the video next to them plays."));
         return;
     }
+    if (e.kind == NetEntry::Kind::Image) {  // the folder's pictures, in the order shown
+        std::vector<wnk::platform::FileEntry> pictures;
+        size_t at = 0;
+        for (const auto &x : entries_) {
+            if (x.kind != NetEntry::Kind::Image) continue;
+            if (x.mrl == e.mrl) at = pictures.size();
+            pictures.push_back(to_file_entry(x));
+        }
+        if (s_.view_images) s_.view_images(std::move(pictures), at);
+        return;
+    }
     if (!e.playable()) {
         ui.toast(tr("Pylon cannot open this kind of file."));
         return;
@@ -449,7 +466,7 @@ void NetworkPage::remove_place(Ui &ui, bool server, const std::string &mrl, cons
 }
 
 void NetworkPage::save_places() {
-    auto *store = s_.ctx->store();
+    auto *store = s_.store;
     const SavedPlaces copy = places_;
     s_.ctx->pool().submit([store, copy](const wnk::async::CancellationToken &) {
         if (!save_saved_places(store, copy)) WNK_LOGW(kCat, "saved servers not stored");

@@ -292,6 +292,12 @@ std::string date_text(int64_t seconds, int64_t now_seconds) {
 std::string display_name(const std::string &name) {
     const size_t dot = name.rfind('.');
     if (dot == std::string::npos || dot == 0) return name;
+    // Only an extension goes (1-5 letters and digits): not the rest of a title with a dot in it
+    // ("Mr. Robot", "1. Pilot": names other apps and DLNA servers give).
+    const size_t ext = name.size() - dot - 1;
+    if (ext == 0 || ext > 5) return name;
+    for (size_t i = dot + 1; i < name.size(); ++i)
+        if (!std::isalnum(static_cast<unsigned char>(name[i]))) return name;
     return name.substr(0, dot);
 }
 

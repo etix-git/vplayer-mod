@@ -31,6 +31,8 @@ enum class PlayOrigin : uint8_t { Ui, Launch };
 // What pages need from the app: the shell's services and the main screen's navigation.
 struct Services {
     wnk::app::Context *ctx = nullptr;
+    // The key/value store: Pylon's own, also under Media Player's ID (default_player.hpp); not ctx->store().
+    wnk::storage::KeyValueStore *store = nullptr;
     PlayHistory *history = nullptr;  // resume points, "Continue watching" (main thread)
     const AppSettings *settings = nullptr;
     // Changes the settings and stores them (main thread). The change may be kept and run again once
@@ -54,6 +56,8 @@ struct Services {
     // Opens the player on queue[index], with the queue for previous/next (network folders: the
     // entries' paths are libVLC addresses).
     std::function<void(std::vector<wnk::platform::FileEntry> queue, size_t index)> play_queue;
+    // Opens the picture viewer on queue[index] (image_viewer.hpp); left/right step through the queue.
+    std::function<void(std::vector<wnk::platform::FileEntry> queue, size_t index)> view_images;
     std::function<void()> open_stream;  // the Network tab's "Open a network stream" dialog
 };
 
@@ -91,6 +95,7 @@ class HomePage : public Page {
     void refresh_volumes(wnk::ui::Ui &ui, bool force);
     void show_recent(wnk::ui::Ui &ui, std::vector<wnk::platform::FileEntry> files);
     void show_rail(wnk::ui::Ui &ui);  // the selected list: continue watching, or recently added
+    std::string rail_thumbnail(size_t i);  // the thumbnail of the rail's item i, if there is one yet
     std::string no_drive_text() const;  // the rail's note when no drive can be read
 
     Services &s_;

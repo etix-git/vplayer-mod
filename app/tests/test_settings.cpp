@@ -61,6 +61,19 @@ TEST("settings_json_views") {
     CHECK(bad.views.at("music").list);
 }
 
+TEST("settings_json_slideshow") {
+    CHECK_EQ(AppSettings{}.slideshow_s, 5);
+    CHECK_EQ(settings_from_json("{}").slideshow_s, 5);
+    AppSettings s;
+    s.slideshow_s = 20;
+    CHECK_EQ(settings_from_json(settings_json(s)).slideshow_s, 20);
+    // Not one of 2, 5, 10, 20, 30, 60: the nearest (the shorter one on a tie).
+    CHECK_EQ(settings_from_json(R"({"slideshow_s": 7})").slideshow_s, 5);
+    CHECK_EQ(settings_from_json(R"({"slideshow_s": 45})").slideshow_s, 30);
+    CHECK_EQ(settings_from_json(R"({"slideshow_s": 1000})").slideshow_s, 60);
+    CHECK_EQ(settings_from_json(R"({"slideshow_s": -3})").slideshow_s, 2);
+}
+
 TEST("settings_json_bar") {
     AppSettings s;
     CHECK_EQ(s.bar_opacity, 85);
@@ -240,6 +253,15 @@ TEST("settings_json_root_usb_share") {
     s.root_usb_share = true;
     CHECK(settings_from_json(settings_json(s)).root_usb_share);
     CHECK(!settings_from_json("{\"root_usb_share\":\"yes\"}").root_usb_share);  // not a boolean
+}
+
+TEST("settings_json_replace_tv_player") {
+    CHECK(!AppSettings{}.replace_tv_player);                            // off by default
+    CHECK(!settings_from_json("{\"resume\":true}").replace_tv_player);  // saved before it existed
+    AppSettings s;
+    s.replace_tv_player = true;
+    CHECK(settings_from_json(settings_json(s)).replace_tv_player);
+    CHECK(!settings_from_json("{\"replace_tv_player\":1}").replace_tv_player);  // not a boolean
 }
 
 TEST("settings_json_ui_language") {
