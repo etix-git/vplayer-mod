@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 
 #include "images.hpp"
+#include "kit_compat/cell_refresh.hpp"
 #include "kit_compat/image_kinds.hpp"
 #include "library.hpp"
 #include "thumbnails.hpp"
@@ -243,12 +244,11 @@ void HomePage::update(Ui &ui, float dt) {
     Page::update(ui, dt);
     if (s_.thumbnails != nullptr && s_.thumbnails->generation() != thumbs_gen_) {  // new thumbnails
         thumbs_gen_ = s_.thumbnails->generation();
-        if ((rail_mode_ == 1 && !recent_.empty()) || (rail_mode_ == 0 && !continue_.empty())) {
-            const bool had = ui.has_focus_within(rail_);
-            const size_t at = rail_->focused_index();
-            show_rail(ui);
-            if (had) rail_->focus_index(ui, at);
-        }
+        // Into the tiles on screen, in place (KIT-GAP(cell-refresh)): show_rail would make every tile
+        // again, and each would blink. Tiles made later take theirs from the factory.
+        compat::for_each_live_cell(*rail_, [this](size_t i, View &cell) {
+            if (const std::string url = rail_thumbnail(i); !url.empty()) ui::set_thumbnail(&cell, url);
+        });
     }
     // Resume points changed (a file was played): the "Continue watching" list follows.
     if (s_.history != nullptr && s_.history->loaded() && s_.history->generation() != history_gen_) {
@@ -341,18 +341,7 @@ void HomePage::show_rail(Ui &) {
             t.tint = ui::tint_for(h.name);
             t.badge = extension_upper(h.name);
             const bool remote = h.path.find("://") != std::string::npos;
-            // A local video's thumbnail (the cache knows a file by its path, size and date).
-            struct stat st {};
-            if (!remote && s_.thumbnails != nullptr && platform::file_kind(h.name) == platform::FileKind::Video &&
-                ::stat(h.path.c_str(), &st) == 0) {
-                platform::FileEntry e;
-                e.name = h.name;
-                e.path = h.path;
-                e.kind = platform::FileKind::Video;
-                e.size = static_cast<uint64_t>(st.st_size);
-                e.modified_s = static_cast<int64_t>(st.st_mtime);
-                t.image_url = s_.thumbnails->get(e);
-            }
+            t.image_url = rail_thumbnail(i);
             t.subtitle = remote ? tr("From {time} · network", {{"time", clock_text(h.position_ms)}})
                                 : tr("From {time}", {{"time", clock_text(h.position_ms)}});
             if (h.length_ms > h.position_ms) {
@@ -376,6 +365,25 @@ void HomePage::show_rail(Ui &) {
     if (recent_.empty()) {
         recent_empty_->set_text(volumes_.empty() ? no_drive_text() : tr("No videos found on the connected drives."));
     }
+}
+
+std::string HomePage::rail_thumbnail(size_t i) {
+    if (s_.thumbnails == nullptr) return {};
+    if (rail_mode_ != 0) return i < recent_.size() ? s_.thumbnails->get(recent_[i]) : std::string();
+    if (i >= continue_.size()) return {};
+    // A local video's thumbnail (the cache knows a file by its path, size and date).
+    const auto &h = continue_[i];
+    struct stat st {};
+    if (h.path.find("://") != std::string::npos || platform::file_kind(h.name) != platform::FileKind::Video ||
+        ::stat(h.path.c_str(), &st) != 0)
+        return {};
+    platform::FileEntry e;
+    e.name = h.name;
+    e.path = h.path;
+    e.kind = platform::FileKind::Video;
+    e.size = static_cast<uint64_t>(st.st_size);
+    e.modified_s = static_cast<int64_t>(st.st_mtime);
+    return s_.thumbnails->get(e);
 }
 
 // ==== BrowsePage =====================================================================================
@@ -470,11 +478,12 @@ void BrowsePage::update(Ui &ui, float dt) {
     Page::update(ui, dt);
     if (s_.thumbnails != nullptr && s_.thumbnails->generation() != thumbs_gen_) {  // new thumbnails
         thumbs_gen_ = s_.thumbnails->generation();
-        if (!folder_.empty() && !entries_.empty()) {
-            const bool had = ui.has_focus_within(items_);
-            const size_t at = items_->focused_index();
-            show_items();
-            if (had) items_->focus_index(ui, at);
+        // In place, as on Home (KIT-GAP(cell-refresh)); the drives' list has none.
+        if (!folder_.empty()) {
+            compat::for_each_live_cell(items_->collection(), [this](size_t i, View &cell) {
+                if (i >= entries_.size()) return;
+                if (const std::string url = s_.thumbnails->get(entries_[i]); !url.empty()) ui::set_thumbnail(&cell, url);
+            });
         }
     }
     poll_ += dt;

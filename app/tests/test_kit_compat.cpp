@@ -5,18 +5,28 @@
 #define WNK_TEST_MAIN
 #include "wnk_test.hpp"
 
+#include "kit_compat/cell_refresh.hpp"
+#include "kit_compat/image_fade.hpp"
 #include "kit_compat/kit_compat.hpp"
 #include "still_encode.hpp"
 
 #include "wnk/image/image.hpp"
 #include "wnk/platform/files.hpp"
+#include "wnk/ui/collection.hpp"
+#include "wnk/ui/ui.hpp"
+#include "wnk/ui/widgets.hpp"
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
+#include <map>
+#include <memory>
 #include <string>
+#include <vector>
 
 using namespace vplayer;
 using wnk::platform::FileKind;
@@ -236,4 +246,211 @@ TEST("canary decode-limits: the kit refuses a JPEG over 16 MiB (else delete kit_
     CHECK(d.image == nullptr);
     CHECK(d.error == wnk::image::ImageError::TooLarge);
     CHECK_EQ(wnk::image::DecodeLimits{}.max_dimension, 8192);
+}
+
+// --- the UI gaps: a Ui drawn into a recorder, with pictures that arrive when the test says ---
+
+namespace {
+
+namespace kui = wnk::ui;
+using wnk::Rect;
+using wnk::Size;
+
+// Records the boxes filled and the pictures drawn (with their opacity); text is half its size wide.
+class Recorder : public wnk::render::Renderer {
+ public:
+    struct Drawn {
+        Rect rect;
+        float alpha;
+    };
+    std::vector<Drawn> fills, images;
+
+    bool filled(const Rect &r) const {
+        return std::any_of(fills.begin(), fills.end(), [&r](const Drawn &d) { return d.rect == r; });
+    }
+
+    void set_logical_size(Size) override {}
+    void begin_frame(int, int) override {
+        fills.clear();
+        images.clear();
+    }
+    const wnk::render::CanvasMapping &mapping() const override { return map_; }
+    void clear(wnk::render::Color) override {}
+    void push_clip(const Rect &) override {}
+    void pop_clip() override {}
+    void push_translate(float dx, float dy) override {
+        stack_.push_back(at_);
+        at_.x += dx;
+        at_.y += dy;
+    }
+    void pop_translate() override {
+        at_ = stack_.back();
+        stack_.pop_back();
+    }
+    void fill_rect(const Rect &r, wnk::render::Color c, float) override { fills.push_back({shift(r), c.a}); }
+    void stroke_rect(const Rect &, wnk::render::Color, float, float) override {}
+    void draw_image(wnk::render::TextureId, const Rect &dst, wnk::render::Color tint, const Rect &) override {
+        images.push_back({shift(dst), tint.a});
+    }
+    float draw_text(const wnk::render::TextStyle &s, wnk::Point, std::string_view t) override { return measure_text(s, t); }
+    float measure_text(const wnk::render::TextStyle &s, std::string_view t) const override {
+        return static_cast<float>(t.size()) * s.size * 0.5f;
+    }
+    float line_height(const wnk::render::TextStyle &s) const override { return s.size * 1.25f; }
+    float ascent(const wnk::render::TextStyle &s) const override { return s.size; }
+    void end_frame() override {}
+    wnk::render::TextureId create_texture(int, int, const uint8_t *) override { return 1; }
+    bool destroy_texture(wnk::render::TextureId) override { return true; }
+    wnk::render::FontId load_font(std::vector<uint8_t>, std::string *) override { return 1; }
+    wnk::render::FontId load_font_file(const std::string &, std::string *) override { return 1; }
+    wnk::render::RenderStats stats() const override { return {}; }
+    wnk::render::GpuInfo gpu_info() const override { return {}; }
+
+ private:
+    Rect shift(Rect r) const { return {r.x + at_.x, r.y + at_.y, r.w, r.h}; }
+    wnk::render::CanvasMapping map_;
+    wnk::Point at_;
+    std::vector<wnk::Point> stack_;
+};
+
+// Answers on the main thread later, as the kit's source does: when the test calls complete().
+struct Pictures : kui::ImageSource {
+    std::vector<std::pair<Ticket, std::function<void(Loaded)>>> pending;
+    Ticket next = 1;
+    Ticket load(const std::string &, int, int, std::function<void(Loaded)> done) override {
+        pending.emplace_back(next, std::move(done));
+        return next++;
+    }
+    void cancel(Ticket t) override {
+        pending.erase(std::remove_if(pending.begin(), pending.end(), [t](const auto &p) { return p.first == t; }),
+                      pending.end());
+    }
+    wnk::render::TextureId texture(const std::string &) override { return 7; }
+    void complete(bool ok = true) {
+        auto p = std::move(pending);
+        pending.clear();
+        for (auto &x : p) {
+            Loaded l;
+            l.ok = ok;
+            l.key = "k";
+            l.width = 320;
+            l.height = 180;
+            x.second(l);
+        }
+    }
+};
+
+struct Screen {
+    Recorder r;
+    kui::Ui ui{r, kui::Theme{}};
+    Pictures pictures;
+    Screen() { ui.set_image_source(&pictures); }
+    void frame(float dt = 1.0f / 60) {
+        ui.update(dt);
+        r.begin_frame(1920, 1080);
+        ui.draw();
+    }
+};
+
+const Rect kThumb{0, 0, 316, 186};
+
+}  // namespace
+
+// --- image-fade ---
+
+TEST("image-fade: FadeInImage draws nothing until loaded, then fades in over what it covers") {
+    Screen s;
+    auto &icon = s.ui.root().add<kui::View>();
+    icon.set_size(64, 64).set_align(kui::Align::Start, kui::Align::Start);
+    auto &img = s.ui.root().add<compat::FadeInImage>("file:///thumb.bmp", 0.15f);
+    img.set_size(kThumb.w, kThumb.h).set_align(kui::Align::Start, kui::Align::Start);
+    img.set_covers(&icon);
+    s.frame();
+    REQUIRE(s.pictures.pending.size() == 1);
+    CHECK(s.r.images.empty());
+    CHECK(!s.r.filled(kThumb));  // no grey placeholder
+    CHECK_EQ(icon.opacity(), 1.0f);
+
+    s.pictures.complete();
+    s.frame(0.05f);  // a third of the fade
+    REQUIRE(s.r.images.size() == 1);
+    CHECK(s.r.images[0].rect == kThumb);
+    CHECK(s.r.images[0].alpha > 0.25f && s.r.images[0].alpha < 0.45f);
+    CHECK_EQ(icon.opacity(), 1.0f);  // still seen through it
+    for (int i = 0; i < 3; ++i) s.frame(0.05f);
+    CHECK_EQ(img.shown(), 1.0f);
+    REQUIRE(s.r.images.size() == 1);
+    CHECK_EQ(s.r.images[0].alpha, 1.0f);
+    CHECK_EQ(icon.opacity(), 0.0f);  // covered: hidden
+
+    // Another picture: the icon again until it is in, and for good if it fails.
+    img.set_url("file:///other.bmp");
+    s.frame();
+    CHECK(s.r.images.empty());
+    CHECK_EQ(icon.opacity(), 1.0f);
+    s.pictures.complete(false);
+    s.frame();
+    CHECK(img.state() == kui::ImageView::State::Failed);
+    CHECK(s.r.images.empty());
+    CHECK(!s.r.filled(kThumb));
+    CHECK_EQ(icon.opacity(), 1.0f);
+}
+
+TEST("canary image-fade: the kit's ImageView shows grey while loading, then the picture at once "
+     "(else delete kit_compat/image_fade.*)") {
+    Screen s;
+    auto &img = s.ui.root().add<kui::ImageView>("file:///thumb.bmp");
+    img.set_size(kThumb.w, kThumb.h).set_align(kui::Align::Start, kui::Align::Start);
+    s.frame();
+    REQUIRE(s.pictures.pending.size() == 1);  // even a memory hit answers on a later frame
+    CHECK(s.r.images.empty());
+    CHECK(s.r.filled(kThumb));  // the placeholder
+    s.pictures.complete();
+    s.frame();
+    REQUIRE(s.r.images.size() == 1);
+    CHECK_EQ(s.r.images[0].alpha, 1.0f);  // no fade
+}
+
+// --- cell-refresh ---
+
+TEST("cell-refresh: for_each_live_cell visits the cells that exist, in order") {
+    Screen s;
+    auto &rail = s.ui.root().add<kui::CollectionView>(kui::Axis::Horizontal, 1, Size{200, 300}, 20);
+    rail.set_width(kui::Dim::fixed(1000)).set_align(kui::Align::Start, kui::Align::Start);
+    rail.set_items(50, [](kui::Ui &, size_t) { return std::make_unique<kui::View>(); });
+    s.frame();
+    s.frame();
+    std::vector<size_t> seen;
+    compat::for_each_live_cell(rail, [&](size_t i, kui::View &cell) {
+        CHECK(&cell == rail.cell(i));
+        seen.push_back(i);
+    });
+    CHECK_EQ(seen.size(), rail.live_count());
+    CHECK(!seen.empty() && seen.size() < 50);  // the ones on screen, not all
+    CHECK_EQ(seen.front(), size_t{0});
+    CHECK(std::is_sorted(seen.begin(), seen.end()));
+    rail.set_items(0, {});
+    size_t none = 0;
+    compat::for_each_live_cell(rail, [&none](size_t, kui::View &) { ++none; });
+    CHECK_EQ(none, size_t{0});
+}
+
+TEST("canary cell-refresh: set_items() makes every live cell again (else delete kit_compat/cell_refresh.hpp)") {
+    Screen s;
+    auto &rail = s.ui.root().add<kui::CollectionView>(kui::Axis::Horizontal, 1, Size{200, 300}, 20);
+    rail.set_width(kui::Dim::fixed(1000)).set_align(kui::Align::Start, kui::Align::Start);
+    std::map<size_t, int> made;
+    auto factory = [&made](kui::Ui &, size_t i) {
+        ++made[i];
+        return std::make_unique<kui::View>();
+    };
+    rail.set_items(50, factory);
+    s.frame();
+    std::vector<size_t> live;
+    for (size_t i = 0; i < 50; ++i)
+        if (rail.cell(i) != nullptr) live.push_back(i);
+    REQUIRE(!live.empty());
+    rail.set_items(50, factory);  // the same items
+    s.frame();
+    for (size_t i : live) CHECK_EQ(made[i], 2);
 }

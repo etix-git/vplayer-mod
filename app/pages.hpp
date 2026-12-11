@@ -95,6 +95,7 @@ class HomePage : public Page {
     void refresh_volumes(wnk::ui::Ui &ui, bool force);
     void show_recent(wnk::ui::Ui &ui, std::vector<wnk::platform::FileEntry> files);
     void show_rail(wnk::ui::Ui &ui);  // the selected list: continue watching, or recently added
+    std::string rail_thumbnail(size_t i);  // the thumbnail of the rail's item i, if there is one yet
     std::string no_drive_text() const;  // the rail's note when no drive can be read
 
     Services &s_;

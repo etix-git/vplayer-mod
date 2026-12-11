@@ -131,7 +131,7 @@ struct TileSpec {
     std::string title;
     std::string subtitle;
     std::string icon_url;      // centred in the thumbnail; empty for none
-    std::string image_url;     // fills the thumbnail (a video frame, an album cover); replaces the icon
+    std::string image_url;     // fills the thumbnail (a video frame, an album cover), over the icon once loaded
     std::string logo_url;      // a channel logo: large, whole, centred on the tint; replaces the icon
     Color tint = col::surface;
     std::string badge;         // top left, e.g. "MKV"
@@ -169,12 +169,17 @@ class Tile : public wnk::ui::Column {
     explicit Tile(const TileSpec &spec);
     wnk::Rect focus_bounds() const override;
     std::string accessible_text() const override { return title_ + ", " + subtitle_; }
+    // Fills the thumbnail with the picture at `url` (TileSpec::image_url), fading it in over the icon
+    // once it is loaded; the same URL again changes nothing, an empty one leaves the icon.
+    void set_image(const std::string &url);
 
  protected:
     void on_focus_changed(wnk::ui::Ui &ui, bool focused) override;
 
  private:
     View *thumb_ = nullptr;
+    View *icon_layer_ = nullptr, *image_slot_ = nullptr;
+    std::string image_url_;
     std::string title_, subtitle_;
 };
 
@@ -184,13 +189,20 @@ class ListRow : public wnk::ui::Row {
  public:
     explicit ListRow(const TileSpec &spec);
     std::string accessible_text() const override { return title_ + ", " + subtitle_ + (meta_.empty() ? "" : ", " + meta_); }
+    void set_image(const std::string &url);  // as Tile::set_image
 
  protected:
     void on_focus_changed(wnk::ui::Ui &ui, bool focused) override;
 
  private:
+    View *icon_layer_ = nullptr, *image_slot_ = nullptr;
+    std::string image_url_;
     std::string title_, subtitle_, meta_;
 };
+
+// The picture of a cell an ItemsView or a rail made (a Tile or a ListRow), changed in place: a new
+// thumbnail for a tile on screen, without making the tiles again. Other views are left alone.
+void set_thumbnail(wnk::ui::View *cell, const std::string &url);
 
 // A page's items as the tile grid or as a list (one or the other shows): two MenuGrids (the kit's
 // CollectionView keeps its columns and cell size), the items built from TileSpecs by either. Switching
@@ -214,6 +226,7 @@ class ItemsView : public wnk::ui::View {
     void set_list(wnk::ui::Ui &ui, bool list);
     // The collection showing (for has_focus_within and the like).
     wnk::ui::View *active_view() { return active(); }
+    const wnk::ui::CollectionView &collection() const { return *active(); }  // its live cells
 
  private:
     MenuGrid *active() const { return list_mode_ ? list_ : grid_; }
