@@ -5,11 +5,15 @@
 // fifth of the way in (at most 10 minutes) and hands the first picture over through libVLC's video
 // callbacks, scaled by VLC to 320 wide. The picture is written as a BMP (which the kit's image loader
 // reads) in a cache folder, named after the file's path, size and date, so a changed file gets a
-// new one. A file that fails is not tried again this run.
+// new one. The folder is a BoundedFileCache (bounded_cache.hpp): it never grows past its limits, and
+// a thumbnail it evicted is simply made again when it is next shown. A file that fails is not tried
+// again this run.
 //
 // While a player screen is open thumbnailing pauses (set_paused), so it never competes with playback.
 // Builds without libVLC (the host) make none.
 #pragma once
+
+#include "bounded_cache.hpp"
 
 #include "wnk/async/async.hpp"
 #include "wnk/platform/files.hpp"
@@ -37,7 +41,7 @@ std::string bmp_from_bgra(const uint8_t *pixels, int width, int height);
 class Thumbnails {
  public:
     // `cache_dir` is created if missing. `vlc` may be null (no thumbnails).
-    Thumbnails(libvlc_instance_t *vlc, std::string cache_dir, wnk::async::MainDispatcher &main);
+    Thumbnails(libvlc_instance_t *vlc, std::string cache_dir, CacheLimits limits, wnk::async::MainDispatcher &main);
     ~Thumbnails();
     Thumbnails(const Thumbnails &) = delete;
     Thumbnails &operator=(const Thumbnails &) = delete;
@@ -50,18 +54,16 @@ class Thumbnails {
 
  private:
     void run();
-    bool make(const std::string &path, const std::string &out);
+    std::string make(const std::string &path);  // the BMP, or empty
 
     libvlc_instance_t *vlc_;
-    std::string dir_;
+    std::unique_ptr<BoundedFileCache> cache_;
     wnk::async::MainDispatcher &main_;
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     uint64_t generation_ = 0;                  // main thread
-    std::map<std::string, std::string> ready_;  // path → URL (main thread)
-
     std::mutex mu_;
     std::condition_variable cv_;
-    std::deque<std::pair<std::string, std::string>> queue_;  // path, cache file
+    std::deque<std::pair<std::string, std::string>> queue_;  // path, cache name
     std::set<std::string> queued_, failed_;
     bool paused_ = false, stop_ = false;
     std::atomic<bool> quitting_{false};  // make() gives up its waits at once

@@ -34,7 +34,7 @@ struct libvlc_instance_t;
 namespace vplayer {
 
 struct NetEntry {
-    enum class Kind : uint8_t { Server, Folder, Video, Audio, Subtitle, Media, Other };
+    enum class Kind : uint8_t { Server, Folder, Video, Audio, Subtitle, Media, Image, Other };
     std::string name;
     std::string mrl;     // what libVLC opens (and lists, for servers and folders)
     Kind kind = Kind::Other;
@@ -107,6 +107,7 @@ struct LaunchQueue {
     int64_t at_ms = -1;                           // where to start queue[index], -1: its resume point
     // External subtitle files the caller gave: (an entry's path, the subtitle file's path or URL).
     std::vector<std::pair<std::string, std::string>> subtitles;
+    bool pictures = false;                        // the queue is pictures, for the viewer (payload)
 };
 // The list of a {"play": url, "queue": [{"url": ..., "title": ...} or url, ...], "index": n,
 // "group": "..."} launch (Lampa's plugin: a series' episodes on TorrServer). Each entry is named by
@@ -117,10 +118,12 @@ LaunchQueue parse_launch_queue(const std::string &params_json);
 // The launch parameters of the TV's own player, as Lampa's "WebOS" player, the TV's DLNA renderer
 // (dmr) and its USB manager (asm) send them to com.webos.app.mediadiscovery/photovideo:
 // {"payload": [{"fullPath": url or path, "fileName": ..., "mediaType": "VIDEO"|"AUDIO"|"PHOTO",
-// "lastPlayPosition": seconds or -1, "subtitle": url or "", ...}], "startIndex": n}. The files in
-// it as the queue (pictures left out: Pylon shows none), named by "fileName"'s last part, else by
-// their own; "startIndex" (or "index") the one to start, its "lastPlayPosition" (seconds, as Lampa
-// sends it) the start point. `queue` stays empty without a payload or anything playable in it.
+// "lastPlayPosition": seconds or -1, "subtitle": url or "", ...}], "startIndex": n}. "startIndex" (or
+// "index") is the one to start (the first with a path from there, else the first). When it is a
+// picture ("PHOTO", "IMAGE", or a picture's name without a type), the queue is the payload's pictures
+// for the viewer (`pictures`); else its other files for the player, its "lastPlayPosition" (seconds,
+// as Lampa sends it) the start point. Entries are named by "fileName"'s last part, else by their own.
+// `queue` stays empty without a payload or anything in it.
 LaunchQueue parse_payload_launch(const std::string &params_json);
 
 // ---- saved servers and addresses ----

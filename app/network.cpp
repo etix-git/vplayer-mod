@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "network.hpp"
+#include "kit_compat/image_kinds.hpp"
 #include "tr.hpp"
 #include "vlc_engine.hpp"
 
@@ -183,11 +184,11 @@ bool looks_like_url(const std::string &text) {
 
 NetEntry::Kind net_kind(const std::string &name, bool folder) {
     if (folder) return NetEntry::Kind::Folder;
-    switch (wnk::platform::file_kind(name)) {
+    switch (compat::file_kind(name)) {  // KIT-GAP(image-ext)
         case wnk::platform::FileKind::Video: return NetEntry::Kind::Video;
         case wnk::platform::FileKind::Audio: return NetEntry::Kind::Audio;
         case wnk::platform::FileKind::Subtitle: return NetEntry::Kind::Subtitle;
-        case wnk::platform::FileKind::Image:
+        case wnk::platform::FileKind::Image: return NetEntry::Kind::Image;
         case wnk::platform::FileKind::Playlist: return NetEntry::Kind::Other;
         default: break;
     }
@@ -199,7 +200,10 @@ wnk::platform::FileEntry to_file_entry(const NetEntry &e) {
     wnk::platform::FileEntry f;
     f.name = e.name;
     f.path = e.mrl;
-    f.kind = e.kind == NetEntry::Kind::Audio ? wnk::platform::FileKind::Audio : wnk::platform::FileKind::Video;
+    f.kind = e.kind == NetEntry::Kind::Audio   ? wnk::platform::FileKind::Audio
+             : e.kind == NetEntry::Kind::Image ? wnk::platform::FileKind::Image
+                                               : wnk::platform::FileKind::Video;
+    f.modified_s = e.date_s;
     return f;
 }
 
@@ -268,7 +272,13 @@ LaunchQueue parse_payload_launch(const std::string &params_json) {
         const auto it = o.find(key);
         return it != o.end() && it->is_string() ? it->get<std::string>() : std::string();
     };
-    bool have_start = false;
+    struct Item {
+        wnk::platform::FileEntry entry;
+        int64_t at_ms = -1;
+        std::string subtitle;
+    };
+    std::vector<Item> items;
+    size_t first = SIZE_MAX;  // the one to start, among `items`
     for (size_t i = 0; i < payload->size(); ++i) {
         const auto &x = (*payload)[i];
         if (!x.is_object()) continue;
@@ -276,28 +286,39 @@ LaunchQueue parse_payload_launch(const std::string &params_json) {
         if (path.empty()) continue;
         std::string type = text(x, "mediaType");
         for (char &c : type) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-        if (type == "PHOTO" || type == "IMAGE") continue;  // Pylon shows no pictures
         if (path.rfind("file://", 0) == 0) path = percent_decode(path.substr(7));
-        wnk::platform::FileEntry e;
+        Item item;
+        auto &e = item.entry;
         e.path = path;
         // "fileName": Lampa's is the file's path in the torrent ("Show.S01/Show.S01E03.mkv").
         std::string name = text(x, "fileName");
         name = name.substr(name.find_last_of('/') == std::string::npos ? 0 : name.find_last_of('/') + 1);
         e.name = name.empty() ? location_name(path) : name;
-        if (type == "AUDIO" || type == "MUSIC") e.kind = wnk::platform::FileKind::Audio;
+        if (type == "PHOTO" || type == "IMAGE") e.kind = wnk::platform::FileKind::Image;
+        else if (type == "AUDIO" || type == "MUSIC") e.kind = wnk::platform::FileKind::Audio;
         else if (type == "VIDEO") e.kind = wnk::platform::FileKind::Video;
-        else e.kind = wnk::platform::file_kind(e.name);
-        // The one to start: "startIndex"'s, else the first playable after it.
-        if (!have_start && i >= start) {
-            have_start = true;
-            out.index = out.queue.size();
-            if (auto it = x.find("lastPlayPosition"); it != x.end() && it->is_number() && it->get<double>() > 0)
-                out.at_ms = static_cast<int64_t>(it->get<double>() * 1000);
-        }
-        if (std::string sub = text(x, "subtitle"); !sub.empty()) out.subtitles.emplace_back(e.path, std::move(sub));
-        out.queue.push_back(std::move(e));
+        else e.kind = compat::file_kind(e.name);  // KIT-GAP(image-ext)
+        if (auto it = x.find("lastPlayPosition"); it != x.end() && it->is_number() && it->get<double>() > 0)
+            item.at_ms = static_cast<int64_t>(it->get<double>() * 1000);
+        item.subtitle = text(x, "subtitle");
+        if (first == SIZE_MAX && i >= start) first = items.size();
+        items.push_back(std::move(item));
     }
-    if (!have_start) out.index = 0;  // "startIndex" past what plays: the first
+    if (items.empty()) return out;
+    const bool past_end = first == SIZE_MAX;  // "startIndex" past the end: the first, from its start
+    if (past_end) first = 0;
+    // The start's kind picks the screen: pictures go to the viewer, the rest to the player.
+    out.pictures = items[first].entry.kind == wnk::platform::FileKind::Image;
+    for (size_t i = 0; i < items.size(); ++i) {
+        auto &it = items[i];
+        if ((it.entry.kind == wnk::platform::FileKind::Image) != out.pictures) continue;
+        if (i == first) {
+            out.index = out.queue.size();
+            if (!out.pictures && !past_end) out.at_ms = it.at_ms;
+        }
+        if (!out.pictures && !it.subtitle.empty()) out.subtitles.emplace_back(it.entry.path, std::move(it.subtitle));
+        out.queue.push_back(std::move(it.entry));
+    }
     return out;
 }
 

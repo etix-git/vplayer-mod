@@ -141,7 +141,9 @@ TEST("payload_launch") {
     REQUIRE(q.queue.size() == 1);
     CHECK_EQ(q.queue[0].path, std::string("/tmp/usb/sda/sda1/A B.mkv"));
     CHECK_EQ(q.queue[0].name, std::string("A B.mkv"));
-    // A list: pictures left out, "startIndex" over the payload, its position, audio, a subtitle.
+    CHECK(!q.pictures);
+    // A list: pictures left out (it starts with a video), "startIndex" over the payload, its position,
+    // audio, a subtitle.
     q = parse_payload_launch(R"({"startIndex":2,"payload":[)"
                              R"({"fullPath":"/u/a.mkv","mediaType":"VIDEO"},)"
                              R"({"fullPath":"/u/p.jpg","mediaType":"PHOTO"},)"
@@ -155,15 +157,31 @@ TEST("payload_launch") {
     REQUIRE(q.subtitles.size() == 1);
     CHECK_EQ(q.subtitles[0].first, std::string("/u/b.mkv"));
     CHECK_EQ(q.subtitles[0].second, std::string("http://x/b.srt"));
-    // "startIndex" at a picture: the next file that plays; past the end: the first.
-    q = parse_payload_launch(R"({"startIndex":1,"payload":[{"fullPath":"/u/a.mkv"},{"fullPath":"/u/p.jpg","mediaType":"PHOTO"},)"
-                             R"({"fullPath":"/u/b.mkv"}]})");
+    // "startIndex" at a picture: the payload's pictures, for the viewer (a picture's name without a type
+    // counts, the TV's USB manager sends types); past the end: the first.
+    q = parse_payload_launch(R"({"startIndex":2,"payload":[{"fullPath":"/u/a.mkv"},{"fullPath":"/u/p.jpg","mediaType":"PHOTO"},)"
+                             R"({"fullPath":"/u/b.mkv"},{"fullPath":"file:///u/q%201.png","mediaType":"PHOTO"},)"
+                             R"({"fullPath":"/u/r.tif"}]})");
+    CHECK_EQ(q.index, size_t{1});  // startIndex 2 is b.mkv, the second video: the player, without the pictures
+    CHECK(!q.pictures);
+    REQUIRE(q.queue.size() == 2);
+    q = parse_payload_launch(R"({"startIndex":3,"payload":[{"fullPath":"/u/a.mkv"},{"fullPath":"/u/p.jpg","mediaType":"PHOTO"},)"
+                             R"({"fullPath":"/u/b.mkv"},{"fullPath":"file:///u/q%201.png","mediaType":"PHOTO"},)"
+                             R"({"fullPath":"/u/r.tif","lastPlayPosition":9}]})");
+    CHECK(q.pictures);
+    REQUIRE(q.queue.size() == 3);  // p.jpg, q 1.png, r.tif
     CHECK_EQ(q.index, size_t{1});
+    CHECK_EQ(q.queue[1].path, std::string("/u/q 1.png"));
+    CHECK(q.queue[2].kind == FK::Image);
+    CHECK_EQ(q.at_ms, int64_t{-1});  // no position for pictures
     q = parse_payload_launch(R"({"index":9,"payload":[{"fullPath":"/u/a.mkv","lastPlayPosition":5},{"fullPath":"/u/b.mkv"}]})");
     CHECK_EQ(q.index, size_t{0});
     CHECK_EQ(q.at_ms, int64_t{-1});
-    // Nothing that plays: empty.
-    CHECK(parse_payload_launch(R"({"payload":[{"fullPath":"/u/p.jpg","mediaType":"PHOTO"}]})").queue.empty());
+    // One picture: the viewer with it.
+    q = parse_payload_launch(R"({"payload":[{"fullPath":"/u/p.jpg","mediaType":"PHOTO"}]})");
+    CHECK(q.pictures);
+    CHECK_EQ(q.queue.size(), size_t{1});
+    // Nothing in it: empty.
     CHECK(parse_payload_launch(R"({"payload":[{"fileName":"x"}]})").queue.empty());
     CHECK(parse_payload_launch(R"({"payload":"x"})").queue.empty());
     CHECK(parse_payload_launch(R"({"play":"/u/a.mkv"})").queue.empty());

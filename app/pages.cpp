@@ -3,6 +3,8 @@
 
 #include <sys/stat.h>
 
+#include "images.hpp"
+#include "kit_compat/image_kinds.hpp"
 #include "library.hpp"
 #include "thumbnails.hpp"
 #include "tr.hpp"
@@ -61,6 +63,9 @@ std::string parent_of(const std::string &path) {
     return slash == std::string::npos || slash == 0 ? std::string("/") : path.substr(0, slash);
 }
 
+// A picture larger than this shows its icon on its tile, not itself.
+constexpr uint64_t kTilePictureMaxBytes = 8u << 20;
+
 TileSpec entry_tile(const platform::FileEntry &e, Thumbnails *thumbs = nullptr) {
     TileSpec t;
     if (const std::string kind = disc_folder_kind(e.path); !kind.empty()) {  // a disc folder (first)
@@ -117,7 +122,12 @@ TileSpec entry_tile(const platform::FileEntry &e, Thumbnails *thumbs = nullptr) 
             t.subtitle = tr("Playlist · {format}", {{"format", extension_upper(e.name)}});
             break;
         case platform::FileKind::Image:
+            // The picture itself where the kit reads it as it is (it decodes at the tile's size); the
+            // icon for the formats libVLC makes and for files too big to decode for a tile.
+            if (!vlc_image(e.name) && e.size > 0 && e.size <= kTilePictureMaxBytes) t.image_url = "file://" + e.path;
             t.icon_url = ui::icon("image");
+            t.tint = ui::tint_for(e.name);
+            t.badge = extension_upper(e.name);
             t.subtitle = tr("Picture · {size}", {{"size", size}});
             break;
         default:
@@ -547,6 +557,7 @@ void BrowsePage::open(Ui &ui, const std::string &folder, const std::string &focu
         [folder](const wnk::async::CancellationToken &) {
             std::pair<std::vector<platform::FileEntry>, std::string> r;
             platform::list_folder(folder, &r.first, &r.second);
+            for (auto &e : r.first) compat::fix_kind(e);  // KIT-GAP(image-ext): TIFF, PSD... as pictures
             return r;
         },
         [this, focus_path](std::pair<std::vector<platform::FileEntry>, std::string> r) {
@@ -638,6 +649,18 @@ void BrowsePage::activate(Ui &ui, size_t i) {
         case platform::FileKind::Subtitle:
             ui.toast(tr("Subtitle files are used automatically when the video next to them plays."));
             break;
+        case platform::FileKind::Image: {
+            // The folder's pictures, in the order shown, for left/right.
+            std::vector<platform::FileEntry> pictures;
+            size_t at = 0;
+            for (const auto &x : entries_) {
+                if (x.kind != platform::FileKind::Image) continue;
+                if (x.path == e.path) at = pictures.size();
+                pictures.push_back(x);
+            }
+            if (s_.view_images) s_.view_images(std::move(pictures), at);
+            break;
+        }
         default:
             if (is_disc(e)) {
                 s_.play(e);

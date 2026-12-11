@@ -13,6 +13,7 @@
 #include "network_page.hpp"
 #include "playlists_page.hpp"
 #include "default_player.hpp"
+#include "image_viewer.hpp"
 #include "root_usb.hpp"
 #include "search.hpp"
 #include "thumbnails.hpp"
@@ -101,6 +102,27 @@ std::string app_dir_for(const std::string &app_dir, const std::string &app_id, c
         }
     }
     return {};
+}
+
+// Cache sizes (bounded_cache.hpp). On the TV's flash, or smaller in RAM: /tmp is a tmpfs, where
+// app_dir_for falls back when the app's folder cannot be written (standing in for Media Player).
+vplayer::CacheLimits thumbnail_limits(const std::string &dir) {
+    vplayer::CacheLimits l;
+    const bool ram = vplayer::on_tmpfs(dir);
+    l.max_bytes = ram ? 16u << 20 : 48u << 20;
+    l.max_entries = ram ? 64 : 400;
+    l.max_file_bytes = 1u << 20;  // a BMP 320 wide: ~230 KB for 16:9, ~730 KB for a 9:16 phone video
+    return l;
+}
+
+// The picture viewer's ready-made pictures (image_loader.hpp): a 1920×1080 JPEG is 0.3-1 MB.
+vplayer::CacheLimits still_limits(const std::string &dir) {
+    vplayer::CacheLimits l;
+    const bool ram = vplayer::on_tmpfs(dir);
+    l.max_bytes = ram ? 12u << 20 : 32u << 20;
+    l.max_entries = ram ? 16 : 64;
+    l.max_file_bytes = 3u << 20;
+    return l;
 }
 
 // Where the theme's copy for the next start is kept (ui/palette.hpp: read_theme_cache).
@@ -436,6 +458,9 @@ class App : public wnk::app::Delegate {
         services_.play_queue = [this, &ctx](std::vector<wnk::platform::FileEntry> queue, size_t index) {
             open_player(ctx.ui(), std::move(queue), index);
         };
+        services_.view_images = [this, &ctx](std::vector<wnk::platform::FileEntry> queue, size_t index) {
+            open_viewer(ctx.ui(), std::move(queue), index);
+        };
 
         nav_ = &ui.root().add<Navigator>();
         auto main = std::make_unique<MainScreen>(
@@ -503,10 +528,12 @@ class App : public wnk::app::Delegate {
                     if (engine_->remembers_signins() && !engine_->signins_encrypted())
                         dialogs_->remember_label = tr("Remember on this TV (this TV stores it unencrypted)");
                     main_->network().set_vlc(engine_->instance());
-                    thumbnails_ = std::make_unique<vplayer::Thumbnails>(engine_->instance(), thumbnail_dir(ctx),
-                                                                        ctx.dispatcher());
+                    const std::string thumbs = thumbnail_dir(ctx);
+                    thumbnails_ = std::make_unique<vplayer::Thumbnails>(engine_->instance(), thumbs,
+                                                                        thumbnail_limits(thumbs), ctx.dispatcher());
                     services_.thumbnails = thumbnails_.get();
                     services_.vlc = engine_->instance();
+                    if (images_) images_->set_vlc(engine_->instance());
                 }
                 WNK_LOGI(kCat, "hardware decoding: %s%s (Dolby Vision %s, Atmos %s)", r.hw_available ? "yes" : "no",
                          r.hw_available ? "" : (", " + r.hw_why).c_str(), r.hw.dolby_vision ? "yes" : "no",
@@ -586,6 +613,7 @@ class App : public wnk::app::Delegate {
         services_.thumbnails = nullptr;
         services_.vlc = nullptr;
         thumbnails_.reset();  // its thread uses libVLC: before the engine
+        if (images_) images_->shutdown();  // so does the picture loader's (a viewer may still hold it)
         dialogs_.reset();
         engine_.reset();
     }
@@ -665,11 +693,18 @@ class App : public wnk::app::Delegate {
         std::vector<wnk::platform::FileEntry> queue;  // never empty
         size_t index = 0;
         std::string group;  // the list's name ("group"), under the title
+        bool pictures = false;  // pictures (the system player's payload): the picture viewer, not the player
     };
 
     // A {"play": ...} launch: the caller's list as the queue (its "group" under the title), else the
     // file with its folder, as play() does.
     void play_launch(Ui &ui, LaunchPlay l) {
+        if (l.pictures) {
+            WNK_LOGI(kCat, "view: %s (%zu of %zu)", vplayer::loggable(l.queue[l.index].path).c_str(), l.index + 1,
+                     l.queue.size());
+            open_viewer(ui, std::move(l.queue), l.index, vplayer::PlayOrigin::Launch);
+            return;
+        }
         if (l.queue.size() < 2) {
             play(ui, l.queue.front(), vplayer::PlayOrigin::Launch);
             return;
@@ -742,6 +777,40 @@ class App : public wnk::app::Delegate {
             WNK_LOGI(kCat, "launch cover lifted: player");
         }
         nav_->push(ui, std::move(player));
+    }
+
+    // The picture viewer on queue[index], the list's other pictures for left/right. One already open
+    // (a relaunch) is replaced, as a player is.
+    void open_viewer(Ui &ui, std::vector<wnk::platform::FileEntry> queue, size_t index,
+                     vplayer::PlayOrigin origin = vplayer::PlayOrigin::Ui) {
+        if (queue.empty()) return;
+        if (auto *open = dynamic_cast<vplayer::ImageViewerScreen *>(nav_->top())) {
+            open->set_on_leave(nullptr);
+            open->close(ui);
+        } else if (auto *open_player = dynamic_cast<vplayer::PlayerScreen *>(nav_->top())) {
+            open_player->set_on_leave(nullptr);
+            open_player->close(ui);
+        }
+        auto viewer = std::make_unique<vplayer::ImageViewerScreen>(services_, image_loader(), std::move(queue), index);
+        // Sent by another app (the system player's payload): leaving quits, back to that app.
+        if (origin == vplayer::PlayOrigin::Launch && launch_exit_)
+            viewer->set_on_leave([this](Ui &) { quit_after_player([] {}, ""); });
+        if (main_->covered()) {
+            main_->uncover(ui, true);
+            WNK_LOGI(kCat, "launch cover lifted: picture viewer");
+        }
+        nav_->push(ui, std::move(viewer));
+    }
+
+    // The picture loader, made on first use (it reads its cache folder): ready-made pictures in the
+    // app's "stills" folder.
+    std::shared_ptr<vplayer::ImageLoader> image_loader() {
+        if (!images_) {
+            const std::string dir = app_dir_for(*services_.ctx, "stills");
+            images_ = std::make_shared<vplayer::ImageLoader>(dir, still_limits(dir), services_.ctx->dispatcher());
+            if (engine_) images_->set_vlc(engine_->instance());
+        }
+        return images_;
     }
 
     // A player another app started was left: release the playback, then store the history (both on
@@ -843,10 +912,10 @@ class App : public wnk::app::Delegate {
             if (q.queue.empty()) {
                 WNK_LOGI(kCat, "launch: the system player's payload holds nothing Pylon plays");
             } else {
-                WNK_LOGI(kCat, "launch: the system player's payload, %zu files", q.queue.size());
+                WNK_LOGI(kCat, "launch: the system player's payload, %zu %s", q.queue.size(), q.pictures ? "pictures" : "files");
                 if (pending_at_ms_ < 0 && q.at_ms > 0) pending_at_ms_ = q.at_ms;
                 pending_subtitles_ = std::move(q.subtitles);
-                start_launch(ctx, j, LaunchPlay{std::move(q.queue), q.index, {}});
+                start_launch(ctx, j, LaunchPlay{std::move(q.queue), q.index, {}, q.pictures});
             }
         }
         if (auto it = j.find("browse"); it != j.end() && it->is_string()) {
@@ -1111,6 +1180,7 @@ class App : public wnk::app::Delegate {
     std::shared_ptr<vplayer::VlcEngine> engine_;
     std::unique_ptr<vplayer::VlcDialogs> dialogs_;
     std::unique_ptr<vplayer::Thumbnails> thumbnails_;
+    std::shared_ptr<vplayer::ImageLoader> images_;  // the picture viewer's (image_loader())
     vplayer::PlayHistory history_;
     vplayer::RootUsbShare root_usb_;
     vplayer::AppSettings settings_;

@@ -56,6 +56,8 @@ struct Services {
     // Opens the player on queue[index], with the queue for previous/next (network folders: the
     // entries' paths are libVLC addresses).
     std::function<void(std::vector<wnk::platform::FileEntry> queue, size_t index)> play_queue;
+    // Opens the picture viewer on queue[index] (image_viewer.hpp); left/right step through the queue.
+    std::function<void(std::vector<wnk::platform::FileEntry> queue, size_t index)> view_images;
     std::function<void()> open_stream;  // the Network tab's "Open a network stream" dialog
 };
 

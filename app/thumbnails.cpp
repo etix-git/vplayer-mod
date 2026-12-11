@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "thumbnails.hpp"
 
+#include "vlc_still.hpp"
+
 #include "wnk/log.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
-#include <sys/stat.h>
 #include <vector>
 
 #if VPLAYER_HAVE_LIBVLC
@@ -29,16 +29,6 @@ void put16(std::string &s, uint32_t v) {
 void put32(std::string &s, uint32_t v) {
     put16(s, v & 0xFFFF);
     put16(s, v >> 16);
-}
-
-void make_dirs(const std::string &dir) {
-    for (size_t p = 1; p != std::string::npos; p = dir.find('/', p + 1)) ::mkdir(dir.substr(0, p).c_str(), 0755);
-    ::mkdir(dir.c_str(), 0755);
-}
-
-bool exists(const std::string &path) {
-    struct stat st {};
-    return ::stat(path.c_str(), &st) == 0 && st.st_size > 0;
 }
 
 }  // namespace
@@ -87,10 +77,17 @@ std::string bmp_from_bgra(const uint8_t *px, int w, int h) {
     return s;
 }
 
-Thumbnails::Thumbnails(libvlc_instance_t *vlc, std::string cache_dir, wnk::async::MainDispatcher &main)
-    : vlc_(vlc), dir_(std::move(cache_dir)), main_(main) {
-    if (vlc_ == nullptr || dir_.empty()) return;
-    make_dirs(dir_);
+Thumbnails::Thumbnails(libvlc_instance_t *vlc, std::string cache_dir, CacheLimits limits, wnk::async::MainDispatcher &main)
+    : vlc_(vlc), main_(main) {
+    if (vlc_ == nullptr || cache_dir.empty()) return;
+    cache_ = std::make_unique<BoundedFileCache>(std::move(cache_dir), "bmp", limits);
+    if (!cache_->usable()) {
+        cache_.reset();
+        return;
+    }
+    WNK_LOGI(kCat, "cache %s: %zu files, %llu KiB (at most %zu, %llu KiB)", cache_->dir().c_str(), cache_->entries(),
+             static_cast<unsigned long long>(cache_->bytes() >> 10), limits.max_entries,
+             static_cast<unsigned long long>(limits.max_bytes >> 10));
     thread_ = std::thread([this] { run(); });
 }
 
@@ -106,16 +103,13 @@ Thumbnails::~Thumbnails() {
 }
 
 std::string Thumbnails::get(const wnk::platform::FileEntry &e) {
-    if (vlc_ == nullptr || e.kind != wnk::platform::FileKind::Video || e.path.find("://") != std::string::npos) return {};
-    if (auto it = ready_.find(e.path); it != ready_.end()) return it->second;
-    const std::string file = dir_ + "/" + thumbnail_name(e.path, e.size, e.modified_s);
-    if (exists(file)) {
-        ready_[e.path] = "file://" + file;
-        return ready_[e.path];
-    }
+    if (!cache_ || e.kind != wnk::platform::FileKind::Video || e.path.find("://") != std::string::npos) return {};
+    const std::string name = thumbnail_name(e.path, e.size, e.modified_s);
+    // Asked of the cache each time: a thumbnail it evicted since is made again.
+    if (const std::string file = cache_->find(name); !file.empty()) return "file://" + file;
     std::lock_guard<std::mutex> lock(mu_);
     if (!failed_.count(e.path) && queued_.insert(e.path).second) {
-        queue_.emplace_back(e.path, file);
+        queue_.emplace_back(e.path, name);
         cv_.notify_all();
     }
     return {};
@@ -139,16 +133,23 @@ void Thumbnails::run() {
             job = std::move(queue_.front());
             queue_.pop_front();
         }
-        const bool ok = make(job.first, job.second);
+        const std::string bmp = make(job.first);
+        auto stored = BoundedFileCache::PutResult::WriteFailed;
+        if (!bmp.empty()) {
+            stored = cache_->put(job.second, bmp);
+            if (stored != BoundedFileCache::PutResult::Ok)
+                WNK_LOGW(kCat, "%s not kept: %s (%zu files, %llu KiB)", job.first.c_str(),
+                         BoundedFileCache::result_name(stored), cache_->entries(),
+                         static_cast<unsigned long long>(cache_->bytes() >> 10));
+        }
         std::lock_guard<std::mutex> lock(mu_);
         queued_.erase(job.first);
-        if (!ok) {
+        if (stored != BoundedFileCache::PutResult::Ok) {
             failed_.insert(job.first);
             continue;
         }
-        main_.post([this, alive = std::weak_ptr<bool>(alive_), path = job.first, url = "file://" + job.second] {
+        main_.post([this, alive = std::weak_ptr<bool>(alive_)] {
             if (!alive.lock()) return;
-            ready_[path] = url;
             ++generation_;
         });
     }
@@ -156,35 +157,10 @@ void Thumbnails::run() {
 
 #if VPLAYER_HAVE_LIBVLC
 
-namespace {
-
-struct Grab {
-    std::mutex mu;
-    std::condition_variable cv;
-    std::vector<uint8_t> pixels;
-    int width = 0, height = 0;
-    int shown = 0;
-};
-
-void *grab_lock(void *opaque, void **planes) {
-    auto *g = static_cast<Grab *>(opaque);
-    planes[0] = g->pixels.data();
-    return nullptr;
-}
-void grab_unlock(void *, void *, void *const *) {}
-void grab_display(void *opaque, void *) {
-    auto *g = static_cast<Grab *>(opaque);
-    std::lock_guard<std::mutex> lock(g->mu);
-    ++g->shown;
-    g->cv.notify_all();
-}
-
-}  // namespace
-
-bool Thumbnails::make(const std::string &path, const std::string &out) {
+std::string Thumbnails::make(const std::string &path) {
     const auto t0 = std::chrono::steady_clock::now();
     libvlc_media_t *m = libvlc_media_new_path(vlc_, path.c_str());
-    if (m == nullptr) return false;
+    if (m == nullptr) return {};
     // The picture's size and the duration, for the position and the scaled height.
     libvlc_media_parse_with_options(m, libvlc_media_parse_local, 3000);
     for (int i = 0; i < 350 && libvlc_media_get_parsed_status(m) == 0 && !quitting_; ++i)
@@ -200,7 +176,7 @@ bool Thumbnails::make(const std::string &path, const std::string &out) {
     if (n > 0) libvlc_media_tracks_release(tracks, n);
     if (vw <= 0 || vh <= 0 || quitting_) {
         libvlc_media_release(m);
-        return false;
+        return {};
     }
     const libvlc_time_t duration = libvlc_media_get_duration(m);
     for (const char *o : {":no-audio", ":no-spu", ":no-sub-autodetect-file", ":input-fast-seek", ":avcodec-hw=none",
@@ -211,45 +187,21 @@ bool Thumbnails::make(const std::string &path, const std::string &out) {
         libvlc_media_add_option(m, (":start-time=" + std::to_string(start)).c_str());
     }
 
-    Grab g;
-    g.width = kWidth;
-    g.height = std::max(2, (kWidth * vh / vw) & ~1);
-    g.pixels.assign(static_cast<size_t>(g.width) * static_cast<size_t>(g.height) * 4, 0);
-    libvlc_media_player_t *mp = libvlc_media_player_new_from_media(m);
-    libvlc_media_release(m);
-    if (mp == nullptr) return false;
-    libvlc_video_set_callbacks(mp, &grab_lock, &grab_unlock, &grab_display, &g);
-    libvlc_video_set_format(mp, "RV32", static_cast<unsigned>(g.width), static_cast<unsigned>(g.height),
-                            static_cast<unsigned>(g.width * 4));
-    bool got = false;
-    if (libvlc_media_player_play(mp) == 0) {
-        std::unique_lock<std::mutex> lock(g.mu);
-        // 8 s at most, in steps so that quitting the app does not wait for it.
-        for (int i = 0; i < 80 && !got && !quitting_; ++i)
-            got = g.cv.wait_for(lock, std::chrono::milliseconds(100), [&] { return g.shown >= 1; });
-    }
-    libvlc_media_player_stop(mp);
-    libvlc_media_player_release(mp);
-    if (!got) {
+    const int width = kWidth, height = std::max(2, (kWidth * vh / vw) & ~1);
+    std::vector<uint8_t> pixels;
+    // 8 s at most, given up at once when the app quits.
+    if (!vlc_first_picture(m, width, height, 8000, [this] { return quitting_.load(); }, &pixels)) {
         WNK_LOGW(kCat, "no picture from %s", path.c_str());
-        return false;
+        return {};
     }
-    const std::string bmp = bmp_from_bgra(g.pixels.data(), g.width, g.height);
-    const std::string tmp = out + ".part";
-    {
-        std::ofstream f(tmp, std::ios::binary);
-        f.write(bmp.data(), static_cast<std::streamsize>(bmp.size()));
-        if (!f) return false;
-    }
-    if (std::rename(tmp.c_str(), out.c_str()) != 0) return false;
     WNK_LOGI(kCat, "%s in %lld ms", path.c_str(),
              static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()));
-    return true;
+    return bmp_from_bgra(pixels.data(), width, height);
 }
 
 #else
 
-bool Thumbnails::make(const std::string &, const std::string &) { return false; }
+std::string Thumbnails::make(const std::string &) { return {}; }
 
 #endif
 
