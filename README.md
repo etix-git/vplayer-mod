@@ -22,11 +22,14 @@
 > - on a rooted TV, Settings → ROOT → "Open Pylon instead of the TV's Media Player" runs the
 >   package's `scripts/default-player.sh` as root: the installed Pylon answers to Media
 >   Player's ID (a read-only overlay with only `appinfo.json` on top), and Homebrew Channel turns it
->   on again at every TV start (an entry in its `init.d`).
+>   on again at every TV start (a link in its `init.d`, to the same script).
 >   It then plays what the TV's player gets, `{"payload": [{"fullPath": …, "lastPlayPosition": …}]}`:
 >   Lampa's "WebOS" player, DLNA casting to the TV, the TV's USB files. Under that ID it keeps
 >   Pylon's own settings, history and playlists (the script lets the ID into Pylon's DB8 kind), and
->   "Share USB drives with root" works there too
+>   "Share USB drives with root" works there too.
+>   Switching it off removes the link and the overlay. Either way the TV's app manager (SAM)
+>   restarts and closes every open app, Pylon too: a toast says so first, and Pylon does not open
+>   again by itself
 > - core dumps are off (a crash left hundreds of MB in the app's folder); `{"coreDump": true}`
 >   turns them on for one run
 > - USB drives the TV did not share with apps: named on Home and in Browse, and opened as root through

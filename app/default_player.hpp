@@ -2,8 +2,8 @@
 //
 // Settings → ROOT → "Open Pylon instead of the TV's Media Player", on a rooted TV with Homebrew
 // Channel: the package's scripts/default-player.sh, run as root (root_usb.hpp root_exec).
-// "on" also leaves an entry in Homebrew Channel's init.d, so the TV's start turns it on again; "off"
-// removes it. The script restarts SAM, which closes every app, Pylon too, and opens Pylon again. So
+// "on" also leaves a link to it in Homebrew Channel's init.d, so the TV's start turns it on again; "off"
+// removes it. The script restarts SAM, which closes every app, Pylon too. So
 // it runs in the background, its output in kDefaultPlayerLog, and Pylon logs that file at its next start.
 // Under Media Player's ID, Pylon keeps using its own settings, history and playlists: the script
 // lets that ID into Pylon's DB8 kind, and open_pylon_store opens it.

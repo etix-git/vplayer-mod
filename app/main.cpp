@@ -564,7 +564,7 @@ class App : public wnk::app::Delegate {
     }
 
     // Runs the script as root in the background, the settings stored first: when SAM restarts, it
-    // closes Pylon (and the script opens it again). Still running after the script ended (it did not
+    // closes Pylon (the toast says so). Still running after the script ended (it did not
     // restart SAM): its error, if any, as a toast.
     void run_tv_player_script(wnk::app::Context &ctx, bool on) {
         const std::string command = vplayer::default_player_command(ctx.launch().app_dir, on);
@@ -574,8 +574,8 @@ class App : public wnk::app::Delegate {
         }
         const bool restarts = on != vplayer::tv_player_replaced(read_file("/proc/1/mounts"));
         if (restarts) {
-            ctx.ui().toast(on ? tr("Pylon restarts and then opens instead of the TV's Media Player")
-                              : tr("Pylon restarts and the TV's Media Player is back"),
+            ctx.ui().toast(on ? tr("Pylon closes and then opens instead of the TV's Media Player")
+                              : tr("Pylon closes and the TV's Media Player is back"),
                            6000);
         }
         WNK_LOGI(kCat, "TV player: running %s", command.c_str());
@@ -1138,16 +1138,13 @@ class App : public wnk::app::Delegate {
                 settings_.root_usb_share = on;
                 vplayer::save_settings(store_, settings_, services_.ctx->pool());
             })
-            .set_description(tr("Rooted TV with Homebrew Channel: runs scripts/usb-mount.sh once when the TV does not "
-                                "share a USB drive with Pylon"));
+            .set_description(tr("Runs scripts/usb-mount.sh"));
         body.add<wnk::ui::Toggle>(tr("Open Pylon instead of the TV's Media Player"), settings_.replace_tv_player,
                                   [this](Ui &, bool on) {
                                       settings_.replace_tv_player = on;
                                       run_tv_player_script(*services_.ctx, on);
                                   })
-            .set_description(tr("Rooted TV with Homebrew Channel: runs scripts/default-player.sh, so what the "
-                                "TV sends to its player (Lampa's \"WebOS\", casting, USB files) opens in Pylon, "
-                                "from every TV start on. Switching restarts Pylon"));
+            .set_description(tr("Runs scripts/default-player.sh"));
         d->add_button(tr("About Pylon"), [this](Ui &u) { show_about(u); });
         d->add_button(tr("Close"));
         ui.show_dialog(std::move(d));

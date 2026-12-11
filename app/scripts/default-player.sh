@@ -1,22 +1,22 @@
 #!/bin/sh
 # Pylon opens instead of the TV's Media Player. Run as root.
 #
-#   default-player.sh on       turn it on, also at every TV start (again after Pylon is reinstalled)
+#   default-player.sh          turn it on, in the background, output in $LOG (what the init.d link runs)
+#   default-player.sh on       the same in the foreground (Pylon's Settings toggle)
 #   default-player.sh off      the TV's own Media Player again
-#   default-player.sh status   show what is in place
 #
 # Pylon's folder is mounted read-only over Media Player's, with one file on top: Pylon's
 # appinfo.json carrying Media Player's ID. Pylon itself is untouched. Media Player's ID also gets
 # Pylon's Luna role and access to Pylon's settings. SAM restarts to read the app again, which
-# closes every open app; Pylon opens again if it was open. The mount lasts until the TV restarts;
-# an entry in Homebrew Channel's init.d runs "on" again at every start.
+# closes every open app, Pylon too. The mount lasts until the TV restarts;
+# a link to this script in Homebrew Channel's init.d turns it on again at every start.
 
 PYLON=com.sostk.vplayer
 PLAYER=com.webos.app.mediadiscovery
 PYLON_DIR=/media/developer/apps/usr/palm/applications/$PYLON
 PLAYER_DIR=/usr/palm/applications/$PLAYER
 ID_FILE_DIR=/tmp/pylon-default-player   # holds the appinfo.json with Media Player's ID
-BOOT_ENTRY=/var/lib/webosbrew/init.d/80-pylon-default-player
+BOOT_ENTRY=/var/lib/webosbrew/init.d/80_pylon_default_player
 LOG=/tmp/pylon-default-player.log
 ROLES=/var/palm/ls2-dev/roles
 LUNA_DEV=/var/luna-service2-dev
@@ -24,30 +24,38 @@ LUNA_DEV=/var/luna-service2-dev
 fail() { echo "error: $*" >&2; exit 1; }
 luna() { luna-send -n 1 -w 5000 "$@" </dev/null 2>&1; }
 
+# luna with the arguments after $1, once a second until it answers "returnValue":true, at most $1 times.
+luna_ok() {
+    n=$1
+    shift
+    until luna "$@" | grep -q '"returnValue":true'; do
+        n=$((n - 1))
+        [ $n -gt 0 ] || return 1
+        sleep 1
+    done
+}
+
 replaced() { awk -v d="$PLAYER_DIR" '$2 == d { found = 1 } END { exit !found }' /proc/mounts; }
 
-pylon_open() { pgrep -f "applications/($PYLON|$PLAYER)/vplayer" >/dev/null; }
-
-close_player() {
+# Media Player closed, then nothing mounted over its folder.
+unmount_player() {
     luna luna://com.webos.applicationManager/closeByAppId "{\"id\":\"$PLAYER\"}" >/dev/null
     i=0
     while pgrep -f "applications/$PLAYER/vplayer" >/dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
-}
-
-unmount_player() {
     while replaced; do umount "$PLAYER_DIR" 2>/dev/null || umount -l "$PLAYER_DIR" || fail "cannot unmount $PLAYER_DIR"; done
 }
 
-mount_pylon() {
-    mkdir -p "$ID_FILE_DIR"
-    sed "s|\"id\": *\"$PYLON\"|\"id\": \"$PLAYER\"|" "$PYLON_DIR/appinfo.json" > "$ID_FILE_DIR/appinfo.json"
-    grep -q "\"id\": \"$PLAYER\"" "$ID_FILE_DIR/appinfo.json" || fail "cannot put the ID in appinfo.json"
-    mount -t overlay pylon-default-player -o "ro,lowerdir=$ID_FILE_DIR:$PYLON_DIR" "$PLAYER_DIR" ||
-        fail "cannot mount Pylon over $PLAYER_DIR"
+# SAM reads the apps again; it closes them all, Pylon too.
+restart_sam() {
+    echo "restarting SAM"
+    systemctl restart sam || fail "cannot restart SAM"
+    luna_ok 30 luna://com.webos.applicationManager/getAppInfo "{\"id\":\"$PLAYER\"}" || fail "SAM does not answer after 30 s"
 }
 
-# Luna knows an app by its executable's path: Pylon's role, for the path under Media Player's folder.
-allow_luna() {
+turn_on() {
+    [ -x "$PYLON_DIR/vplayer" ] || fail "Pylon is not installed in $PYLON_DIR"
+
+    # Luna knows an app by its executable's path: Pylon's role, for the path under Media Player's folder.
     for kind in pub prv; do
         sed -e "s|\"exeName\": *\"$PYLON_DIR/|\"exeName\":\"$PLAYER_DIR/|" \
             -e "s|\"allowedNames\": *\[|&\"$PLAYER\",\"$PLAYER-*\",|" \
@@ -60,85 +68,44 @@ allow_luna() {
     echo "{\"id\":\"pylon-default-player\",\"version\":\"1.0.0\",\"roleFilesPub\":[\"$ROLES/pub/pylon-default-player.json\"],\"roleFilesPrv\":[\"$ROLES/prv/pylon-default-player.json\"],\"clientPermissionFiles\":[\"$LUNA_DEV/client-permissions.d/pylon-default-player.json\"]}" \
         > "$LUNA_DEV/manifests.d/pylon-default-player.json"
     ls-control scan-volatile-dirs >/dev/null 2>&1 || echo "warning: ls-control scan-volatile-dirs failed" >&2
-}
 
-# Pylon's settings (its DB8 kind) open to Media Player's ID too, asked as Pylon.
-allow_settings() {
-    ops='{"read":"allow","create":"allow","update":"allow","delete":"allow"}'
-    luna -a "$PYLON" luna://com.palm.db/putPermissions \
-        "{\"permissions\":[{\"type\":\"db.kind\",\"object\":\"$PYLON.kv:1\",\"caller\":\"$PLAYER\",\"operations\":$ops}]}" |
-        grep -q '"returnValue":true' || echo "warning: DB8 refused: Media Player keeps settings of its own" >&2
-}
+    # Pylon's settings (its DB8 kind) open to Media Player's ID too, asked as Pylon.
+    luna_ok 1 -a "$PYLON" luna://com.palm.db/putPermissions \
+        "{\"permissions\":[{\"type\":\"db.kind\",\"object\":\"$PYLON.kv:1\",\"caller\":\"$PLAYER\",\"operations\":{\"read\":\"allow\",\"create\":\"allow\",\"update\":\"allow\",\"delete\":\"allow\"}}]}" ||
+        echo "warning: DB8 refused: Media Player keeps settings of its own" >&2
 
-# Homebrew Channel runs init.d at every TV start: "on" again there, in the background (SAM takes a while).
-add_boot_entry() {
-    [ -d "$(dirname "$BOOT_ENTRY")" ] || { echo "warning: no Homebrew Channel init.d: on until the TV restarts" >&2; return; }
-    script="$PYLON_DIR/scripts/default-player.sh"
-    printf '#!/bin/sh\n[ -f %s ] && /bin/sh %s on </dev/null >%s 2>&1 &\n' "$script" "$script" "$LOG" > "$BOOT_ENTRY"
-    chmod 755 "$BOOT_ENTRY"
-}
-
-restart_sam() {
-    was_open=0
-    pylon_open && was_open=1
-    echo "restarting SAM"
-    systemctl restart sam || fail "cannot restart SAM"
-    i=0
-    until luna luna://com.webos.applicationManager/getAppInfo "{\"id\":\"$PLAYER\"}" | grep -q '"returnValue":true'; do
-        [ $i -lt 30 ] || fail "SAM does not answer after 30 s"
-        sleep 1
-        i=$((i + 1))
-    done
-    [ $was_open -eq 1 ] || return 0
-    i=0
-    until reply=$(luna luna://com.webos.applicationManager/launch "{\"id\":\"$PYLON\"}") &&
-        echo "$reply" | grep -q '"returnValue":true'; do
-        [ $i -lt 20 ] || { echo "warning: Pylon did not open again: $reply" >&2; return 0; }
-        sleep 1
-        i=$((i + 1))
-    done
-    echo "Pylon opened again"
-}
-
-turn_on() {
-    [ -x "$PYLON_DIR/vplayer" ] || fail "Pylon is not installed in $PYLON_DIR"
-    allow_luna
-    allow_settings
-    add_boot_entry
-    if replaced; then
-        # Already on: mounted again, so a reinstalled Pylon's new files are seen. SAM knows the app.
-        close_player
-        unmount_player
-        mount_pylon
-        echo "on: mounted again"
-        return
+    # Homebrew Channel's run-parts runs this link, without arguments, at every TV start.
+    if [ -d "$(dirname "$BOOT_ENTRY")" ]; then
+        ln -sfn "$PYLON_DIR/scripts/default-player.sh" "$BOOT_ENTRY"
+    else
+        echo "warning: no Homebrew Channel init.d: on until the TV restarts" >&2
     fi
-    close_player
-    mount_pylon
+
+    # Already on: mounted again, so a reinstalled Pylon's new files are seen. SAM knows the app.
+    was_on=0
+    replaced && was_on=1
+    unmount_player
+    mkdir -p "$ID_FILE_DIR"
+    sed "s|\"id\": *\"$PYLON\"|\"id\": \"$PLAYER\"|" "$PYLON_DIR/appinfo.json" > "$ID_FILE_DIR/appinfo.json"
+    grep -q "\"id\": \"$PLAYER\"" "$ID_FILE_DIR/appinfo.json" || fail "cannot put the ID in appinfo.json"
+    mount -t overlay pylon-default-player -o "ro,lowerdir=$ID_FILE_DIR:$PYLON_DIR" "$PLAYER_DIR" ||
+        fail "cannot mount Pylon over $PLAYER_DIR"
+    [ $was_on -eq 1 ] && { echo "on: mounted again"; return; }
     restart_sam
     echo "on: Media Player opens Pylon"
 }
 
-turn_off() {
-    rm -f "$BOOT_ENTRY"
-    replaced || { echo "off: Media Player is the TV's own"; return; }
-    close_player
-    unmount_player
-    restart_sam
-    echo "off: Media Player is the TV's own again"
-}
-
-show_status() {
-    if replaced; then echo "on: $(awk -v d="$PLAYER_DIR" '$2 == d { print $3 }' /proc/mounts) over $PLAYER_DIR"; else echo "off"; fi
-    if [ -f "$BOOT_ENTRY" ]; then echo "at every TV start: $BOOT_ENTRY"; else echo "not at TV start"; fi
-    luna luna://com.webos.applicationManager/getAppInfo "{\"id\":\"$PLAYER\"}" |
-        tr ',' '\n' | grep -E '"(title|type|main)":' | tr -d '{}'
-}
-
 [ "$(id -u)" -eq 0 ] || fail "run this as root"
 case "$1" in
+    # In the background: at the TV's start run-parts waits for each script, and SAM takes a while.
+    "") turn_on </dev/null >"$LOG" 2>&1 & ;;
     on) turn_on ;;
-    off) turn_off ;;
-    status) show_status ;;
-    *) echo "usage: $0 on | off | status" >&2; exit 2 ;;
+    off)
+        rm -f "$BOOT_ENTRY"
+        replaced || { echo "off: Media Player is the TV's own"; exit 0; }
+        unmount_player
+        restart_sam
+        echo "off: Media Player is the TV's own again"
+        ;;
+    *) echo "usage: $0 [on | off]" >&2; exit 2 ;;
 esac
