@@ -20,6 +20,7 @@ BOOT_ENTRY=/var/lib/webosbrew/init.d/80_pylon_default_player
 LOG=/tmp/pylon-default-player.log
 ROLES=/var/palm/ls2-dev/roles
 LUNA_DEV=/var/luna-service2-dev
+SAM_PROCS=/sys/fs/cgroup/systemd/system.slice/sam.service/cgroup.procs
 
 fail() { echo "error: $*" >&2; exit 1; }
 luna() { luna-send -n 1 -w 5000 "$@" </dev/null 2>&1; }
@@ -46,9 +47,19 @@ unmount_player() {
 }
 
 # SAM reads the apps again; it closes them all, Pylon too.
+# An app that ignores SIGTERM (the TV's AirPlay does) keeps the old SAM stopping for systemd's 90 s,
+# and no key works meanwhile. So after 5 s, what is left of the old SAM gets SIGKILL. While the unit
+# is deactivating its cgroup holds only old processes: the new SAM starts once it is empty.
 restart_sam() {
     echo "restarting SAM"
-    systemctl restart sam || fail "cannot restart SAM"
+    systemctl restart --no-block sam || fail "cannot restart SAM"
+    sleep 5
+    if [ "$(systemctl is-active sam)" = deactivating ]; then
+        for pid in $(cat "$SAM_PROCS"); do
+            echo "SIGKILL to $(cat "/proc/$pid/comm" 2>/dev/null) ($pid): it ignored SIGTERM"
+            kill -9 "$pid"
+        done
+    fi
     luna_ok 30 luna://com.webos.applicationManager/getAppInfo "{\"id\":\"$PLAYER\"}" || fail "SAM does not answer after 30 s"
 }
 
