@@ -36,6 +36,9 @@
 >   turns them on for one run
 > - USB drives the TV did not share with apps: named on Home and in Browse, and opened as root through
 >   the Homebrew Channel on a rooted TV ([docs/USB-DRIVES.md](docs/USB-DRIVES.md))
+> - a USB CD/DVD drive on a rooted TV, which itself reads no disc: the same setting mounts data
+>   discs (UDF, ISO 9660), DVD-Video (CSS decrypted) and audio CDs (a WAV file per track) through
+>   the TV's FUSE ([docs/USB-DRIVES.md](docs/USB-DRIVES.md#cddvd-drives))
 >
 > Building it needs only Docker and make: `make help` lists the targets, `make test` runs the tests,
 > `make ipk` builds the package into `dist/`, `make manifest TAG=vX.Y.Z` writes its Homebrew Channel

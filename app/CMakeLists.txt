@@ -78,9 +78,54 @@ if (WNK_WEBOS AND EXISTS "${_vlc_contrib}/lib/libjpeg.a" AND EXISTS "${_vlc_cont
     target_link_libraries(vplayer PRIVATE "${_vlc_contrib}/lib/libjpeg.a")
 endif ()
 
+# CD/DVD drives: the programs scripts/usb-mount.sh mounts a disc with through the TV's FUSE, as dvd/bin/
+# in the package (dvd/README.txt: what each is, licences). udffs, cddafs and cdprobe are ours (dvd/),
+# linked against libVLC's contribs: libudfread, libcdio and libdvdcss statically, libfuse only to link
+# against (the TV's own /usr/lib/libfuse.so.2 is used); fuseiso is a contrib's program. Without those
+# contribs (the host, a build/libvlc from before 1.5.0) the package has no dvd/ and the script leaves
+# drives alone.
+set(VPLAYER_DVD_DIRS)
+set(_dvd_inputs "${_vlc_contrib}/lib/libudfread.a" "${_vlc_contrib}/lib/libcdio.a" "${_vlc_contrib}/lib/libdvdcss.a"
+        "${_vlc_contrib}/lib/libfuse.so" "${_vlc_contrib}/bin/fuseiso")
+set(_dvd_missing)
+foreach (_f IN LISTS _dvd_inputs)
+    if (NOT EXISTS "${_f}")
+        list(APPEND _dvd_missing "${_f}")
+    endif ()
+endforeach ()
+if (WNK_WEBOS AND NOT _dvd_missing)
+    find_package(Threads REQUIRED)
+    set(_dvd_out "${CMAKE_CURRENT_BINARY_DIR}/pkg-dvd/dvd")
+    foreach (_t udffs cddafs cdprobe)
+        add_executable(${_t} dvd/${_t}.c)
+        # SKIP_BUILD_RPATH: nothing of the build's own folders in them (libfuse.so.2 is the TV's).
+        set_target_properties(${_t} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_dvd_out}/bin" C_STANDARD 11
+                SKIP_BUILD_RPATH TRUE)
+        target_compile_definitions(${_t} PRIVATE _FILE_OFFSET_BITS=64)
+        target_include_directories(${_t} SYSTEM PRIVATE "${_vlc_contrib}/include/fuse" "${_vlc_contrib}/include")
+        target_link_options(${_t} PRIVATE -s)
+    endforeach ()
+    target_link_libraries(udffs PRIVATE "${_vlc_contrib}/lib/libudfread.a" "${_vlc_contrib}/lib/libdvdcss.a"
+            "${_vlc_contrib}/lib/libfuse.so" Threads::Threads)
+    target_link_libraries(cddafs PRIVATE "${_vlc_contrib}/lib/libcdio.a" "${_vlc_contrib}/lib/libfuse.so"
+            Threads::Threads m)
+    add_custom_target(vplayer-dvd
+            COMMAND "${CMAKE_COMMAND}" -E copy "${_vlc_contrib}/bin/fuseiso" "${_dvd_out}/bin/fuseiso"
+            COMMAND "${WNK_NDK_PREFIX}strip" --strip-unneeded "${_dvd_out}/bin/fuseiso"
+            COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_SOURCE_DIR}/dvd/README.txt" "${_dvd_out}/README.txt"
+            DEPENDS udffs cddafs cdprobe
+            BYPRODUCTS "${_dvd_out}/bin/fuseiso" "${_dvd_out}/README.txt"
+            COMMENT "CD/DVD programs: ${_dvd_out}"
+            VERBATIM)
+    set(VPLAYER_DVD_DIRS "${_dvd_out}")
+elseif (WNK_WEBOS)
+    message(WARNING "vplayer: no CD/DVD programs (missing ${_dvd_missing}: make contribs); building without them")
+endif ()
+
 # Fonts (Inter, OFL: assets/fonts/OFL.txt) and the SVG icons live in fonts/ and icons/ next to the
 # executable, on the host and in the ipk. scripts/ (usb-mount.sh and default-player.sh, run
-# as root through Homebrew Channel: root_usb.hpp, default_player.hpp) goes into the ipk only.
+# as root through Homebrew Channel: root_usb.hpp, default_player.hpp) goes into the ipk only, as
+# does dvd/ (above).
 set(VPLAYER_FONT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts")
 set(VPLAYER_SCRIPT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/scripts")
 set(VPLAYER_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons")
@@ -144,7 +189,11 @@ wnk_add_webos_package(
         REQUIRED_PERMISSIONS ${VPLAYER_PERMISSIONS}
         EXTRA_FILES "${VPLAYER_SPLASH}" "${VPLAYER_APPINFO}"
         SOURCE_URL "${VPLAYER_SOURCE_URL}"
-        EXTRA_DIRS "${VPLAYER_FONT_DIR}" "${VPLAYER_ICON_DIR}" "${VPLAYER_SCRIPT_DIR}" ${VPLAYER_LIBVLC_PACKAGE_DIRS} ${VPLAYER_VLC_LICENSE_DIRS})
+        EXTRA_DIRS "${VPLAYER_FONT_DIR}" "${VPLAYER_ICON_DIR}" "${VPLAYER_SCRIPT_DIR}" ${VPLAYER_LIBVLC_PACKAGE_DIRS} ${VPLAYER_VLC_LICENSE_DIRS}
+                   ${VPLAYER_DVD_DIRS})
+if (TARGET vplayer-dvd)
+    add_dependencies(vplayer-ipk vplayer-dvd)  # dvd/ is made at build time, before it is staged
+endif ()
 
 # Host: the player opens (demo engine), shows its first frame and closes with Back: the first hides the
 # controls, the second leaves ("onClose": "back": back to Pylon's screens, not out of the app as after

@@ -253,6 +253,23 @@ commands). Log: `not shared with the app by the TV: /tmp/usb/sda/sda1 (/dev/sda1
 | 10.5 | The script again; then after plugging in a second disk | Prints nothing; then `shared` only for the new disk's partitions, which appear in Pylon |
 | 10.6 | `umount` the copy (page's "Removing a drive"), then eject the drive | Browse says "The drive was removed"; plugged back and the script run again, Pylon sees it |
 
+## 11. CD/DVD drives ([USB-DRIVES.md](USB-DRIVES.md#cddvd-drives))
+
+A USB CD/DVD drive on the TV, Settings → ROOT → Share USB drives with root on. Check with
+`grep sr0 /proc/mounts` as root: `/dev/sr0:<disc id> /tmp/usb/sr0/sr0 fuse.<kind> ro,…` and its
+copy in `/var/palm/jail/com.sostk.vplayer/…`.
+
+| # | Test | Expected |
+|---|---|---|
+| 11.1 | Drive plugged in, no disc; Pylon on Home | Log `root USB share: CD/DVD drives: sr0, the script runs every few seconds`, then nothing; no notification; nothing mounted at `/tmp/usb/sr0/sr0` |
+| 11.2 | A data DVD (UDF) put in | Within a few seconds the log has `mounted /tmp/usb/sr0/sr0 (udf)` and `shared /tmp/usb/sr0/sr0`; Home and Browse show "CD/DVD drive sr0" with the disc icon; files open |
+| 11.3 | Eject with the drive's button | The tray opens; the log has `unmounted /tmp/usb/sr0/sr0`; both mounts gone; Browse says "The drive was removed" |
+| 11.4 | A DVD-Video with CSS | `udffs: /dev/sr0: DVD-Video, CSS, decrypted` in the log; `VIDEO_TS` plays with its menus |
+| 11.5 | An ISO 9660 CD (with Joliet names in Cyrillic) | `mounted … (iso)`; names readable; the eject button still works |
+| 11.6 | An audio CD | `mounted … (audio)`; `track01.wav` … play in Music/Browse |
+| 11.7 | Close Pylon, swap the disc, start Pylon | The first run unmounts the old disc and mounts the new one |
+| 11.8 | Unplug the drive | Log `CD/DVD drives: none, the script stops`; plugged back in, `CD/DVD drives: sr0, …` again |
+
 ## Not built yet
 
 - Teletext pages as a viewer (subtitle pages only).

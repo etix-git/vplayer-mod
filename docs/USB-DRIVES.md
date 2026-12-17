@@ -126,6 +126,43 @@ umount /var/palm/jail/com.sostk.vplayer/tmp/usb/sda/sda1
 
 Otherwise the copy stays until the TV restarts.
 
+## CD/DVD drives
+
+The TV sees a USB CD/DVD drive (`/dev/sr0`) but mounts no disc: its kernel reads no CD or DVD file
+system. With **Share USB drives with root** on, Pylon's script mounts the disc itself, read only,
+through the TV's own FUSE (`/usr/lib/libfuse.so.2`), at `/tmp/usb/sr0/sr0`, and shares it like a USB
+partition. Pylon shows it as "CD/DVD drive sr0".
+
+| Disc | Read by (the package's `dvd/bin/`) | In Pylon |
+|---|---|---|
+| Data DVD or CD in UDF, DVD-Video, UDF bridge | `udffs` (libudfread) | the disc's files; a `VIDEO_TS` folder plays with its menus |
+| ISO 9660 CD or DVD (Joliet, Rock Ridge) | `fuseiso` | the disc's files |
+| Audio CD | `cddafs` (libcdio) | `track01.wav`, `track02.wav`, … |
+
+- **DVD-Video with CSS**: `udffs` decrypts the VOB files with libdvdcss, so the `VIDEO_TS` folder
+  plays like a copy of the disc. A drive set to another region than the disc's reads nothing.
+- **Disc in, disc out**: the kernel does not watch the drive for discs, and Pylon cannot see
+  `/dev/sr0` from its jail. So while a drive is plugged in (`/proc/diskstats` lists `sr0` with or
+  without a disc), Pylon runs the script again about 2 s after each run: it mounts a new disc and
+  unmounts one that left the drive, Pylon's copy first. The log says when a drive comes or goes
+  (`root USB share: CD/DVD drives: sr0, the script runs every few seconds`) and shows only the runs
+  that do something (`mounted /tmp/usb/sr0/sr0 (udf)`, `unmounted /tmp/usb/sr0/sr0`); a failure is
+  notified once per drive.
+- **Eject** with the drive's button: the tray is never locked. Pylon then shows "The drive was
+  removed" within a few seconds.
+- **While Pylon is closed** nothing watches the drive: a disc ejected then stays mounted (reading it
+  fails) until Pylon starts again, and a disc put in then is mounted at Pylon's start.
+- A disc another program mounted at `/tmp/usb/sr0/sr0` (such as WebOCU DVD) is left to it; the script
+  only shares it.
+
+The programs come with the package (`dvd/bin/`, licences in `dvd/README.txt`), so discs need the
+package's script: the copy above, saved by hand, leaves drives alone. By hand, as root, after Pylon
+has started:
+
+```sh
+sh /media/developer/apps/usr/palm/applications/com.sostk.vplayer/scripts/usb-mount.sh
+```
+
 ## Limits
 
 - A drive the TV mounted for root only (like the exFAT disk above) can be read but not written:

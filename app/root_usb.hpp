@@ -5,7 +5,10 @@
 // (library.hpp unshared_volumes, docs/USB-DRIVES.md), the app asks Homebrew Channel's root service
 // (luna://org.webosbrew.hbchannel.service/exec) once to run the package's scripts/usb-mount.sh,
 // which bind-mounts it into the jail. Once per partition: a failed one is not retried until it is
-// plugged in again (or the setting is turned off and on).
+// plugged in again (or the setting is turned off and on). While a CD/DVD drive is plugged in, the
+// same script runs again a moment after each run ends: it mounts the disc in the drive through FUSE
+// (the TV's kernel reads no CD or DVD) and unmounts one that left. The kernel does not watch the
+// drive and the jail has no /dev/sr0, so only the script, as root, sees a disc go in or out.
 #pragma once
 
 #include "wnk/async/async.hpp"
@@ -55,17 +58,24 @@ ExecResult parse_exec_reply(std::string_view json);
 std::vector<std::string> take_new(const std::vector<wnk::platform::RemovableVolume> &unshared,
                                   std::set<std::string> *tried);
 
+// Whether a failed run is news, to log and show: for new partitions (`fresh`), or for a CD/DVD drive
+// in `drives` that has not failed yet. `told`: the drives a failure was shown for; it keeps only the
+// drives still plugged in, plus `drives`. A run that works clears it.
+bool failure_is_news(bool fresh, const std::vector<std::string> &drives, std::set<std::string> *told);
+
 // Blocking (a worker): runs `command` as root through Homebrew Channel.
 ExecResult root_exec(const std::string &command, int timeout_ms = 30000);
 
-// Watches for unshared partitions (main thread, from the app's on_frame) and runs the script for
-// new ones on a worker, one run at a time. Nothing off webOS.
+// Watches for unshared partitions and CD/DVD drives (main thread, from the app's on_frame) and runs
+// the script on a worker, one run at a time. Nothing off webOS.
 class RootUsbShare {
  public:
     void poll(wnk::app::Context &ctx, bool enabled, float dt);
 
  private:
     std::set<std::string> tried_;
+    std::set<std::string> told_;          // failure_is_news
+    std::vector<std::string> drives_;     // the CD/DVD drives last seen, to log a change
     bool busy_ = false;
     float since_ = 0;
     wnk::async::Lifetime lifetime_;

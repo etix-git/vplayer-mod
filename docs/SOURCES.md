@@ -10,6 +10,7 @@ are the package's complete corresponding source (GPL-3.0 §6). The package names
 | webos-native-app-kit | our fork <https://github.com/etix-git/webos-native-app-kit>, from the original <https://github.com/Native-Webos/webos-native-app-kit> | commit `KIT_REF` in the `Makefile` (`10d4b7a907f24f18649e8c8cd8e36cc7bc71d7f7` in v0.1.4) |
 | VLC 3.0.24 | <https://code.videolan.org/videolan/vlc>, also on <https://github.com/videolan/vlc> | tag `3.0.24`, commit `6de05adcbaf2e8b85fe86aad4169393098628119`; `libvlc/patches/vlc/` applied on top |
 | VLC's contribs (FFmpeg, libass, dav1d, …) | VideoLAN's contrib mirror <https://downloads.videolan.org/pub/contrib/>, else each project's own site, as VLC's build fetches them | `contrib/src/*/SHA512SUMS` in VLC's source (postproc: the git commit in its `.githash`) |
+| The CD/DVD programs' libraries and fuseiso (`dvd/` in the package) | built as contribs too, by our recipes in `libvlc/patches/vlc/0013-contrib-disc-tools.patch`: libudfread 1.1.2 (VideoLAN), libcdio 2.1.0 (GNU), libfuse 2.9.9 (GitHub releases, only to link against), fuseiso 20070708 with Debian's patches (Debian's `orig` and `debian` tarballs, deb.debian.org) | the `SHA512SUMS` in those recipes |
 
 ## Getting all of it
 

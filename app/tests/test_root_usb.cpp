@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Root through Homebrew Channel, the pure parts: sharing unshared USB drives (root_usb.hpp) and Pylon
-// in place of the TV's Media Player (default_player.hpp).
+// Root through Homebrew Channel, the pure parts: sharing unshared USB drives and CD/DVD discs
+// (root_usb.hpp, library.hpp's drives) and Pylon in place of the TV's Media Player (default_player.hpp).
 #define WNK_TEST_MAIN
 #include "wnk_test.hpp"
 
 #include "root_usb.hpp"
 #include "default_player.hpp"
+#include "library.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -94,6 +95,53 @@ TEST("take_new_once_per_partition") {
     // Plugged in again: acted on again.
     fresh = take_new(vols({"/tmp/usb/sda/sda1"}), &tried);
     CHECK_EQ(fresh.size(), size_t{1});
+}
+
+TEST("parse_optical_drives") {
+    // /proc/diskstats on the webOS Hub with a USB DVD drive: sr0 listed with or without a disc.
+    const std::string stats =
+        "   1       0 ram0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n"
+        "   8       0 sda 120 0 9000 300 0 0 0 0 0 400 300 0 0 0 0\n"
+        "   8       1 sda1 100 0 8000 250 0 0 0 0 0 350 250 0 0 0 0\n"
+        "  11       1 sr1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n"
+        "  11       0 sr0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n"
+        " 179       0 mmcblk0 1 2 3 4 5 6 7 8 9 10 11\n";
+    const auto drives = parse_optical_drives(stats);
+    REQUIRE(drives.size() == 2);
+    CHECK_EQ(drives[0], std::string("sr0"));
+    CHECK_EQ(drives[1], std::string("sr1"));
+    CHECK(parse_optical_drives("   8       0 sda 1 2 3\n").empty());
+    CHECK(parse_optical_drives("").empty());
+    CHECK(parse_optical_drives("garbage\n11 0 srx 0\n11 0 sr 0\n  11 0\n").empty());
+}
+
+TEST("is_disc_volume") {
+    CHECK(is_disc_volume(vols({"/tmp/usb/sr0/sr0"}).front()));
+    CHECK(is_disc_volume(vols({"/tmp/usb/sr1/sr1"}).front()));
+    CHECK(!is_disc_volume(vols({"/tmp/usb/sda/sda1"}).front()));
+    CHECK(!is_disc_volume(vols({"/tmp/usb/sdb/srx"}).front()));
+    CHECK(!is_disc_volume(vols({"/media/user/sr0"}).front()));  // a desktop's mount
+}
+
+TEST("failure_is_news_once_per_drive") {
+    std::set<std::string> told;
+    // A drive's run fails: news once, not again while it stays plugged in.
+    CHECK(failure_is_news(false, {"sr0"}, &told));
+    CHECK(!failure_is_news(false, {"sr0"}, &told));
+    // New partitions are news even then.
+    CHECK(failure_is_news(true, {"sr0"}, &told));
+    // A second drive is news; the first one still is not.
+    CHECK(failure_is_news(false, {"sr0", "sr1"}, &told));
+    CHECK(!failure_is_news(false, {"sr0", "sr1"}, &told));
+    // Unplugged and plugged in again: news again.
+    CHECK(!failure_is_news(false, {"sr1"}, &told));
+    CHECK(failure_is_news(false, {"sr0", "sr1"}, &told));
+    // A run that works clears it (poll): the next failure is news.
+    told.clear();
+    CHECK(failure_is_news(false, {"sr0"}, &told));
+    // No drive and nothing new: never news.
+    std::set<std::string> none;
+    CHECK(!failure_is_news(false, {}, &none));
 }
 
 TEST("default_player_command") {
