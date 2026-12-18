@@ -12,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <iterator>
 
 namespace vplayer {
@@ -19,7 +20,8 @@ namespace vplayer {
 namespace {
 
 constexpr const char *kCat = "vplayer";
-constexpr float kPollSeconds = 2;  // as the pages' drive polls
+// As the pages' drive polls; with a CD/DVD drive plugged in, also the pause between two runs.
+constexpr float kPollSeconds = 2;
 
 // "sda1" for "/tmp/usb/sda/sda1".
 std::string last_part(const std::string &path) {
@@ -78,6 +80,14 @@ std::vector<std::string> take_new(const std::vector<wnk::platform::RemovableVolu
     return fresh;
 }
 
+bool failure_is_news(bool fresh, const std::vector<std::string> &drives, std::set<std::string> *told) {
+    const std::set<std::string> now(drives.begin(), drives.end());
+    for (auto it = told->begin(); it != told->end();) it = now.count(*it) != 0 ? std::next(it) : told->erase(it);
+    bool news = fresh;
+    for (const auto &d : drives) news = told->insert(d).second || news;
+    return news;
+}
+
 ExecResult root_exec(const std::string &command, int timeout_ms) {
     const auto reply = wnk::platform::luna_call_sync(kRootExecUri, exec_payload(command), timeout_ms);
     if (reply.status != wnk::platform::LunaStatus::Ok) {
@@ -93,36 +103,56 @@ void RootUsbShare::poll(wnk::app::Context &ctx, bool enabled, float dt) {
     if constexpr (!wnk::platform::kIsWebOS) return;
     if (!enabled) {
         tried_.clear();  // turned on again: the drives connected then are new
+        told_.clear();
+        drives_.clear();
         return;
     }
     since_ += dt;
     if (busy_ || since_ < kPollSeconds) return;
     since_ = 0;
     const auto fresh = take_new(unshared_volumes(tv_volumes(), media_volumes()), &tried_);
-    if (fresh.empty()) return;
+    const auto drives = optical_drives();
+    if (drives != drives_) {  // the drives' runs are quiet: this says whether they happen
+        std::string list;
+        for (const auto &d : drives) list += (list.empty() ? "" : ", ") + d;
+        list = list.empty() ? "none, the script stops" : list + ", the script runs every few seconds";
+        WNK_LOGI(kCat, "root USB share: CD/DVD drives: %s", list.c_str());
+        drives_ = drives;
+    }
+    if (fresh.empty() && drives.empty()) return;
 
     std::string names;
     for (const auto &p : fresh) names += (names.empty() ? "" : ", ") + last_part(p);
+    for (const auto &d : drives)
+        if (std::find(fresh.begin(), fresh.end(), "/tmp/usb/" + d + "/" + d) == fresh.end())
+            names += (names.empty() ? "" : ", ") + d;
     const auto &launch = ctx.launch();
     const std::string command =
         usb_mount_command(usb_mount_script(launch.app_dir, launch.app_id), usb_mount_jail(launch.app_id));
     if (command.empty()) {  // a quote in the app's folder or ID: not passed to a root shell
-        WNK_LOGW(kCat, "root USB share: %s not shared by the TV: skipped, a quote in the app's folder %s or ID %s",
-                 names.c_str(), launch.app_dir.c_str(), launch.app_id.c_str());
+        if (!fresh.empty())
+            WNK_LOGW(kCat, "root USB share: %s not shared by the TV: skipped, a quote in the app's folder %s or ID %s",
+                     names.c_str(), launch.app_dir.c_str(), launch.app_id.c_str());
         return;
     }
-    WNK_LOGI(kCat, "root USB share: %s not shared by the TV: running %s", names.c_str(), command.c_str());
+    // The drives' runs, every few seconds, are logged only when they do something.
+    if (!fresh.empty()) WNK_LOGI(kCat, "root USB share: %s not shared by the TV: running %s", names.c_str(), command.c_str());
     busy_ = true;
     const bool queued = wnk::async::run_then_post<ExecResult>(
         ctx.pool(), ctx.dispatcher(), lifetime_.weak(), wnk::async::CancellationToken{},
         [command](const wnk::async::CancellationToken &) { return root_exec(command); },
-        [this, &ctx, names](ExecResult r) {
+        [this, &ctx, names, drives, fresh = !fresh.empty()](ExecResult r) {
             busy_ = false;
+            since_ = 0;  // the next look (and run, with a drive plugged in) kPollSeconds after this one
             if (r.ok) {
-                WNK_LOGI(kCat, "root USB share: done for %s: %s", names.c_str(),
-                         first_line(r.out).empty() ? "(no output)" : r.out.c_str());
+                told_.clear();
+                const bool said = !first_line(r.out).empty() || !first_line(r.err).empty();
+                if (fresh || said)
+                    WNK_LOGI(kCat, "root USB share: done for %s: %s%s%s", names.c_str(),
+                             said ? r.out.c_str() : "(no output)", r.err.empty() ? "" : " | stderr: ", r.err.c_str());
                 return;
             }
+            if (!failure_is_news(fresh, drives, &told_)) return;
             WNK_LOGW(kCat, "root USB share: failed for %s: %s | stdout: %s | stderr: %s", names.c_str(), r.why.c_str(),
                      r.out.c_str(), r.err.c_str());
             const std::string reason = first_line(r.err).empty() ? first_line(r.why) : first_line(r.err);

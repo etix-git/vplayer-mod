@@ -1,0 +1,183 @@
+diff --git a/contrib/src/cdio/SHA512SUMS b/contrib/src/cdio/SHA512SUMS
+new file mode 100644
+index 0000000..046c048
+--- /dev/null
++++ b/contrib/src/cdio/SHA512SUMS
+@@ -0,0 +1 @@
++c290821da55fd9ae366670a58857aa6efcebc9f25b7caea063cf12f9cbda84fe770c5f59f972227fda50517ca58c5f39c0137daa0f93179e3daa45303d8b610f  libcdio-2.1.0.tar.bz2
+diff --git a/contrib/src/cdio/rules.mak b/contrib/src/cdio/rules.mak
+new file mode 100644
+index 0000000..cff39f0
+--- /dev/null
++++ b/contrib/src/cdio/rules.mak
+@@ -0,0 +1,29 @@
++# libcdio: reads audio CDs (the TOC, raw audio sectors). For Pylon's discfs cdda (app/dvd/cddafs.c);
++# not in PKGS, libvlc/inside/contribs.sh builds it by name. The library only: no programs, no C++.
++CDIO_VERSION := 2.1.0
++CDIO_URL := $(GNU)/libcdio/libcdio-$(CDIO_VERSION).tar.bz2
++
++$(TARBALLS)/libcdio-$(CDIO_VERSION).tar.bz2:
++	$(call download_pkg,$(CDIO_URL),cdio)
++
++.sum-cdio: libcdio-$(CDIO_VERSION).tar.bz2
++
++cdio: libcdio-$(CDIO_VERSION).tar.bz2 .sum-cdio
++	$(UNPACK)
++	$(UPDATE_AUTOCONFIG)
++	$(MOVE)
++
++CDIO_CONF := --disable-cxx --disable-cpp-progs --disable-example-progs --disable-cddb \
++	--disable-vcd-info --without-cd-drive --without-cd-info --without-cdda-player \
++	--without-cd-read --without-iso-info --without-iso-read --without-versioned-libs
++
++.cdio: cdio
++	$(REQUIRE_GPL)
++	$(MAKEBUILDDIR)
++	$(MAKECONFIGURE) $(CDIO_CONF)
++	+$(MAKEBUILD) -C include
++	+$(MAKEBUILD) -C lib
++	+$(MAKEBUILD) -C include install
++	+$(MAKEBUILD) -C lib install
++	+$(MAKEBUILD) install-pkgconfigDATA
++	touch $@
+diff --git a/contrib/src/fuse/SHA512SUMS b/contrib/src/fuse/SHA512SUMS
+new file mode 100644
+index 0000000..c2542fc
+--- /dev/null
++++ b/contrib/src/fuse/SHA512SUMS
+@@ -0,0 +1 @@
++3d82fafd04f2924299bb09d2bb144935fa004a43fb9a6568e2e1cc5a60fded2efa1711029a0d7f12b3e6e4501f7217f2ee3545646d89da8dece083cb390f23e2  fuse-2.9.9.tar.gz
+diff --git a/contrib/src/fuse/rules.mak b/contrib/src/fuse/rules.mak
+new file mode 100644
+index 0000000..0b0cc2e
+--- /dev/null
++++ b/contrib/src/fuse/rules.mak
+@@ -0,0 +1,27 @@
++# libfuse 2.9: the FUSE side of Pylon's disc tools (app/dvd/ discfs, and fuseiso), linked into them
++# statically, so they do not depend on the TV's own copy, which not every webOS may have; only the
++# kernel's FUSE (/dev/fuse) is needed. The library only: no fusermount (root mounts directly). Not in
++# PKGS, libvlc/inside/contribs.sh builds it by name.
++FUSE_VERSION := 2.9.9
++FUSE_URL := $(GITHUB)/libfuse/libfuse/releases/download/fuse-$(FUSE_VERSION)/fuse-$(FUSE_VERSION).tar.gz
++
++$(TARBALLS)/fuse-$(FUSE_VERSION).tar.gz:
++	$(call download_pkg,$(FUSE_URL),fuse)
++
++.sum-fuse: fuse-$(FUSE_VERSION).tar.gz
++
++fuse: fuse-$(FUSE_VERSION).tar.gz .sum-fuse
++	$(UNPACK)
++	$(UPDATE_AUTOCONFIG)
++	$(MOVE)
++
++FUSE_CONF := --disable-util --disable-example --disable-mtab
++
++.fuse: fuse
++	$(MAKEBUILDDIR)
++	$(MAKECONFIGURE) $(FUSE_CONF)
++	+$(MAKEBUILD) -C lib
++	+$(MAKEBUILD) -C lib install
++	+$(MAKEBUILD) -C include install
++	+$(MAKEBUILD) install-pkgconfigDATA
++	touch $@
+diff --git a/contrib/src/fuseiso/SHA512SUMS b/contrib/src/fuseiso/SHA512SUMS
+new file mode 100644
+index 0000000..f98be93
+--- /dev/null
++++ b/contrib/src/fuseiso/SHA512SUMS
+@@ -0,0 +1,2 @@
++cb4e0ee75b982f41b717b59e462e4d4e3bf95e52b6b038bb3784b17f7e3f76f5c04d995bd36c6400bc943e0a24b4f64dea796cef870d343510e89e9a7133c0af  fuseiso_20070708.orig.tar.gz
++868b932aa7e0f90f8612ac956f090415b7f2b964c9d37bfef6bb254db3c61358ab39a9db7242a91a2b333d9290ecd2eb81bf0c4e9a3c20ce1569c8245a95bd55  fuseiso_20070708-7.debian.tar.xz
+diff --git a/contrib/src/fuseiso/rules.mak b/contrib/src/fuseiso/rules.mak
+new file mode 100644
+index 0000000..70b1f91
+--- /dev/null
++++ b/contrib/src/fuseiso/rules.mak
+@@ -0,0 +1,53 @@
++# fuseiso: mounts ISO 9660 discs (Joliet, Rock Ridge) through FUSE. For Pylon's
++# scripts/usb-mount.sh; not in PKGS, libvlc/inside/contribs.sh builds it by name. The original
++# source has no home any more: Debian's copy of it, with Debian's patches, but for fuse3.patch and
++# fuse-options-before-arguments.patch, which needs it (the TV has libfuse 2: FUSE options go after
++# the image and the mount point). glib is the TV's own, through the NDK's sysroot, kept to what glib 2.56
++# had (the webOS Hub has 2.62); libfuse is linked in (fuse is static), and with it librt, where glibc
++# 2.12 keeps clock_gettime.
++FUSEISO_VERSION := 20070708
++FUSEISO_DEBIAN := 7
++FUSEISO_POOL := https://deb.debian.org/debian/pool/main/f/fuseiso
++FUSEISO_ORIG := fuseiso_$(FUSEISO_VERSION).orig.tar.gz
++FUSEISO_DEB := fuseiso_$(FUSEISO_VERSION)-$(FUSEISO_DEBIAN).debian.tar.xz
++FUSEISO_PATCHES := support_large_iso fix_typo prevent-buffer-overflow prevent-integer-overflow \
++	cross infinite-loop-parsing-line-options-on-arm symlink-size block-count
++
++$(TARBALLS)/$(FUSEISO_ORIG):
++	$(call download_pkg,$(FUSEISO_POOL)/$(FUSEISO_ORIG),fuseiso)
++
++$(TARBALLS)/$(FUSEISO_DEB):
++	$(call download_pkg,$(FUSEISO_POOL)/$(FUSEISO_DEB),fuseiso)
++
++.sum-fuseiso: $(FUSEISO_ORIG) $(FUSEISO_DEB)
++
++fuseiso: UNPACK_DIR=fuseiso-$(FUSEISO_VERSION)
++fuseiso: $(FUSEISO_ORIG) $(FUSEISO_DEB) .sum-fuseiso
++	$(RM) -R debian
++	$(UNPACK)
++	mv debian $(UNPACK_DIR)/debian
++	for p in $(FUSEISO_PATCHES); do \
++		(cd $(UNPACK_DIR) && patch -fp1) < $(UNPACK_DIR)/debian/patches/$$p.patch || exit 1; \
++	done
++	# Its own linux/rock.h (long gone from the kernel's headers) is in the top source directory,
++	# which an out-of-tree build does not search.
++	sed -i 's|^AM_CFLAGS = |AM_CFLAGS = -I$$(top_srcdir) |' $(UNPACK_DIR)/src/Makefile.am
++	$(UPDATE_AUTOCONFIG)
++	$(MOVE)
++
++FUSEISO_SYSROOT := $(shell $(CC) -print-sysroot)
++FUSEISO_CONF := \
++	GLIB_CFLAGS="-I$(FUSEISO_SYSROOT)/usr/include/glib-2.0 -I$(FUSEISO_SYSROOT)/usr/lib/glib-2.0/include -DGLIB_VERSION_MIN_REQUIRED=GLIB_VERSION_2_56 -DGLIB_VERSION_MAX_ALLOWED=GLIB_VERSION_2_56" \
++	GLIB_LIBS="-lglib-2.0" \
++	LIBS="-lrt"
++
++DEPS_fuseiso = fuse $(DEPS_fuse)
++
++.fuseiso: fuseiso
++	$(REQUIRE_GPL)
++	$(RECONF)
++	$(MAKEBUILDDIR)
++	$(MAKECONFIGURE) $(FUSEISO_CONF)
++	+$(MAKEBUILD)
++	+$(MAKEBUILD) install
++	touch $@
+diff --git a/contrib/src/udfread/SHA512SUMS b/contrib/src/udfread/SHA512SUMS
+new file mode 100644
+index 0000000..e4b9e81
+--- /dev/null
++++ b/contrib/src/udfread/SHA512SUMS
+@@ -0,0 +1 @@
++16c1e19ef89e3a06e42b0faf9c1db9c436e890572681e44f8d03d1cd556cb1976e904aa588e76f33fc60564e2774cc62b41f420f028967cd824bd19627494a0c  libudfread-1.1.2.tar.bz2
+diff --git a/contrib/src/udfread/rules.mak b/contrib/src/udfread/rules.mak
+new file mode 100644
+index 0000000..b5a09bd
+--- /dev/null
++++ b/contrib/src/udfread/rules.mak
+@@ -0,0 +1,21 @@
++# libudfread: reads UDF discs (data DVDs, DVD-Video). For Pylon's discfs udf (app/dvd/udffs.c); not
++# in PKGS, libvlc/inside/contribs.sh builds it by name.
++UDFREAD_VERSION := 1.1.2
++UDFREAD_URL := $(VIDEOLAN)/libudfread/libudfread-$(UDFREAD_VERSION).tar.bz2
++
++$(TARBALLS)/libudfread-$(UDFREAD_VERSION).tar.bz2:
++	$(call download_pkg,$(UDFREAD_URL),udfread)
++
++.sum-udfread: libudfread-$(UDFREAD_VERSION).tar.bz2
++
++udfread: libudfread-$(UDFREAD_VERSION).tar.bz2 .sum-udfread
++	$(UNPACK)
++	$(UPDATE_AUTOCONFIG)
++	$(MOVE)
++
++.udfread: udfread
++	$(MAKEBUILDDIR)
++	$(MAKECONFIGURE)
++	+$(MAKEBUILD)
++	+$(MAKEBUILD) install
++	touch $@

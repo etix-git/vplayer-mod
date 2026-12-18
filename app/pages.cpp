@@ -302,7 +302,10 @@ void HomePage::refresh_volumes(Ui &ui, bool force) {
             detail += " · " + trn("{n} not shared by the TV", "{n} not shared by the TV",
                                   static_cast<int64_t>(unshared_.size()));
         }
-        hero_->set_texts(v.fs_type == "folder" ? tr("FOLDER") : tr("USB DRIVE"), v.name, detail);
+        const std::string kind = v.fs_type == "folder" ? tr("FOLDER")
+                                 : is_disc_volume(v)     ? tr("CD/DVD DRIVE")
+                                                         : tr("USB DRIVE");
+        hero_->set_texts(kind, v.name, detail);
     }
     if (!drives_changed) {  // only the note changed: the newest videos stay as they are
         if (volumes_.empty()) recent_empty_->set_text(no_drive_text());
@@ -436,7 +439,7 @@ void BrowsePage::show_items() {
             TileSpec t;
             t.title = v.name;
             t.subtitle = volume_detail(v);
-            t.icon_url = ui::icon("usb");
+            t.icon_url = ui::icon(is_disc_volume(v) ? "disc" : "usb");
             return t;
         });
         return;

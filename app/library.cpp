@@ -22,8 +22,49 @@ namespace vplayer {
 
 namespace platform = wnk::platform;
 
+namespace {
+
+// "sr0": a CD/DVD drive, by the kernel's name for it.
+bool is_optical_name(const std::string &name) {
+    return name.size() > 2 && name.compare(0, 2, "sr") == 0 &&
+           std::all_of(name.begin() + 2, name.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
+}
+
+// The last part of a path: "sda1" for "/tmp/usb/sda/sda1".
+std::string last_part(const std::string &path) {
+    const size_t slash = path.rfind('/');
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+}  // namespace
+
+bool is_disc_volume(const platform::RemovableVolume &v) {
+    return v.path.rfind("/tmp/usb/", 0) == 0 && is_optical_name(last_part(v.path));
+}
+
+std::vector<std::string> parse_optical_drives(const std::string &diskstats) {
+    std::vector<std::string> drives;
+    std::istringstream in(diskstats);
+    for (std::string line; std::getline(in, line);) {
+        std::istringstream f(line);
+        std::string major, minor, name;
+        if (f >> major >> minor >> name && is_optical_name(name) &&
+            std::find(drives.begin(), drives.end(), name) == drives.end())
+            drives.push_back(name);
+    }
+    std::sort(drives.begin(), drives.end(), platform::natural_less);
+    return drives;
+}
+
 std::vector<platform::RemovableVolume> media_volumes() {
     std::vector<platform::RemovableVolume> v = platform::removable_volumes();
+    if (platform::kIsWebOS) {
+        for (auto &x : v) {
+            const std::string part = last_part(x.path);
+            x.name = is_disc_volume(x) ? tr("CD/DVD drive {name}", {{"name", part}})
+                                       : tr("USB drive {name}", {{"name", part}});
+        }
+    }
     if (const char *extra = std::getenv("VPLAYER_EXTRA_ROOT"); extra != nullptr && extra[0] != '\0') {
         struct stat st {};
         if (stat(extra, &st) == 0 && S_ISDIR(st.st_mode)) {
@@ -74,10 +115,7 @@ std::vector<std::string> subfolders(const std::string &dir) {
 }
 
 // The last part of "/tmp/usb/sda/sda1": "sda1".
-std::string partition_name(const platform::RemovableVolume &v) {
-    const size_t slash = v.path.rfind('/');
-    return slash == std::string::npos ? v.path : v.path.substr(slash + 1);
-}
+std::string partition_name(const platform::RemovableVolume &v) { return last_part(v.path); }
 
 }  // namespace
 
@@ -96,6 +134,12 @@ std::vector<platform::RemovableVolume> tv_volumes() {
         }
     }
     return out;
+}
+
+std::vector<std::string> optical_drives() {
+    if (!platform::kIsWebOS) return {};
+    std::string text;
+    return read_text("/proc/diskstats", &text) ? parse_optical_drives(text) : std::vector<std::string>{};
 }
 
 std::vector<platform::RemovableVolume> unshared_volumes(const std::vector<platform::RemovableVolume> &tv,
