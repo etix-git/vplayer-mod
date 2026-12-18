@@ -79,14 +79,14 @@ if (WNK_WEBOS AND EXISTS "${_vlc_contrib}/lib/libjpeg.a" AND EXISTS "${_vlc_cont
 endif ()
 
 # CD/DVD drives: the programs scripts/usb-mount.sh mounts a disc with through the TV's FUSE, as dvd/bin/
-# in the package (dvd/README.txt: what each is, licences). udffs, cddafs and cdprobe are ours (dvd/),
-# linked against libVLC's contribs: libudfread, libcdio and libdvdcss statically, libfuse only to link
-# against (the TV's own /usr/lib/libfuse.so.2 is used); fuseiso is a contrib's program. Without those
-# contribs (the host, a build/libvlc from before 1.5.0) the package has no dvd/ and the script leaves
-# drives alone.
+# in the package (dvd/README.txt: what each is, licences). discfs is ours (dvd/discfs.c: probe, unlock,
+# udf, cdda), linked fully statically: glibc from the NDK and libVLC's contribs libudfread, libdvdcss,
+# libcdio and libfuse, so on the TV it needs only the kernel's FUSE, on any webOS. fuseiso is a contrib's
+# program (libfuse in it, glib and glibc the TV's). Without those contribs (the host, a build/libvlc
+# from before 1.5.0) the package has no dvd/ and the script leaves drives alone.
 set(VPLAYER_DVD_DIRS)
 set(_dvd_inputs "${_vlc_contrib}/lib/libudfread.a" "${_vlc_contrib}/lib/libcdio.a" "${_vlc_contrib}/lib/libdvdcss.a"
-        "${_vlc_contrib}/lib/libfuse.so" "${_vlc_contrib}/bin/fuseiso")
+        "${_vlc_contrib}/lib/libfuse.a" "${_vlc_contrib}/bin/fuseiso")
 set(_dvd_missing)
 foreach (_f IN LISTS _dvd_inputs)
     if (NOT EXISTS "${_f}")
@@ -96,24 +96,21 @@ endforeach ()
 if (WNK_WEBOS AND NOT _dvd_missing)
     find_package(Threads REQUIRED)
     set(_dvd_out "${CMAKE_CURRENT_BINARY_DIR}/pkg-dvd/dvd")
-    foreach (_t udffs cddafs cdprobe)
-        add_executable(${_t} dvd/${_t}.c)
-        # SKIP_BUILD_RPATH: nothing of the build's own folders in them (libfuse.so.2 is the TV's).
-        set_target_properties(${_t} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_dvd_out}/bin" C_STANDARD 11
-                SKIP_BUILD_RPATH TRUE)
-        target_compile_definitions(${_t} PRIVATE _FILE_OFFSET_BITS=64)
-        target_include_directories(${_t} SYSTEM PRIVATE "${_vlc_contrib}/include/fuse" "${_vlc_contrib}/include")
-        target_link_options(${_t} PRIVATE -s)
-    endforeach ()
-    target_link_libraries(udffs PRIVATE "${_vlc_contrib}/lib/libudfread.a" "${_vlc_contrib}/lib/libdvdcss.a"
-            "${_vlc_contrib}/lib/libfuse.so" Threads::Threads)
-    target_link_libraries(cddafs PRIVATE "${_vlc_contrib}/lib/libcdio.a" "${_vlc_contrib}/lib/libfuse.so"
-            Threads::Threads m)
+    add_executable(discfs dvd/discfs.c dvd/cdprobe.c dvd/udffs.c dvd/cddafs.c)
+    set_target_properties(discfs PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_dvd_out}/bin" C_STANDARD 11
+            SKIP_BUILD_RPATH TRUE)
+    target_compile_definitions(discfs PRIVATE _FILE_OFFSET_BITS=64)
+    target_include_directories(discfs SYSTEM PRIVATE "${_vlc_contrib}/include/fuse" "${_vlc_contrib}/include")
+    # -static: no ld-linux.so.3, no library of the TV's (glibc 2.12's static libc warns of dlopen and
+    # getpwuid, which discfs never reaches: dvd/discfs.c). librt: clock_gettime, for libfuse.
+    target_link_options(discfs PRIVATE -static -s)
+    target_link_libraries(discfs PRIVATE "${_vlc_contrib}/lib/libudfread.a" "${_vlc_contrib}/lib/libdvdcss.a"
+            "${_vlc_contrib}/lib/libcdio.a" "${_vlc_contrib}/lib/libfuse.a" Threads::Threads dl rt m)
     add_custom_target(vplayer-dvd
             COMMAND "${CMAKE_COMMAND}" -E copy "${_vlc_contrib}/bin/fuseiso" "${_dvd_out}/bin/fuseiso"
             COMMAND "${WNK_NDK_PREFIX}strip" --strip-unneeded "${_dvd_out}/bin/fuseiso"
             COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_SOURCE_DIR}/dvd/README.txt" "${_dvd_out}/README.txt"
-            DEPENDS udffs cddafs cdprobe
+            DEPENDS discfs
             BYPRODUCTS "${_dvd_out}/bin/fuseiso" "${_dvd_out}/README.txt"
             COMMENT "CD/DVD programs: ${_dvd_out}"
             VERBATIM)

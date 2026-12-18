@@ -65,8 +65,8 @@ VOL_HOME      := vplayer-home
 BUILD_REAL := $(if $(shell test -L $(ROOT)/build && test -d $(ROOT)/build && echo y),$(realpath $(ROOT)/build))
 VOLUMES  := $(if $(BUILD_REAL),-v $(BUILD_REAL):$(BUILD_REAL)) -v $(VOL_APP_BUILD):$(ROOT)/app/build
 # In build/: libvlc/build.sh's steps finished (it has no marker of its own). -2: the disc tools'
-# contribs (1.5.0) were added; contribs.sh skips what is already built.
-CONTRIBS_DONE := build/libvlc/.contribs-done-2
+# contribs (1.5.0) were added, -3: libfuse static; contribs.sh skips what is already built.
+CONTRIBS_DONE := build/libvlc/.contribs-done-3
 RUNTIME_DONE  := build/libvlc/.runtime-done
 DIST_IN  := app/build/webos-release/dist
 DIST     := dist

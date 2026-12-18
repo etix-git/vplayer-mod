@@ -30,23 +30,24 @@ failed=0
 # CD/DVD drives. The TV's kernel reads no CD or DVD file system, so the disc in each drive is mounted
 # here, read only, through the TV's FUSE at /tmp/usb/srN/srN, which the loop below then shares like
 # a USB partition; a disc that left its drive is unmounted. The programs come with Pylon's package
-# (dvd/bin, dvd/README.txt). A disc another program mounted there is left to it.
-DVD_BIN="$(dirname "$0")/../dvd/bin"
+# (dvd/bin: discfs, fuseiso; dvd/README.txt). A disc another program mounted there is left to it.
+DISC="$(dirname "$0")/../dvd/bin/discfs"
 
 mount_disc() {   # kind device mount_point name: the name /proc/mounts shows for it
+    [ -c /dev/fuse ] || { echo "this TV's kernel has no FUSE (/dev/fuse): discs cannot be mounted" >&2; return 1; }
     case $1 in
-        udf)   "$DVD_BIN/udffs" "$2" "$3" -o "allow_other,fsname=$4" ;;
-        iso)   "$DVD_BIN/fuseiso" -n -c UTF-8 "$2" "$3" -o "allow_other,ro,fsname=$4" &&
-               "$DVD_BIN/cdprobe" unlock "$2" ;;   # fuseiso locks the tray: the eject button must work
-        audio) "$DVD_BIN/cddafs" "$2" "$3" -o "allow_other,fsname=$4" ;;
+        udf)   "$DISC" udf "$2" "$3" -o "allow_other,fsname=$4" ;;
+        iso)   "$(dirname "$DISC")/fuseiso" -n -c UTF-8 "$2" "$3" -o "allow_other,ro,fsname=$4" &&
+               "$DISC" unlock "$2" ;;      # fuseiso locks the tray: the eject button must work
+        audio) "$DISC" cdda "$2" "$3" -o "allow_other,fsname=$4" ;;
     esac
 }
 
 for dev in /dev/sr*; do
-    [ -b "$dev" ] && [ -x "$DVD_BIN/cdprobe" ] || continue
+    [ -b "$dev" ] && [ -x "$DISC" ] || continue
     name=${dev#/dev/}
     disc=/tmp/usb/$name/$name
-    probe=$("$DVD_BIN/cdprobe" "$dev")   # "<kind> <disc id>"; kind: udf iso audio, or data none open busy
+    probe=$("$DISC" probe "$dev")        # "<kind> <disc id>"; kind: udf iso audio, or data none open busy
     kind=${probe%% *}
     ours="$dev:${probe#* }"              # our name for this disc in /proc/mounts: drive and disc id
     [ "$kind" = busy ] && continue       # the drive is still reading the disc in: next time

@@ -7,11 +7,11 @@ index 0000000..046c048
 +c290821da55fd9ae366670a58857aa6efcebc9f25b7caea063cf12f9cbda84fe770c5f59f972227fda50517ca58c5f39c0137daa0f93179e3daa45303d8b610f  libcdio-2.1.0.tar.bz2
 diff --git a/contrib/src/cdio/rules.mak b/contrib/src/cdio/rules.mak
 new file mode 100644
-index 0000000..d4c78ab
+index 0000000..cff39f0
 --- /dev/null
 +++ b/contrib/src/cdio/rules.mak
 @@ -0,0 +1,29 @@
-+# libcdio: reads audio CDs (the TOC, raw audio sectors). For Pylon's cddafs (app/dvd/cddafs.c);
++# libcdio: reads audio CDs (the TOC, raw audio sectors). For Pylon's discfs cdda (app/dvd/cddafs.c);
 +# not in PKGS, libvlc/inside/contribs.sh builds it by name. The library only: no programs, no C++.
 +CDIO_VERSION := 2.1.0
 +CDIO_URL := $(GNU)/libcdio/libcdio-$(CDIO_VERSION).tar.bz2
@@ -49,14 +49,14 @@ index 0000000..c2542fc
 +3d82fafd04f2924299bb09d2bb144935fa004a43fb9a6568e2e1cc5a60fded2efa1711029a0d7f12b3e6e4501f7217f2ee3545646d89da8dece083cb390f23e2  fuse-2.9.9.tar.gz
 diff --git a/contrib/src/fuse/rules.mak b/contrib/src/fuse/rules.mak
 new file mode 100644
-index 0000000..e036f81
+index 0000000..0b0cc2e
 --- /dev/null
 +++ b/contrib/src/fuse/rules.mak
-@@ -0,0 +1,29 @@
-+# libfuse 2.9: only to link Pylon's disc tools (app/dvd/) against. It is built shared and stays out
-+# of the package: the tools need libfuse.so.2, and every webOS TV has its own
-+# (/usr/lib/libfuse.so.2, with fusermount and the kernel's FUSE). Not in PKGS,
-+# libvlc/inside/contribs.sh builds it by name.
+@@ -0,0 +1,27 @@
++# libfuse 2.9: the FUSE side of Pylon's disc tools (app/dvd/ discfs, and fuseiso), linked into them
++# statically, so they do not depend on the TV's own copy, which not every webOS may have; only the
++# kernel's FUSE (/dev/fuse) is needed. The library only: no fusermount (root mounts directly). Not in
++# PKGS, libvlc/inside/contribs.sh builds it by name.
 +FUSE_VERSION := 2.9.9
 +FUSE_URL := $(GITHUB)/libfuse/libfuse/releases/download/fuse-$(FUSE_VERSION)/fuse-$(FUSE_VERSION).tar.gz
 +
@@ -70,7 +70,7 @@ index 0000000..e036f81
 +	$(UPDATE_AUTOCONFIG)
 +	$(MOVE)
 +
-+FUSE_CONF := --enable-shared --disable-static --disable-util --disable-example --disable-mtab
++FUSE_CONF := --disable-util --disable-example --disable-mtab
 +
 +.fuse: fuse
 +	$(MAKEBUILDDIR)
@@ -79,8 +79,6 @@ index 0000000..e036f81
 +	+$(MAKEBUILD) -C lib install
 +	+$(MAKEBUILD) -C include install
 +	+$(MAKEBUILD) install-pkgconfigDATA
-+	# Without it libtool would write this prefix into the programs' RPATH.
-+	rm -f $(PREFIX)/lib/libfuse.la
 +	touch $@
 diff --git a/contrib/src/fuseiso/SHA512SUMS b/contrib/src/fuseiso/SHA512SUMS
 new file mode 100644
@@ -92,16 +90,17 @@ index 0000000..f98be93
 +868b932aa7e0f90f8612ac956f090415b7f2b964c9d37bfef6bb254db3c61358ab39a9db7242a91a2b333d9290ecd2eb81bf0c4e9a3c20ce1569c8245a95bd55  fuseiso_20070708-7.debian.tar.xz
 diff --git a/contrib/src/fuseiso/rules.mak b/contrib/src/fuseiso/rules.mak
 new file mode 100644
-index 0000000..e6ae2b6
+index 0000000..70b1f91
 --- /dev/null
 +++ b/contrib/src/fuseiso/rules.mak
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,53 @@
 +# fuseiso: mounts ISO 9660 discs (Joliet, Rock Ridge) through FUSE. For Pylon's
 +# scripts/usb-mount.sh; not in PKGS, libvlc/inside/contribs.sh builds it by name. The original
 +# source has no home any more: Debian's copy of it, with Debian's patches, but for fuse3.patch and
 +# fuse-options-before-arguments.patch, which needs it (the TV has libfuse 2: FUSE options go after
 +# the image and the mount point). glib is the TV's own, through the NDK's sysroot, kept to what glib 2.56
-+# had (the webOS Hub has 2.62).
++# had (the webOS Hub has 2.62); libfuse is linked in (fuse is static), and with it librt, where glibc
++# 2.12 keeps clock_gettime.
 +FUSEISO_VERSION := 20070708
 +FUSEISO_DEBIAN := 7
 +FUSEISO_POOL := https://deb.debian.org/debian/pool/main/f/fuseiso
@@ -135,7 +134,8 @@ index 0000000..e6ae2b6
 +FUSEISO_SYSROOT := $(shell $(CC) -print-sysroot)
 +FUSEISO_CONF := \
 +	GLIB_CFLAGS="-I$(FUSEISO_SYSROOT)/usr/include/glib-2.0 -I$(FUSEISO_SYSROOT)/usr/lib/glib-2.0/include -DGLIB_VERSION_MIN_REQUIRED=GLIB_VERSION_2_56 -DGLIB_VERSION_MAX_ALLOWED=GLIB_VERSION_2_56" \
-+	GLIB_LIBS="-lglib-2.0"
++	GLIB_LIBS="-lglib-2.0" \
++	LIBS="-lrt"
 +
 +DEPS_fuseiso = fuse $(DEPS_fuse)
 +
@@ -156,12 +156,12 @@ index 0000000..e4b9e81
 +16c1e19ef89e3a06e42b0faf9c1db9c436e890572681e44f8d03d1cd556cb1976e904aa588e76f33fc60564e2774cc62b41f420f028967cd824bd19627494a0c  libudfread-1.1.2.tar.bz2
 diff --git a/contrib/src/udfread/rules.mak b/contrib/src/udfread/rules.mak
 new file mode 100644
-index 0000000..46f8c73
+index 0000000..b5a09bd
 --- /dev/null
 +++ b/contrib/src/udfread/rules.mak
 @@ -0,0 +1,21 @@
-+# libudfread: reads UDF discs (data DVDs, DVD-Video). For Pylon's udffs (app/dvd/udffs.c); not in
-+# PKGS, libvlc/inside/contribs.sh builds it by name.
++# libudfread: reads UDF discs (data DVDs, DVD-Video). For Pylon's discfs udf (app/dvd/udffs.c); not
++# in PKGS, libvlc/inside/contribs.sh builds it by name.
 +UDFREAD_VERSION := 1.1.2
 +UDFREAD_URL := $(VIDEOLAN)/libudfread/libudfread-$(UDFREAD_VERSION).tar.bz2
 +

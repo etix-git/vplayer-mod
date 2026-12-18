@@ -130,16 +130,16 @@ Otherwise the copy stays until the TV restarts.
 
 The TV sees a USB CD/DVD drive (`/dev/sr0`) but mounts no disc: its kernel reads no CD or DVD file
 system. With **Share USB drives with root** on, Pylon's script mounts the disc itself, read only,
-through the TV's own FUSE (`/usr/lib/libfuse.so.2`), at `/tmp/usb/sr0/sr0`, and shares it like a USB
-partition. Pylon shows it as "CD/DVD drive sr0".
+through the kernel's FUSE (`/dev/fuse`), at `/tmp/usb/sr0/sr0`, and shares it like a USB partition.
+Pylon shows it as "CD/DVD drive sr0".
 
 | Disc | Read by (the package's `dvd/bin/`) | In Pylon |
 |---|---|---|
-| Data DVD or CD in UDF, DVD-Video, UDF bridge | `udffs` (libudfread) | the disc's files; a `VIDEO_TS` folder plays with its menus |
+| Data DVD or CD in UDF, DVD-Video, UDF bridge | `discfs udf` (libudfread) | the disc's files; a `VIDEO_TS` folder plays with its menus |
 | ISO 9660 CD or DVD (Joliet, Rock Ridge) | `fuseiso` | the disc's files |
-| Audio CD | `cddafs` (libcdio) | `track01.wav`, `track02.wav`, … |
+| Audio CD | `discfs cdda` (libcdio) | `track01.wav`, `track02.wav`, … |
 
-- **DVD-Video with CSS**: `udffs` decrypts the VOB files with libdvdcss, so the `VIDEO_TS` folder
+- **DVD-Video with CSS**: `discfs udf` decrypts the VOB files with libdvdcss, so the `VIDEO_TS` folder
   plays like a copy of the disc. A drive set to another region than the disc's reads nothing.
 - **Disc in, disc out**: the kernel does not watch the drive for discs, and Pylon cannot see
   `/dev/sr0` from its jail. So while a drive is plugged in (`/proc/diskstats` lists `sr0` with or
@@ -154,6 +154,12 @@ partition. Pylon shows it as "CD/DVD drive sr0".
   fails) until Pylon starts again, and a disc put in then is mounted at Pylon's start.
 - A disc another program mounted at `/tmp/usb/sr0/sr0` (such as WebOCU DVD) is left to it; the script
   only shares it.
+- **What the TV needs**: a kernel with FUSE (`/dev/fuse`) and the CD/DVD driver (`/dev/sr0`).
+  `discfs` is linked statically and uses no library of the TV's; `fuseiso` uses the TV's glib and C
+  library, as Pylon does. On a TV without FUSE the notification says so: "this TV's kernel has no
+  FUSE (/dev/fuse): discs cannot be mounted". On another firmware, as root,
+  `<app>/dvd/bin/discfs probe /dev/sr0` shows whether the drive and the disc can be read
+  (`udf <id>`, `iso <id>`, `audio <id>`, `none`, `open`).
 
 The programs come with the package (`dvd/bin/`, licences in `dvd/README.txt`), so discs need the
 package's script: the copy above, saved by hand, leaves drives alone. By hand, as root, after Pylon

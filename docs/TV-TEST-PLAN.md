@@ -264,11 +264,12 @@ copy in `/var/palm/jail/com.sostk.vplayer/…`.
 | 11.1 | Drive plugged in, no disc; Pylon on Home | Log `root USB share: CD/DVD drives: sr0, the script runs every few seconds`, then nothing; no notification; nothing mounted at `/tmp/usb/sr0/sr0` |
 | 11.2 | A data DVD (UDF) put in | Within a few seconds the log has `mounted /tmp/usb/sr0/sr0 (udf)` and `shared /tmp/usb/sr0/sr0`; Home and Browse show "CD/DVD drive sr0" with the disc icon; files open |
 | 11.3 | Eject with the drive's button | The tray opens; the log has `unmounted /tmp/usb/sr0/sr0`; both mounts gone; Browse says "The drive was removed" |
-| 11.4 | A DVD-Video with CSS | `udffs: /dev/sr0: DVD-Video, CSS, decrypted` in the log; `VIDEO_TS` plays with its menus |
+| 11.4 | A DVD-Video with CSS | `discfs udf: /dev/sr0: DVD-Video, CSS, decrypted` in the log; `VIDEO_TS` plays with its menus |
 | 11.5 | An ISO 9660 CD (with Joliet names in Cyrillic) | `mounted … (iso)`; names readable; the eject button still works |
 | 11.6 | An audio CD | `mounted … (audio)`; `track01.wav` … play in Music/Browse |
 | 11.7 | Close Pylon, swap the disc, start Pylon | The first run unmounts the old disc and mounts the new one |
 | 11.8 | Unplug the drive | Log `CD/DVD drives: none, the script stops`; plugged back in, `CD/DVD drives: sr0, …` again |
+| 11.9 | Another webOS: as root, `<app>/dvd/bin/discfs probe /dev/sr0` with a disc in | `udf <id>`, `iso <id>` or `audio <id>`; on a TV without `/dev/fuse`, Pylon notifies once "… this TV's kernel has no FUSE (/dev/fuse): discs cannot be mounted", mounts nothing and still shares USB partitions |
 
 ## Not built yet
 

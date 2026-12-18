@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* udffs: a UDF disc (data DVD/CD, DVD-Video, UDF bridge) or image as a read-only FUSE file system,
- * for scripts/usb-mount.sh. Glue only: the file system is libudfread's, CSS is libdvdcss's (both
- * linked in statically), the FUSE side is the TV's own libfuse 2.9 (/usr/lib/libfuse.so.2).
+/* discfs udf (discfs.c): a UDF disc (data DVD/CD, DVD-Video, UDF bridge) or image as a read-only
+ * FUSE file system, for scripts/usb-mount.sh. Glue only: the file system is libudfread's, CSS is
+ * libdvdcss's, the FUSE side libfuse 2.9's.
  *
- *   udffs <device|image> <mountpoint> [FUSE options: -f, -d, -o allow_other,fsname=...]
+ *   discfs udf <device|image> <mountpoint> [FUSE options: -f, -d, -o allow_other,fsname=...]
  *
  * The device is opened with O_NONBLOCK: such an open does not lock the tray, so the eject button
  * works while the disc is mounted (reads then fail, and the script unmounts the disc). Reads go
@@ -19,6 +19,8 @@
  */
 #define FUSE_USE_VERSION 26
 #define _GNU_SOURCE
+#include "discfs.h"
+
 #include <dvdcss/dvdcss.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -137,7 +139,7 @@ static void css_open(void)
     /* libdvdcss opens the drive the usual way, which locks the tray: unlock it, so the eject
      * button keeps working. */
     ioctl(drive_fd, CDROM_LOCKDOOR, 0);
-    fprintf(stderr, "udffs: %s: DVD-Video, %s\n", device, css ? "CSS, decrypted" : "not scrambled");
+    fprintf(stderr, "discfs udf: %s: DVD-Video, %s\n", device, css ? "CSS, decrypted" : "not scrambled");
 }
 
 /* The block that holds the title key for `path`, or 0: not a VOB, read it as it is. A title's VOBs
@@ -406,28 +408,28 @@ static int take_device(void *data, const char *arg, int key, struct fuse_args *o
     return 1;
 }
 
-int main(int argc, char **argv)
+int udffs_main(int argc, char **argv)
 {
     struct fuse_args args = FUSE_ARGS_INIT(argc, argv);
     if (fuse_opt_parse(&args, NULL, NULL, take_device) < 0)
         return 1;
     if (!device) {
-        fprintf(stderr, "usage: %s <device|image> <mountpoint> [-f] [-o allow_other,...]\n", argv[0]);
+        fprintf(stderr, "usage: discfs udf <device|image> <mountpoint> [-f] [-o allow_other,...]\n");
         return 1;
     }
 
     udfread_block_input *in = dev_open(device);
     if (!in) {
-        fprintf(stderr, "udffs: %s: %s\n", device, strerror(errno));
+        fprintf(stderr, "discfs udf: %s: %s\n", device, strerror(errno));
         return 1;
     }
     udf = udfread_init();
     if (!udf || udfread_open_input(udf, in) < 0) {
-        fprintf(stderr, "udffs: %s: no UDF file system\n", device);
+        fprintf(stderr, "discfs udf: %s: no UDF file system\n", device);
         return 2;
     }
     const char *vol = udfread_get_volume_id(udf);
-    fprintf(stderr, "udffs: %s: volume \"%s\"\n", device, vol ? vol : "");
+    fprintf(stderr, "discfs udf: %s: volume \"%s\"\n", device, vol ? vol : "");
     css_open();
     mount_time = time(NULL);
 

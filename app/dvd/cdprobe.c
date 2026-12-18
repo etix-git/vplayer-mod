@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* cdprobe: what is in an optical drive, for scripts/usb-mount.sh (docs/USB-DRIVES.md).
+/* discfs probe, discfs unlock (discfs.c): what is in an optical drive, for scripts/usb-mount.sh.
  *
- *   cdprobe <dev>           one line: "<kind> <id>"
+ *   discfs probe <dev>      one line: "<kind> <id>"
  *                             kind: none | open | busy | audio | udf | iso | data
  *                             id:   a fingerprint of the disc (size + volume descriptors, or the
  *                                   TOC of an audio CD), "-" when there is no disc
- *   cdprobe unlock <dev>    unlocks the tray, so the eject button works while a disc is mounted
+ *   discfs unlock <dev>     unlocks the tray, so the eject button works while a disc is mounted
  *
  * The drive is opened with O_NONBLOCK: an open like that does not lock the tray and works for
  * audio CDs too (a plain open of an audio-only CD fails, EMEDIUMTYPE). Read only: nothing on the
@@ -13,6 +13,8 @@
  */
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
+#include "discfs.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h> /* INT_MAX, for CDSL_CURRENT */
@@ -78,23 +80,23 @@ static const char *data_kind(int fd, uint64_t *h)
     return udf ? "udf" : iso ? "iso" : "data";
 }
 
-int main(int argc, char **argv)
+int cdprobe_main(int argc, char **argv)
 {
-    int unlock = argc > 1 && !strcmp(argv[1], "unlock");
-    if (argc != 2 + unlock) {
-        fprintf(stderr, "usage: %s [unlock] <device>\n", argv[0]);
+    int unlock = !strcmp(argv[0], "unlock");
+    if (argc != 2) {
+        fprintf(stderr, "usage: discfs %s <device>\n", argv[0]);
         return 1;
     }
-    const char *dev = argv[1 + unlock];
+    const char *dev = argv[1];
 
     int fd = open(dev, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
-        fprintf(stderr, "cdprobe: %s: %s\n", dev, strerror(errno));
+        fprintf(stderr, "discfs probe: %s: %s\n", dev, strerror(errno));
         return 1;
     }
     if (unlock) {
         if (ioctl(fd, CDROM_LOCKDOOR, 0) < 0) {
-            fprintf(stderr, "cdprobe: unlock %s: %s\n", dev, strerror(errno));
+            fprintf(stderr, "discfs unlock: %s: %s\n", dev, strerror(errno));
             return 1;
         }
         return 0;
