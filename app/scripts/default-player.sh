@@ -47,15 +47,23 @@ unmount_player() {
 }
 
 # SAM reads the apps again; it closes them all, Pylon too.
-# An app that ignores SIGTERM (the TV's AirPlay does) keeps the old SAM stopping for systemd's 90 s,
-# and no key works meanwhile. So after 5 s, what is left of the old SAM gets SIGKILL. While the unit
-# is deactivating its cgroup holds only old processes: the new SAM starts once it is empty.
+# systemd sends SIGTERM to everything in SAM's cgroup and starts SAM again once the cgroup is empty.
+# SAM quits within milliseconds, but the TV's AirPlay ignores SIGTERM: systemd would wait 90 s for it,
+# and no key works meanwhile. So as soon as the old SAM is gone, what is left of it gets SIGKILL.
+# Not before: a live SAM would start AirPlay again. Only processes there before the restart are
+# killed, never the new SAM's. airplay.service starts AirPlay again by itself.
 restart_sam() {
     echo "restarting SAM"
+    old=$(cat "$SAM_PROCS")
+    main=$(systemctl show -p MainPID --value sam)
     systemctl restart --no-block sam || fail "cannot restart SAM"
-    sleep 5
-    if [ "$(systemctl is-active sam)" = deactivating ]; then
-        for pid in $(cat "$SAM_PROCS"); do
+    i=0
+    while [ -d "/proc/${main:-0}" ] && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+    if [ -d "/proc/${main:-0}" ]; then
+        echo "the old SAM still runs after 10 s: left to systemd"
+    else
+        for pid in $old; do
+            grep -qx "$pid" "$SAM_PROCS" || continue
             echo "SIGKILL to $(cat "/proc/$pid/comm" 2>/dev/null) ($pid): it ignored SIGTERM"
             kill -9 "$pid"
         done
