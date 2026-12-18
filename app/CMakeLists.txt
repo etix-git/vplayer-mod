@@ -83,7 +83,7 @@ endif ()
 # udf, cdda), linked fully statically: glibc from the NDK and libVLC's contribs libudfread, libdvdcss,
 # libcdio and libfuse, so on the TV it needs only the kernel's FUSE, on any webOS. fuseiso is a contrib's
 # program (libfuse in it, glib and glibc the TV's). Without those contribs (the host, a build/libvlc
-# from before 1.5.0) the package has no dvd/ and the script leaves drives alone.
+# from before 0.1.5) the package has no dvd/ and the script leaves drives alone.
 set(VPLAYER_DVD_DIRS)
 set(_dvd_inputs "${_vlc_contrib}/lib/libudfread.a" "${_vlc_contrib}/lib/libcdio.a" "${_vlc_contrib}/lib/libdvdcss.a"
         "${_vlc_contrib}/lib/libfuse.a" "${_vlc_contrib}/bin/fuseiso")
@@ -134,7 +134,7 @@ add_custom_command(TARGET vplayer POST_BUILD
 
 set(VPLAYER_APPID com.sostk.vplayer)
 set(VPLAYER_TITLE "Pylon")
-set(VPLAYER_VERSION 1.5.0)
+set(VPLAYER_VERSION 0.1.5)
 # Named in the package's licenses/SOURCE.txt: where this build's corresponding source is published
 # (-DVPLAYER_SOURCE_URL=... for another release).
 if (NOT VPLAYER_SOURCE_URL)
