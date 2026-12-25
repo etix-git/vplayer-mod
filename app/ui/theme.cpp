@@ -780,55 +780,6 @@ class ViewControls::SortButton : public Row {
     Label *label_ = nullptr;
 };
 
-// One half of the List | Grid switch: the chosen one in the accent; focus is solid white.
-class ViewControls::Segment : public View {
- public:
-    Segment(std::string text, std::function<void(Ui &)> on_pick) : text_(std::move(text)), on_pick_(std::move(on_pick)) {
-        set_focusable(true);
-        set_focus_ring(false);
-        accessible_label = text_;
-    }
-    bool chosen = false;
-    bool on_action(Ui &ui, const input::ActionEvent &e) override {
-        if (e.action != input::Action::Confirm) return false;
-        if (e.phase == input::Phase::Press) on_pick_(ui);
-        return true;
-    }
-
- protected:
-    static constexpr float kH = 60, kPadX = 28, kSize = 26;
-    render::TextStyle style(const Ui &ui) const {
-        render::TextStyle st;
-        st.font = ui.theme().bold;
-        st.size = kSize;
-        return st;
-    }
-    Size measure_content(Ui &ui, Size) override { return {ui.renderer().measure_text(style(ui), text_) + 2 * kPadX, kH}; }
-    void on_focus_changed(Ui &, bool focused) override { focused_ = focused; }
-    void draw(Ui &ui) override {
-        render::Renderer &r = ui.renderer();
-        const Rect f = frame();
-        render::TextStyle st = style(ui);
-        if (focused_) {
-            r.fill_rect(f, ui.fade(col::text), 16);
-            st.color = kInk;
-        } else if (chosen) {
-            r.fill_rect(f, ui.fade(col::accent), 16);
-            st.color = col::on_accent;
-        } else {
-            st.color = col::text_soft;
-        }
-        st.color = ui.fade(st.color);
-        const float w = r.measure_text(st, text_);
-        r.draw_text(st, {f.x + (f.w - w) / 2, f.y + (f.h - r.line_height(st)) / 2 + r.ascent(st)}, text_);
-    }
-
- private:
-    std::string text_;
-    std::function<void(Ui &)> on_pick_;
-    bool focused_ = false;
-};
-
 ViewControls::ViewControls(std::string key, Handler on_change, std::vector<std::string> sort_names)
     : Row(16), key_(std::move(key)), on_change_(std::move(on_change)), names_(std::move(sort_names)) {
     if (names_.size() < 3) names_ = {tr("Name"), tr("Newest"), tr("Oldest")};
@@ -836,24 +787,17 @@ ViewControls::ViewControls(std::string key, Handler on_change, std::vector<std::
     sort_btn_ = &add<SortButton>([this](Ui &ui) { cycle_sort(ui); });
     sort_btn_->set_align(Align::Start, Align::Center);
     sort_btn_->name = key_ + ".sort";
-    auto &seg = add<Row>(6);
-    seg.set_padding(Insets::all(6));
-    seg.set_background(col::raised, 22);
-    seg.set_align(Align::Start, Align::Center);
-    list_seg_ = &seg.add<Segment>(tr("List"), [this](Ui &ui) {
-        if (!list_) toggle_view(ui);
-    });
-    list_seg_->name = key_ + ".view.list";
-    grid_seg_ = &seg.add<Segment>(tr("Grid"), [this](Ui &ui) {
-        if (list_) toggle_view(ui);
-    });
-    grid_seg_->name = key_ + ".view";
+    // The view: one round button with the other view's icon (as before 0.2), as tall as the sort button.
+    view_btn_ = &add<IconButton>(icon("list"), tr("List view"), [this](Ui &ui) { toggle_view(ui); }, 72);
+    view_btn_->set_background(col::raised, 36);
+    view_btn_->set_align(Align::Start, Align::Center);
+    view_btn_->name = key_ + ".view";
     refresh();
 }
 
 void ViewControls::refresh() {
-    list_seg_->chosen = list_;
-    grid_seg_->chosen = !list_;
+    view_btn_->set_icon(icon(list_ ? "grid" : "list"));
+    view_btn_->set_label(list_ ? tr("Grid view") : tr("List view"));
     sort_btn_->set_text(names_[static_cast<size_t>(sort_)]);
     sort_btn_->set_visible(dates_);
 }
@@ -866,9 +810,9 @@ void ViewControls::set_state(bool list, SortMode sort) {
 
 void ViewControls::set_dates_available(bool on) {
     if (on == dates_) return;
-    // The sort button going away while it has focus: the view switch takes it.
+    // The sort button going away while it has focus: the view button takes it.
     if (!on) {
-        if (Ui *u = ui(); u != nullptr && u->is_focused(sort_btn_)) u->focus(list_ ? list_seg_ : grid_seg_);
+        if (Ui *u = ui(); u != nullptr && u->is_focused(sort_btn_)) u->focus(view_btn_);
     }
     dates_ = on;
     refresh();

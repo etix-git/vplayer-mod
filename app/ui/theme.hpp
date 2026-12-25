@@ -278,7 +278,6 @@ class ViewControls : public wnk::ui::Row {
 
  private:
     class SortButton;
-    class Segment;
     void refresh();
     void changed(wnk::ui::Ui &ui);
 
@@ -287,7 +286,7 @@ class ViewControls : public wnk::ui::Row {
     std::vector<std::string> names_;
     bool list_ = false, dates_ = true;
     SortMode sort_ = SortMode::Name;
-    Segment *list_seg_ = nullptr, *grid_seg_ = nullptr;
+    IconButton *view_btn_ = nullptr;  // shows the other view: the grid icon in the list, the list icon in the grid
     SortButton *sort_btn_ = nullptr;
 };
 
