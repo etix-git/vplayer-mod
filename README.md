@@ -183,6 +183,8 @@ make deploy                 # ipk + install + launch
 ```
 
 The TV is registered as `tv` (`TV_NAME=` for another name; `make tv-list`, `make tv-remove TV_NAME=…`).
+The first TV added is the default one; `make tv-default TV_NAME=…` picks another, `ARES_DEVICE=name` a TV for one
+command.
 
 `KIT=/path/to/webos-native-app-kit` builds against a local kit checkout instead of the pinned one
 (`KIT_REF`); `ARES_DEVICE=name` picks the TV. Underneath, the Makefile runs `libvlc/build.sh

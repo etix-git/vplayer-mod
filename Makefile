@@ -84,7 +84,7 @@ HOME_IN    := /tmp
 HOME_MOUNT :=
 # ares-cli-rs keeps devices and keys under $HOME: a named volume, so they survive the container.
 # private: not passed on to prerequisites (install → ipk builds with the usual HOME).
-TV_TARGETS := install launch close tv-add tv-key tv-list tv-remove
+TV_TARGETS := install launch close tv-add tv-default tv-key tv-list tv-remove
 $(TV_TARGETS): private HOME_IN := /home/vplayer
 $(TV_TARGETS): private HOME_MOUNT := -v $(VOL_HOME):/home/vplayer
 
@@ -203,13 +203,16 @@ deploy: install launch ## ipk + install + launch
 # A Developer Mode TV: prisoner on port 9922, then make tv-key fetches its key. A rooted TV:
 # TV_USER=root, SSH on port 22 (TV_PORT), and tv-add asks for the password, which ares keeps in the
 # vplayer-home volume. The device is "tv" unless TV_NAME says otherwise (tools/tv-keys.sh expects "tv").
-# TV_NAME, not NAME: shells often export NAME (the host name).
+# TV_NAME, not NAME: shells often export NAME (the host name). The first TV added is the default one
+# (install and launch without ARES_DEVICE); a later one does not take it: make tv-default TV_NAME= does.
+# (ares-setup-device --add with "default":true leaves the other devices' flag, and two defaults result.)
 TV_USER ?= prisoner
 TV_PORT ?= $(if $(filter root,$(TV_USER)),22,9922)
 
 tv-add: | $(IMG) ## register a TV: TV=<ip> [TV_NAME=tv] [TV_USER=root: rooted, SSH on 22, asks for the password]
 	@[ -n "$(TV)" ] || { echo "usage: make tv-add TV=<ip> [TV_NAME=tv] [TV_USER=root [TV_PORT=22]]" >&2; exit 2; }
-	$(RUN) ares-setup-device --add $(or $(TV_NAME),tv) -i '{"host":"$(TV)","port":$(TV_PORT),"username":"$(TV_USER)","default":true}'
+	$(RUN) bash -c 'ares-setup-device --add "$(or $(TV_NAME),tv)" -i '"'"'{"host":"$(TV)","port":$(TV_PORT),"username":"$(TV_USER)"}'"'"' && \
+		{ ares-setup-device --list | grep -qF "(default)" || ares-setup-device --default "$(or $(TV_NAME),tv)"; }'
 ifneq ($(TV_USER),prisoner)
 	@# The password goes in as JSON made by Python (any quote or backslash in it stays intact), and
 	@# never on a command line make echoes.
@@ -218,6 +221,10 @@ ifneq ($(TV_USER),prisoner)
 			-i "$$(python3 -c "import json, sys; print(json.dumps({\"password\": sys.argv[1]}))" "$$pw")" >/dev/null && \
 		echo "password stored for $(or $(TV_NAME),tv)"'
 endif
+
+tv-default: | $(IMG) ## the TV install and launch use without ARES_DEVICE: TV_NAME=<name>
+	@[ -n "$(TV_NAME)" ] || { echo "usage: make tv-default TV_NAME=<name>" >&2; exit 2; }
+	$(RUN) ares-setup-device --default $(TV_NAME)
 
 tv-key: | $(IMG) ## fetch a Developer Mode TV's key (passphrase from the Developer Mode app) [TV_NAME=]
 	$(RUN) ares-novacom $(if $(or $(ARES_DEVICE),$(TV_NAME)),-d $(or $(ARES_DEVICE),$(TV_NAME))) --getkey
