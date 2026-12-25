@@ -31,6 +31,9 @@
 >   track) through the TV's FUSE ([docs/USB-DRIVES.md](docs/USB-DRIVES.md#cddvd-drives))
 > - the control bar's opacity (40 to 100 %, the player panel → Player → "Opacity"), which the picture
 >   viewer's panel follows too
+> - where notifications show (Settings → Appearance → "Notification position"): above the player's
+>   controls as before, or 24 px from the screen's edges at the bottom or top, centred, left or right;
+>   from the next start
 >
 > `make full-sources` fetches the whole source into `third_party/`: the kit from
 > [our fork](https://github.com/etix-git/webos-native-app-kit), VLC and its contribs from VideoLAN

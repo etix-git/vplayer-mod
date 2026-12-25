@@ -19,6 +19,7 @@
 #include "search.hpp"
 #include "subtitle_encoding.hpp"
 #include "thumbnails.hpp"
+#include "toast_place.hpp"
 #include "tr.hpp"
 #include "pages.hpp"
 #include "player/hw_playback.hpp"
@@ -422,6 +423,9 @@ class MainScreen : public Screen {
 
 class App : public wnk::app::Delegate {
  public:
+    // `toast_place`: where toasts show in this run, as main() put them in the theme (toast_place.hpp).
+    explicit App(int toast_place) { services_.toast_place = toast_place; }
+
     bool on_action(wnk::app::Context &ctx, const input::ActionEvent &e) override {
         // The remote's play keys pause and resume the music in the background, from any screen.
         if (background_ && (e.action == input::Action::PlayPause || e.action == input::Action::Play ||
@@ -460,6 +464,19 @@ class App : public wnk::app::Delegate {
             const std::string id = vui::find_palette(stored->theme).id;
             const bool ok = vui::write_theme_cache(theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id), id);
             WNK_LOGI(kCat, "theme %s stored: %s for the next start", id.c_str(), ok ? "copied" : "not copied");
+        }
+        // Toasts: their height came with the theme, their side is set here (toast_place.hpp). The stored
+        // place wins from the next start, as the theme.
+        WNK_LOGI(kCat, "toast place: %s", vplayer::toast_place_id(services_.toast_place));
+        {
+            const auto span = vplayer::toast_span_for(services_.toast_place, ui.canvas().w);
+            ui.set_toast_span(span.left, span.right);
+        }
+        if (stored && stored->toast_place != services_.toast_place) {
+            const bool ok = vplayer::write_toast_place_cache(theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id),
+                                                             stored->toast_place);
+            WNK_LOGI(kCat, "toast place %s stored: %s for the next start", vplayer::toast_place_id(stored->toast_place),
+                     ok ? "copied" : "not copied");
         }
 
         services_.ctx = &ctx;
@@ -1099,7 +1116,7 @@ class App : public wnk::app::Delegate {
         // next start: the screens are built in the language once.
         {
             const auto &ui_langs = vplayer::ui_languages();
-            std::vector<std::string> names{tr("As on the TV")};
+            std::vector<std::string> names{tr("System language")};
             int at = 0;
             for (size_t i = 0; i < ui_langs.size(); ++i) {
                 names.push_back(ui_langs[i].native_name);
@@ -1131,6 +1148,26 @@ class App : public wnk::app::Delegate {
                                                 : tr("The new theme shows the next time Pylon starts."));
             }).set_description(tr("The colours of the screens and the player's panel"));
         }
+        // Where toasts show (toast_place.hpp): from the next start, as the theme. A note only when none
+        // shows, so going through the places does not queue them.
+        body.add<wnk::ui::Choice>(tr("Notification position"),
+                                  std::vector<std::string>{tr("Default"), tr("Bottom centre"), tr("Bottom left"),
+                                                           tr("Bottom right"), tr("Top centre"), tr("Top left"),
+                                                           tr("Top right")},
+                                  settings_.toast_place, [this](Ui &u, int i) {
+                                      if (i == settings_.toast_place) return;
+                                      settings_.toast_place = i;
+                                      vplayer::save_settings(store_, settings_, services_.ctx->pool());
+                                      const auto &launch = services_.ctx->launch();
+                                      const bool copied = vplayer::write_toast_place_cache(
+                                          theme_cache_dir(launch.app_dir, launch.app_id), i);
+                                      WNK_LOGI(kCat, "toast place: %s from the next start (%s)", vplayer::toast_place_id(i),
+                                               copied ? "copied" : "copy not written");
+                                      if (u.toast_visible()) return;
+                                      u.toast(i == services_.toast_place ? tr("Notifications show here.")
+                                                                         : tr("The new position shows the next time Pylon starts."));
+                                  })
+            .set_description(tr("Default: above the player's controls"));
         section(N_("Playback"));
         const std::vector<std::string> decoders = {tr("Automatic (the TV's decoder when it can)"), tr("Software (VLC) only")};
         body.add<wnk::ui::Choice>(tr("Decoder"), decoders, settings_.software_only ? 1 : 0, [this](Ui &, int i) {
@@ -1330,15 +1367,20 @@ int main(int argc, char **argv) {
     config.script_env_prefix = "APP_VPLAYER";  // APP_VPLAYER_KEYS=Return,Escape drives the host smoke test
     // The colour theme, before the UI exists: the kit takes its Theme once, before the stored settings
     // can be read (DB8 needs the app registered on the bus first), so from the copy in a file.
+    // Where toasts show: the same, the theme takes their height (toast_place.hpp).
+    int toast_place = vplayer::kToastDefault;
     {
         const auto launch = wnk::platform::read_launch_info(argc, argv, config.fallback_app_id);
-        vplayer::ui::set_palette(vplayer::ui::read_theme_cache(theme_cache_dir(launch.app_dir, launch.app_id)));
+        const std::string prefs = theme_cache_dir(launch.app_dir, launch.app_id);
+        vplayer::ui::set_palette(vplayer::ui::read_theme_cache(prefs));
+        toast_place = vplayer::read_toast_place_cache(prefs);
     }
     config.theme = vplayer::ui::make_theme();
+    config.theme.toast_bottom = vplayer::toast_bottom_for(toast_place, config.theme.toast_bottom, 1080);  // the kit's canvas
     config.storage = true;
     config.http = true;     // IPTV and playlist addresses, channel logos  // saved servers and addresses, resume points (DB8 on the TV)
     config.font_regular = "fonts/Inter-SemiBold.ttf";
     config.font_bold = "fonts/Inter-ExtraBold.ttf";
     config.double_back_exit = false;  // MainScreen asks for the second Back itself, in the app's language
-    return wnk::app::run(argc, argv, config, [] { return std::make_unique<App>(); });
+    return wnk::app::run(argc, argv, config, [toast_place] { return std::make_unique<App>(toast_place); });
 }

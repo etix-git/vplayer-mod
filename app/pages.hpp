@@ -36,6 +36,8 @@ struct Services {
     wnk::storage::KeyValueStore *store = nullptr;
     PlayHistory *history = nullptr;  // resume points, "Continue watching" (main thread)
     const AppSettings *settings = nullptr;
+    // Where toasts show in this run (toast_place.hpp): the place picked in Settings, from the next start.
+    int toast_place = 0;
     // Changes the settings and stores them (main thread). The change may be kept and run again once
     // the stored settings are read: it must capture by value.
     std::function<void(const std::function<void(AppSettings &)> &)> update_settings;

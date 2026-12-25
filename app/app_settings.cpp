@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app_settings.hpp"
 
+#include "toast_place.hpp"
 #include "tr.hpp"
 
 #include <cctype>
@@ -183,7 +184,7 @@ std::string settings_json(const AppSettings &s) {
                           {"bar_hide_s", s.bar_hide_s}, {"skip_buttons", s.skip_buttons}, {"slideshow_s", s.slideshow_s},
                           {"clock", clock_json(s.clock)}, {"ui_clock", ui_clock_json(s.ui_clock)},
                           {"root_usb_share", s.root_usb_share}, {"replace_tv_player", s.replace_tv_player},
-                          {"ui_language", s.ui_language}, {"theme", s.theme}}
+                          {"ui_language", s.ui_language}, {"theme", s.theme}, {"toast_place", s.toast_place}}
         .dump();
 }
 
@@ -226,6 +227,8 @@ AppSettings settings_from_json(const std::string &text) {
         s.replace_tv_player = it->get<bool>();
     if (auto it = j.find("ui_language"); it != j.end() && it->is_string()) s.ui_language = it->get<std::string>();
     if (auto it = j.find("theme"); it != j.end() && it->is_string()) s.theme = it->get<std::string>();
+    if (auto it = j.find("toast_place"); it != j.end() && it->is_number_integer())
+        s.toast_place = clamp_toast_place(it->get<int>());
     return s;
 }
 

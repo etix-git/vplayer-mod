@@ -17,6 +17,8 @@
 //   ui_language     the UI language picked in Settings ("ru"); empty: the TV's (tr.hpp)
 //   theme           the colour theme picked in Settings ("midnight"); empty: the default (ui/palette.hpp).
 //                   Applied at the next start, from its copy in a file (read_theme_cache)
+//   toast_place     where toasts show ("Notification position" in Settings; toast_place.hpp). Applied at
+//                   the next start, from its copy in a file (read_toast_place_cache)
 #pragma once
 
 #include "clock_look.hpp"
@@ -63,6 +65,7 @@ struct AppSettings {
     bool replace_tv_player = false;  // scripts/default-player.sh on (default_player.hpp)
     std::string ui_language;  // the UI language picked in Settings ("ru"); empty: the TV's (tr.hpp)
     std::string theme;        // the colour theme's id ("midnight"); empty: the default (ui/palette.hpp)
+    int toast_place = 0;      // ToastPlace (toast_place.hpp): 0 the default, above the player's controls
 };
 
 // The slideshow intervals offered in Settings, in seconds: 2, 5, 10, 20, 30, 60.

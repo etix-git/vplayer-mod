@@ -12,6 +12,7 @@
 
 #include "music.hpp"
 #include "thumbnails.hpp"
+#include "toast_place.hpp"
 
 #include "library.hpp"
 #include "subtitle_encoding.hpp"
@@ -1601,7 +1602,7 @@ void PlayerScreen::on_hide(Ui &ui) {
     Screen::on_hide(ui);
     if (s_.thumbnails != nullptr) s_.thumbnails->set_paused(false);
     ui.set_clear_color(std::nullopt);
-    ui.set_toast_span(0, 0);  // the panel may have been open
+    set_toast_span(ui, false);  // the panel may have been open
 }
 
 void PlayerScreen::start(Ui &ui) {
@@ -2322,6 +2323,13 @@ void PlayerScreen::skip(Ui &ui, int64_t delta_ms) {
     if (!controls_) show_controls(ui, false);
 }
 
+// Where toasts show (toast_place.hpp), with the panel open or not: left of it rather than over its rows.
+void PlayerScreen::set_toast_span(Ui &ui, bool panel) {
+    const float w = ui.canvas().w;
+    const auto span = toast_span_for(s_.toast_place, w, panel ? w - PlayerPanel::kWidth - ui::metric::screen_y : 0);
+    ui.set_toast_span(span.left, span.right);
+}
+
 void PlayerScreen::open_panel(Ui &ui, int tab) {
     panel_opener_ = ui.focused();
     overlay_->set_visible(false);
@@ -2330,7 +2338,7 @@ void PlayerScreen::open_panel(Ui &ui, int tab) {
     // The subtitles move into the picture left of the panel, rather than under it.
     subs_->set_translation({-(PlayerPanel::kWidth + ui::metric::screen_y) / 2, 0});
     // Toasts too: in the picture left of the panel, not over its rows.
-    ui.set_toast_span(0, ui.canvas().w - PlayerPanel::kWidth - ui::metric::screen_y);
+    set_toast_span(ui, true);
     panel_->show_tab(ui, tab, true);
     controls_ = true;
     catcher_->set_enabled(false);  // the focus is in the panel now
@@ -2341,7 +2349,7 @@ void PlayerScreen::close_panel(Ui &ui) {
     store_player_look();
     panel_->set_visible(false);
     subs_->set_translation({0, 0});
-    ui.set_toast_span(0, 0);
+    set_toast_span(ui, false);
     overlay_->set_visible(true);
     show_controls(ui, false);
     ui.focus(panel_opener_ && panel_opener_ != catcher_ ? panel_opener_ : static_cast<View *>(play_));

@@ -10,16 +10,23 @@ mkdir -p "$out"
 [[ -n "${2:-}" ]] && export VPLAYER_EXTRA_ROOT="$2"
 
 # SETTINGS='{...}' before shot: those stored settings (the rest default), in a home of the shot's own
-# (the kit's file store: a header line, then the JSON).
+# (the kit's file store: a header line, then the JSON). A toast_place there is also copied where main()
+# reads it before the settings (toast_place.hpp).
 seed_home() {  # settings-json → prints the new HOME
     local home; home=$(mktemp -d)
     python3 -I - "$home" "$1" <<'PY'
-import os, sys, zlib
+import json, os, sys, zlib
 home, v = sys.argv[1], sys.argv[2].encode()
 d = os.path.join(home, ".local/share/com.sostk.vplayer/kv")
 os.makedirs(d, exist_ok=True)
 with open(os.path.join(d, "settings.kv"), "wb") as f:
     f.write(b"WNKKV1 1 %d %08x\n" % (len(v), zlib.crc32(v)) + v)
+place = json.loads(v).get("toast_place")
+if place is not None:
+    prefs = os.path.join(home, ".cache/com.sostk.vplayer/prefs")
+    os.makedirs(prefs, exist_ok=True)
+    with open(os.path.join(prefs, "toast-place"), "w") as f:
+        f.write("%d\n" % place)
 PY
     echo "$home"
 }
@@ -81,4 +88,8 @@ for name, a, b in (("forest", (20, 70, 40), (40, 200, 60)), ("sea", (20, 60, 200
     img.save(f"{sys.argv[1]}/{name}.png")
 PY
 VPLAYER_EXTRA_ROOT="$pics" shot 25-viewer-panel "wait@1800,Return,wait@1200,Down,wait@800,wait@10" "{\"browse\":\"$pics\"}"
-
+# Where toasts show (Settings → Notification position), 24 px from the screen's edges: picking another
+# place says it applies from the next start, in the place this run started with.
+settings_row="wait@1000,Left,wait@200,Down,Down,Down,Down,Down,Down,wait@200,Return,wait@900,Right,Down,Down"
+SETTINGS='{"toast_place":6}' shot 26-toast-top-right "$settings_row,Left,wait@500,wait@10"
+SETTINGS='{"toast_place":2}' shot 27-toast-bottom-left "$settings_row,Left,wait@500,wait@10"

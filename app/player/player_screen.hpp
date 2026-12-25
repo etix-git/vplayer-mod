@@ -140,6 +140,7 @@ class PlayerScreen : public wnk::ui::Screen {
     std::string now_playing_detail() const;
     void open_panel(wnk::ui::Ui &ui, int tab);
     void close_panel(wnk::ui::Ui &ui);
+    void set_toast_span(wnk::ui::Ui &ui, bool panel);
     // The picture's aspect mode, zoom and crop (settings()) to the view and the engine.
     void apply_picture();
     void apply_speed();

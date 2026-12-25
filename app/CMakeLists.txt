@@ -33,7 +33,7 @@ target_include_directories(vplayer_tr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(vplayer_tr PUBLIC wnk_i18n wnk_logging)
 
 add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cpp ui/nav_rail.cpp ui/settings_screen.cpp ui/palette.cpp network.cpp network_page.cpp vlc_dialogs.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp playlist.cpp playlists_page.cpp music.cpp music_page.cpp search.cpp thumbnails.cpp opensubtitles.cpp root_usb.cpp subtitle_encoding.cpp play_queue.cpp video_library.cpp videos_page.cpp
-        default_player.cpp bounded_cache.cpp images.cpp still_encode.cpp vlc_still.cpp image_loader.cpp image_viewer.cpp
+        default_player.cpp bounded_cache.cpp images.cpp still_encode.cpp vlc_still.cpp image_loader.cpp image_viewer.cpp toast_place.cpp
         kit_compat/image_kinds.cpp kit_compat/exif.cpp kit_compat/jpeg_prepare.cpp kit_compat/image_fade.cpp
         player/frame_sink.cpp player/vlc_playback.cpp player/vlc_vars.cpp player/demo_playback.cpp player/video_view.cpp
         player/player_screen.cpp player/vlc_source.cpp player/hw_playback.cpp player/subtitle_text.cpp player/text_subtitles.cpp
@@ -328,6 +328,21 @@ if (WNK_HOST)
     set_tests_properties(e2e.vplayer.browse_view_sort.reset PROPERTIES FIXTURES_SETUP vplayer_browse_fresh)
     set_tests_properties(e2e.vplayer.browse_view_sort PROPERTIES FIXTURES_REQUIRED vplayer_browse_fresh)
 endif ()
+# Where toasts show: Settings (the rail's last item), Right into Appearance, Down past Language and
+# Theme to Notification position, Right picks Bottom centre; stored, and copied for the next start.
+wnk_add_app_test(NAME e2e.vplayer.toast_place TARGET vplayer PREFIX APP_VPLAYER
+        KEYS "wait@1000,Left,wait@200,Down,Down,Down,Down,Down,Down,wait@200,Return,wait@900,Right,Down,Down,Right,wait@300"
+        PASS "toast place: default[^~]*toast place: bottom-centre from the next start .copied.")
+# From the default: the place a previous run stored (and its copy) is removed first. The copy goes to
+# the test's own folder too (XDG_CACHE_HOME), not the shared one the other runs start from.
+if (WNK_HOST)
+    set_property(TEST e2e.vplayer.toast_place APPEND PROPERTY
+            ENVIRONMENT "XDG_CACHE_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-data/e2e.vplayer.toast_place/cache")
+    add_test(NAME e2e.vplayer.toast_place.reset
+            COMMAND "${CMAKE_COMMAND}" -E rm -rf "${CMAKE_CURRENT_BINARY_DIR}/test-data/e2e.vplayer.toast_place")
+    set_tests_properties(e2e.vplayer.toast_place.reset PROPERTIES FIXTURES_SETUP vplayer_toast_fresh)
+    set_tests_properties(e2e.vplayer.toast_place PROPERTIES FIXTURES_REQUIRED vplayer_toast_fresh)
+endif ()
 
 # Host unit tests (the kit's tiny harness): pure parts of the player.
 if (NOT WNK_WEBOS)
@@ -412,7 +427,7 @@ if (NOT WNK_WEBOS)
     target_include_directories(test_search SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_search PRIVATE wnk_app wnk_media)
     add_test(NAME unit.vplayer.search COMMAND test_search)
-    add_executable(test_settings tests/test_settings.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp)
+    add_executable(test_settings tests/test_settings.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp toast_place.cpp)
     target_link_libraries(test_settings PRIVATE vplayer_tr)
     target_include_directories(test_settings PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_settings SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
