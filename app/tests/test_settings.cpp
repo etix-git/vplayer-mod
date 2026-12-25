@@ -4,7 +4,11 @@
 #include "wnk_test.hpp"
 
 #include "app_settings.hpp"
+#include "toast_place.hpp"
 
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 using namespace vplayer;
@@ -76,8 +80,8 @@ TEST("settings_json_slideshow") {
 
 TEST("settings_json_bar") {
     AppSettings s;
-    CHECK_EQ(s.bar_opacity, 85);
-    CHECK_EQ(s.bar_margin, 56);
+    CHECK_EQ(s.bar_opacity, 100);
+    CHECK_EQ(s.bar_margin, 0);
     CHECK_EQ(s.bar_hide_s, 4);
     CHECK(!s.skip_buttons);
     s.bar_opacity = 60;
@@ -90,8 +94,8 @@ TEST("settings_json_bar") {
     CHECK_EQ(back.bar_hide_s, 7);
     CHECK(back.skip_buttons);
     const AppSettings old = settings_from_json("{}");
-    CHECK_EQ(old.bar_opacity, 85);
-    CHECK_EQ(old.bar_margin, 56);
+    CHECK_EQ(old.bar_opacity, 100);
+    CHECK_EQ(old.bar_margin, 0);
     CHECK_EQ(old.bar_hide_s, 4);
     CHECK(!old.skip_buttons);  // hidden by default, for stored settings too
     const AppSettings out = settings_from_json("{\"bar_opacity\":5,\"bar_margin\":999,\"bar_hide_s\":0}");
@@ -280,4 +284,61 @@ TEST("settings_json_theme") {
     s.theme = "midnight";
     CHECK_EQ(settings_from_json(settings_json(s)).theme, std::string("midnight"));
     CHECK(settings_from_json("{\"theme\":7}").theme.empty());  // not a string
+}
+
+TEST("settings_json_toast_place") {
+    CHECK_EQ(AppSettings{}.toast_place, int{kToastDefault});
+    CHECK_EQ(settings_from_json("{\"resume\":true}").toast_place, int{kToastDefault});  // saved before it existed
+    AppSettings s;
+    s.toast_place = kToastTopRight;
+    CHECK_EQ(settings_from_json(settings_json(s)).toast_place, int{kToastTopRight});
+    CHECK_EQ(settings_from_json("{\"toast_place\":7}").toast_place, int{kToastDefault});  // none such
+    CHECK_EQ(settings_from_json("{\"toast_place\":-1}").toast_place, int{kToastDefault});
+    CHECK_EQ(settings_from_json("{\"toast_place\":\"top\"}").toast_place, int{kToastDefault});
+}
+
+TEST("toast_place_layout") {
+    // Height: the default as given, the others 24 px from the bottom or top edge.
+    CHECK_EQ(toast_bottom_for(kToastDefault, 440, 1080), 440.0f);
+    for (int p : {kToastBottomCentre, kToastBottomLeft, kToastBottomRight})
+        CHECK_EQ(toast_bottom_for(p, 440, 1080), kToastPill + kToastEdge);
+    for (int p : {kToastTopCentre, kToastTopLeft, kToastTopRight}) CHECK_EQ(toast_bottom_for(p, 440, 1080), 1080 - kToastEdge);
+    CHECK_EQ(toast_bottom_for(99, 440, 1080), 440.0f);
+    // Side: the whole width, or a pixel at the left or right edge.
+    auto span = [](int p, float panel = 0) {
+        const ToastSpan s = toast_span_for(p, 1920, panel);
+        return std::to_string(static_cast<int>(s.left)) + "-" + std::to_string(static_cast<int>(s.right));
+    };
+    CHECK_EQ(span(kToastDefault), std::string("0-0"));
+    CHECK_EQ(span(kToastBottomCentre), std::string("0-0"));
+    CHECK_EQ(span(kToastTopCentre), std::string("0-0"));
+    CHECK_EQ(span(kToastBottomLeft), std::string("0-1"));
+    CHECK_EQ(span(kToastTopLeft), std::string("0-1"));
+    CHECK_EQ(span(kToastBottomRight), std::string("1919-1920"));
+    CHECK_EQ(span(kToastTopRight), std::string("1919-1920"));
+    // A side panel from x 1200: the centred and right-hand ones left of it, the left-hand ones stay.
+    CHECK_EQ(span(kToastDefault, 1200), std::string("0-1200"));
+    CHECK_EQ(span(kToastTopCentre, 1200), std::string("0-1200"));
+    CHECK_EQ(span(kToastBottomRight, 1200), std::string("0-1200"));
+    CHECK_EQ(span(kToastTopLeft, 1200), std::string("0-1"));
+    CHECK_EQ(std::string(toast_place_id(kToastBottomCentre)), std::string("bottom-centre"));
+    CHECK_EQ(std::string(toast_place_id(42)), std::string("default"));
+}
+
+TEST("toast_place_cache") {
+    std::string tmpl = (std::filesystem::temp_directory_path() / "vplayer-toast-XXXXXX").string();
+    REQUIRE(::mkdtemp(tmpl.data()) != nullptr);
+    const std::string dir = tmpl;
+    CHECK_EQ(read_toast_place_cache(dir), int{kToastDefault});  // none yet
+    CHECK(write_toast_place_cache(dir, kToastBottomLeft));
+    CHECK_EQ(read_toast_place_cache(dir), int{kToastBottomLeft});
+    CHECK(write_toast_place_cache(dir, kToastTopCentre));  // replaced
+    CHECK_EQ(read_toast_place_cache(dir), int{kToastTopCentre});
+    std::ofstream(dir + "/toast-place", std::ios::trunc) << "top\n";  // not a number
+    CHECK_EQ(read_toast_place_cache(dir), int{kToastDefault});
+    std::ofstream(dir + "/toast-place", std::ios::trunc) << "12\n";  // none such
+    CHECK_EQ(read_toast_place_cache(dir), int{kToastDefault});
+    CHECK_EQ(read_toast_place_cache(""), int{kToastDefault});
+    CHECK(!write_toast_place_cache("", kToastTopLeft));
+    std::filesystem::remove_all(dir);
 }

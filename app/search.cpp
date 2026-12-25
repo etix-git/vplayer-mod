@@ -121,7 +121,7 @@ SearchScreen::SearchScreen(Services &services) : Screen("search"), s_(services) 
         if (!results_.empty()) items_->focus_index(u, 0);
     });
     count_ = &top.add<Label>("");
-    count_->set_font_size(20);
+    count_->set_font_size(26);
     count_->set_muted(true);
     count_->set_align(Align::End, Align::Center);
     view_ctl_ = &top.add<ui::ViewControls>(
@@ -140,7 +140,7 @@ SearchScreen::SearchScreen(Services &services) : Screen("search"), s_(services) 
     items_ = &body.add<ui::ItemsView>("search");
     items_->on_activate = [this](Ui &ui, size_t i) { activate(ui, i); };
     message_ = &body.add<Label>(tr("Type a name: a film, a series, a song, a playlist."));
-    message_->set_font_size(24);
+    message_->set_font_size(30);
     message_->set_muted(true);
     message_->set_text_align(Align::Center);
     message_->set_align(Align::Center, Align::Center);

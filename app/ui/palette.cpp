@@ -16,7 +16,7 @@ const std::vector<Palette> &palettes() {
     // 5.9:1 or more on the raised colour (tests/test_theme.cpp checks the floors).
     static const std::vector<Palette> list = {
         //  id          name                          background surface   raised    focused   accent    on accent panel
-        {"graphite", N_("Graphite"),          0x0A0A0C, 0x16161A, 0x202026, 0x2E2E35, 0xFF8A00, 0x121212, 0x121216},
+        {"graphite", N_("Graphite"),          0x0B0B0F, 0x17171F, 0x22222C, 0x2B2B37, 0xFF8A00, 0x121212, 0x121216},
         {"midnight", N_("Midnight"),          0x090D16, 0x121928, 0x1B2438, 0x26324B, 0x4DA3FF, 0x0A1220, 0x0E1524},
         {"emerald", N_("Emerald"),            0x07100C, 0x101C16, 0x182920, 0x22382C, 0x34D399, 0x06140D, 0x0C1712},
         {"amethyst", N_("Amethyst"),          0x0D0A14, 0x181325, 0x221B33, 0x2E2544, 0xB98CFF, 0x140A24, 0x141020},

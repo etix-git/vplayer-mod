@@ -105,12 +105,18 @@ struct AudioEffects {
     bool spatializer = false;  // VLC's spatializer: room sound
     int pitch = 0;             // semitones, -12..12 (VLC's scaletempo_pitch)
     int visual = 0;            // files without video: index into visual_effect_names(), 0 off
+    // Stereo mode (StereoMode): VLC's mono filter (both sides mixed, or one side on both) or its
+    // remap filter (sides swapped); their settings are the player's variables (set_stereo_options).
+    enum StereoMode : int { Stereo, Mono, LeftOnly, RightOnly, Reversed };
+    int stereo = Stereo;
     bool active() const { return equalizer >= 0 || volume != 100 || !filter_chain().empty(); }
     // The filters these settings need besides the equalizer and the volume, ':' between them, in
     // VLC's names; set when the audio starts (a change reopens).
     std::string filter_chain() const {
         std::string out;
         auto add = [&out](const char *f) { out += (out.empty() ? "" : ":") + std::string(f); };
+        if (stereo == Mono || stereo == LeftOnly || stereo == RightOnly) add("mono");
+        if (stereo == Reversed) add("remap");
         if (normalize) add("normvol");
         if (widen) add("stereo_widen");
         if (compressor) add("compressor");
@@ -123,7 +129,8 @@ struct AudioEffects {
     }
     bool operator==(const AudioEffects &o) const {
         return same_equalizer(o) && volume == o.volume && normalize == o.normalize && widen == o.widen &&
-               compressor == o.compressor && spatializer == o.spatializer && pitch == o.pitch && visual == o.visual;
+               compressor == o.compressor && spatializer == o.spatializer && pitch == o.pitch && visual == o.visual &&
+               stereo == o.stereo;
     }
     bool operator!=(const AudioEffects &o) const { return !(*this == o); }
 };
@@ -172,6 +179,19 @@ class Playback {
     virtual int subtitle_track() const { return -1; }
     virtual void set_subtitle_track(int) {}
     virtual bool add_subtitle_file(const std::string &) { return false; }
+    // An audio file played along with this one (another language, a commentary): one more audio
+    // track, selected. Only the software path (VLC's own audio output) takes one.
+    virtual bool add_audio_file(const std::string &) { return false; }
+    // Teletext pages (VLC's zvbi decoder draws them over the picture: the software path only).
+    // Whether the file has teletext; whether this engine shows its pages; the page shown (0: none).
+    // set_teletext_page: a page 100-899, a TeletextKey (the page's coloured links, its index), or 0 to
+    // close it (the subtitle track chosen before comes back).
+    enum TeletextKey : int { TeletextRed = 'r' << 16, TeletextGreen = 'g' << 16, TeletextYellow = 'y' << 16,
+                             TeletextBlue = 'b' << 16, TeletextIndex = 'i' << 16 };
+    virtual bool has_teletext() const { return false; }
+    virtual bool shows_teletext_pages() const { return false; }
+    virtual int teletext_page() const { return 0; }
+    virtual void set_teletext_page(int) {}
     virtual std::vector<TrackOption> video_tracks() const { return {}; }
     virtual int video_track() const { return -1; }
     virtual void set_video_track(int) {}

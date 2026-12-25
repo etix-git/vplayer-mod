@@ -1,4 +1,16 @@
 Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+Fallback-Latin.ttf is Inter, renamed. The other Fallback-*.ttf are made from Noto Sans (https://github.com/googlefonts/noto-fonts) by
+tools/make-fallback-fonts.py:
+Copyright 2015-2020 Google LLC (Arabic, Armenian), 2019 Google LLC (Oriya, Telugu),
+2015-2019 Google Inc. (Hebrew, Devanagari, Bengali, Gurmukhi, Gujarati, Kannada, Malayalam),
+2016-2017 Google Inc. (Thai, Tamil). All Rights Reserved.
+Also from Noto: Sinhala, Georgian, Lao, Khmer, Myanmar, Ethiopic, Thaana, Tibetan
+(Copyright Google, each font's own notice is in its name table).
+Fallback-Korean.ttf is made from Nanum Gothic Bold, Copyright (c) 2010, NAVER Corporation
+(https://www.navercorp.com/), with Reserved Font Name Nanum, Naver Nanum, NanumGothic,
+Naver NanumGothic.
+Fallback-CJK.ttf is made from Droid Sans Fallback, Copyright (c) 2006-2010 Google Corp., under the
+Apache License 2.0 (Apache-2.0.txt), changed by tools/make-fallback-fonts.py.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

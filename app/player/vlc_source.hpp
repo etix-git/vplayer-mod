@@ -111,6 +111,7 @@ class VlcSource final : public wnk::media::MediaSource {
     int subtitle_track() const;                          // libVLC's selection, -1 for none
     void set_subtitle_track(int id);
     bool add_subtitle_file(const std::string &path);     // selected once libVLC has read it
+    bool has_teletext() const;                           // a teletext stream (its pages: the software path)
     // The ASS/SSA script header of a subtitle stream libVLC has delivered (empty otherwise), for
     // styled rendering.
     std::string ass_header(int id) const;
@@ -160,6 +161,9 @@ class VlcSource final : public wnk::media::MediaSource {
 
     libvlc_instance_t *vlc_;
     std::vector<std::string> options_;
+    // ":subsdec-encoding=" from options_: what text subtitles that declare no encoding are read as
+    // when they are not UTF-8 (subtitle_encoding.hpp), as VLC's subsdec reads them on the software path.
+    std::string subtitle_encoding_;
     std::unique_ptr<wnk_bridge_sink> sink_;
     std::string uri_;
     libvlc_media_t *media_ = nullptr;

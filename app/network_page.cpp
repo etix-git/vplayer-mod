@@ -90,15 +90,12 @@ NetworkPage::NetworkPage(Services &services, libvlc_instance_t *vlc)
     name = "page.network";
     auto &col = add<Column>(24);
 
-    auto &header = col.add<Row>(12);
-    header.set_height(Dim::fixed(52));
-    crumbs_ = &header.add<Row>(10);
-    crumbs_->set_align(Align::Start, Align::Center);
-    header.add<View>().set_width(Dim::fill());
-    count_ = &header.add<Label>("");
-    count_->set_font_size(20);
-    count_->set_muted(true);
-    count_->set_align(Align::End, Align::Center);
+    // The folder's name as the page's title (with the way there before it), then its count and the
+    // view controls on a row of their own.
+    const ui::PageHeader page_header = ui::add_page_header(col);
+    crumbs_ = page_header.crumbs;
+    count_ = page_header.count;
+    auto &header = *page_header.tools;
     view_ctl_ = &header.add<ui::ViewControls>("network", [this](Ui &u, bool, SortMode) {
         view_touched_ = true;
         store_view_prefs(s_, "network", view_ctl_->list(), view_ctl_->sort());
@@ -110,13 +107,14 @@ NetworkPage::NetworkPage(Services &services, libvlc_instance_t *vlc)
     auto &body = col.add<View>();
     body.set_height(Dim::fill());
     items_ = &body.add<ui::ItemsView>("network");
+    main_items_ = items_;
     items_->has_menu = [this](size_t i) {
         return folder_.empty() && i < root_.size() && (root_[i].what == Item::Saved || root_[i].what == Item::Recent);
     };
     items_->on_menu = [this](Ui &u, size_t i) { item_menu(u, i); };
     items_->on_activate = [this](Ui &ui, size_t i) { activate(ui, i); };
     message_ = &body.add<Label>("");
-    message_->set_font_size(24);
+    message_->set_font_size(30);
     message_->set_muted(true);
     message_->set_max_lines(3);
     message_->set_text_align(Align::Center);
@@ -124,7 +122,7 @@ NetworkPage::NetworkPage(Services &services, libvlc_instance_t *vlc)
     message_->set_visible(false);
 
     hint_ = &col.add<Label>("");
-    hint_->set_font_size(18);
+    hint_->set_font_size(24);
     hint_->set_muted(true);
 }
 
@@ -211,15 +209,10 @@ void NetworkPage::update(Ui &ui, float dt) {
 void NetworkPage::set_crumbs() {
     crumbs_->clear_children();
     auto chevron = [this] {
-        auto &c = crumbs_->add<ImageView>(ui::icon("chevron-right"));
-        c.set_size(22, 22);
-        c.set_fit(ImageFit::Contain);
-        c.set_align(Align::Start, Align::Center);
+        ui::add_crumb_chevron(*crumbs_);
     };
     auto crumb = [this](const std::string &text, bool last) {
-        auto &c = crumbs_->add<Chip>(text, last ? col::crumb : col::surface, 21, last);
-        c.set_color(last ? col::text : col::text_soft);
-        c.set_align(Align::Start, Align::Center);
+        ui::add_crumb(*crumbs_, text, last);
     };
     crumb(tr("Network"), folder_.empty());
     if (folder_.empty()) return;
@@ -368,7 +361,7 @@ void NetworkPage::activate(Ui &ui, size_t i) {
         if (x.mrl == e.mrl) index = queue.size();
         queue.push_back(to_file_entry(x));
     }
-    s_.play_queue(std::move(queue), index);
+    s_.play_queue(std::move(queue), index, false);
 }
 
 bool NetworkPage::on_action(Ui &ui, const input::ActionEvent &e) {
@@ -479,7 +472,7 @@ void NetworkPage::play_url(Ui &ui, const std::string &url) {
     remember_url(&places_, url);
     save_places();
     if (folder_.empty()) show_root(ui, true);
-    s_.play_queue({to_file_entry(e)}, 0);
+    s_.play_queue({to_file_entry(e)}, 0, false);
 }
 
 void NetworkPage::ask_url(Ui &ui) {

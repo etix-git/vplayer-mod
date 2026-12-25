@@ -160,7 +160,10 @@ void Thumbnails::run() {
 std::string Thumbnails::make(const std::string &path) {
     const auto t0 = std::chrono::steady_clock::now();
     libvlc_media_t *m = libvlc_media_new_path(vlc_, path.c_str());
-    if (m == nullptr) return {};
+    if (m == nullptr) {
+        WNK_LOGW(kCat, "cannot open %s", path.c_str());
+        return {};
+    }
     // The picture's size and the duration, for the position and the scaled height.
     libvlc_media_parse_with_options(m, libvlc_media_parse_local, 3000);
     for (int i = 0; i < 350 && libvlc_media_get_parsed_status(m) == 0 && !quitting_; ++i)
@@ -175,6 +178,9 @@ std::string Thumbnails::make(const std::string &path) {
         }
     if (n > 0) libvlc_media_tracks_release(tracks, n);
     if (vw <= 0 || vh <= 0 || quitting_) {
+        if (!quitting_)
+            WNK_LOGW(kCat, "no video size for %s (parse status %d, %u tracks)", path.c_str(),
+                     static_cast<int>(libvlc_media_get_parsed_status(m)), n);
         libvlc_media_release(m);
         return {};
     }

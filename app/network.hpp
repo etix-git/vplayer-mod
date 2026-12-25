@@ -23,6 +23,7 @@
 #include "wnk/platform/files.hpp"
 #include "wnk/storage/kv.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -47,6 +48,25 @@ struct NetEntry {
     // Jellyfin: the release). Shares and exports carry none.
     int64_t date_s = 0;
     bool playable() const { return kind == Kind::Video || kind == Kind::Audio || kind == Kind::Media; }
+};
+
+// Sign-ins and questions on screen (VlcDialogs keeps it).
+inline std::atomic<int> questions_open{0};
+
+// The time a folder listing has had from its server. The time the viewer takes to answer a sign-in
+// or a question is not the server's: the limit starts again after each answer.
+class ListDeadline {
+ public:
+    explicit ListDeadline(int limit_ms) : limit_ms_(limit_ms) {}
+    // Adds `step_ms`; true once the server has had the whole limit.
+    bool passed(int step_ms, bool waiting_for_viewer) {
+        used_ms_ = waiting_for_viewer ? 0 : used_ms_ + step_ms;
+        return used_ms_ >= limit_ms_;
+    }
+
+ private:
+    int limit_ms_;
+    int used_ms_ = 0;
 };
 
 class NetworkBrowser {

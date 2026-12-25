@@ -2,6 +2,7 @@
 #include "player/player_screen.hpp"
 
 #include <fstream>
+#include <sstream>
 
 #include "app_settings.hpp"
 
@@ -11,10 +12,14 @@
 
 #include "music.hpp"
 #include "thumbnails.hpp"
+#include "toast_place.hpp"
 
 #include "library.hpp"
+#include "subtitle_encoding.hpp"
 #include "tr.hpp"
 #include "player/clock_view.hpp"
+#include "player/fallback_fonts.hpp"
+#include "player/vlc_vars.hpp"
 #include "ui/theme.hpp"
 
 #include "wnk/log.hpp"
@@ -26,6 +31,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <random>
 #include <ctime>
 #include <sys/stat.h>
 #include <utility>
@@ -44,11 +50,19 @@ namespace col = vplayer::ui::col;
 namespace {
 
 constexpr const char *kCat = "player";
+std::string lower_ascii(std::string s) {
+    for (auto &c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+bool ends_with(const std::string &s, const char *end) {
+    const size_t n = std::char_traits<char>::length(end);
+    return s.size() >= n && s.compare(s.size() - n, n, end) == 0;
+}
 constexpr int64_t kSkipMs = 10000, kJumpMs = 30000;
 // The theme's (Settings → Appearance), set before any player opens.
 const Color &kPanel = col::panel;
 const Color &kSheet = col::sheet;
-constexpr Color kButton = Color::hex(0xFFFFFF14);
+const Color &kButton = col::raised;  // opaque: nothing in the player is see-through
 
 const float kSpeeds[] = {0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 3.0f, 4.0f};
 const std::vector<std::string> kSpeedNames = {"0.25×", "0.5×", "0.75×", "1×", "1.25×", "1.5×", "1.75×", "2×", "3×", "4×"};
@@ -127,26 +141,26 @@ class SeekBar : public View {
         render::Renderer &r = ui.renderer();
         const Rect f = frame();
         const bool focused = ui.is_focused(this);
-        const float h = focused ? 8 : 6;
+        const float h = focused ? 14 : 10;
         const Rect track{f.x, f.y + (f.h - h) / 2, f.w, h};
-        r.fill_rect(track, ui.fade(Color::hex(0xFFFFFF2E)), h / 2);
+        r.fill_rect(track, ui.fade(Color::hex(0x3A3A48FF)), h / 2);
         if (a >= 0) {
             const float bx = b >= 0 ? b : progress;
             r.fill_rect({track.x + track.w * a, track.y - 4, track.w * std::max(0.0f, bx - a), h + 8},
-                        ui.fade(Color::hex(0xFFFFFF40)), 3);
+                        ui.fade(Color::hex(0x6A6A78FF)), 3);
         }
         const float p = std::clamp(progress, 0.0f, 1.0f);
         r.fill_rect({track.x, track.y, track.w * p, h}, ui.fade(col::accent), h / 2);
         for (float m : marks) {
             if (m <= 0.001f) continue;
-            r.fill_rect({track.x + track.w * m - 1.5f, track.y, 3, h}, ui.fade(col::panel_mark));
+            r.fill_rect({track.x + track.w * m - 2, track.y, 4, h}, ui.fade(col::panel_mark));
         }
-        const float knob = focused ? 30 : 20;
+        const float knob = focused ? 40 : 26;
         r.fill_rect({track.x + track.w * p - knob / 2, f.y + (f.h - knob) / 2, knob, knob}, ui.fade(render::kWhite),
                     knob / 2);
         if (focused) {
             r.stroke_rect({track.x + track.w * p - knob / 2 - 6, f.y + (f.h - knob) / 2 - 6, knob + 12, knob + 12},
-                          ui.fade(Color::hex(0xFFFFFF66)), 3, knob / 2 + 6);
+                          ui.fade(col::accent), 3, knob / 2 + 6);
         }
         // The pointer resting on the bar: a line where a click goes, and its time in a balloon.
         const Rect s = screen_rect();
@@ -178,7 +192,7 @@ class SeekBar : public View {
         const Rect f = frame();
         render::TextStyle ts;
         ts.font = ui.theme().bold != render::kNoFont ? ui.theme().bold : ui.theme().regular;
-        ts.size = 20;
+        ts.size = 28;
         const std::string text = clock_text(static_cast<int64_t>(frac * static_cast<float>(length_ms)));
         const float tw = r.measure_text(ts, text);
         const float w = tw + 28, h = r.line_height(ts) + 12, radius = 12, tail = 8;
@@ -207,14 +221,14 @@ class SeekBar : public View {
 class PlayPauseButton : public View {
  public:
     explicit PlayPauseButton(PlayerScreen &screen) : screen_(screen) {
-        set_size(92, 92);
-        set_background(render::kWhite, 46);
+        set_size(120, 120);
+        set_background(render::kWhite, 60);
         set_focusable(true);
-        set_focus_ring(true, 46);
+        set_focus_ring(true, 60);
         play_ = &add<ImageView>(ui::icon("play-dark"));
         pause_ = &add<ImageView>(ui::icon("pause-dark"));
         for (ImageView *i : {play_, pause_}) {
-            i->set_size(38, 38);
+            i->set_size(50, 50);
             i->set_fit(ImageFit::Contain);
             i->set_align(Align::Center, Align::Center);
         }
@@ -254,14 +268,14 @@ class SlackLabel : public Label {
 class PillButton : public View {
  public:
     PillButton(std::string text, std::string label, ClickHandler on_click) : on_click_(std::move(on_click)) {
-        set_height(Dim::fixed(64));
-        set_padding(Insets::xy(24, 0));
-        set_background(kButton, 32);
+        set_height(Dim::fixed(88));
+        set_padding(Insets::xy(32, 0));
+        set_background(kButton, 44);
         set_focusable(true);
-        set_focus_ring(true, 32);
+        set_focus_ring(true, 44);
         accessible_label = std::move(label);
         text_ = &add<SlackLabel>(std::move(text));
-        text_->set_font_size(22);
+        text_->set_font_size(30);
         text_->set_bold(true);
         text_->set_align(Align::Center, Align::Center);
     }
@@ -302,7 +316,7 @@ class OptionRow : public FormRow {
             render::TextStyle s;
             s.font = ui.theme().regular;
             s.size = ui.theme().small_size;
-            s.color = ui.fade(col::muted);
+            s.color = ui.fade(colours(ui).text_muted);  // dark on the focused row's white
             const float w = r.measure_text(s, detail_);
             r.draw_text(s, {right - w, area.y + (area.h - r.line_height(s)) / 2 + r.ascent(s)}, detail_);
         }
@@ -366,43 +380,60 @@ class ColourChoice : public Choice {
 
 class PlayerPanel : public View {
  public:
-    enum Tab { TabAudio = 0, TabSubtitles, TabVideo, TabPlayback, TabInfo, TabPlayer };
+    enum Tab { TabAudio = 0, TabSubtitles, TabVideo, TabPlayback, TabQueue, TabInfo, TabPlayer };
 
     explicit PlayerPanel(PlayerScreen &screen) : screen_(screen) {
-        set_width(Dim::fixed(800));  // six tabs (Audio … Player) in one row; longer translations narrow them
+        set_width(Dim::fixed(kWidth));
         set_align(Align::End, Align::Stretch);
-        set_padding(Insets::all(32));
         set_background(kSheet, 32);
         set_focus_scope(true, true);  // arrows stay inside while it is open
-        auto &col = add<Column>(24);
-        tabs_ = &col.add<ui::PillTabs>(std::vector<std::string>{tr("Audio"), tr("Subtitles"), tr("Video"), tr("Playback"),
-                                                                tr("Info"), tr("Player")},
-                                       [this](Ui &ui, int t) { show_tab(ui, t, false); });
-        tabs_->set_align(Align::Start, Align::Start);
-        auto &scroll = col.add<ScrollView>();
+        auto &row = add<Row>(0);
+        row.set_width(Dim::fill());
+        row.set_height(Dim::fill());
+        // The tabs down the left, on a darker strip; the selected tab's rows to the right.
+        auto &strip = row.add<View>();
+        strip.set_width(Dim::fixed(kTabsWidth));
+        strip.set_height(Dim::fill());
+        strip.set_background(col::background, 32);
+        strip.set_padding(Insets{18, 32, 18, 32});
+        tabs_ = &strip.add<ui::SideTabs>(std::vector<std::string>{tr("Audio"), tr("Subtitles"), tr("Video"), tr("Playback"),
+                                                                  tr("Queue"), tr("Info"), tr("Player")},
+                                         [this](Ui &ui, int t) { show_tab(ui, t, false); });
+        tabs_->set_width(Dim::fill());
+        auto &scroll = row.add<ScrollView>();
+        scroll.set_width(Dim::fill());
         scroll.set_height(Dim::fill());
+        scroll.set_padding(Insets{28, 32, 32, 32});
         scroll_ = &scroll;
         rows_ = &scroll.add<Column>(6);
     }
 
     int tab() const { return tab_; }
+    void refresh_rows(Ui &ui) { refresh(ui); }  // the tab again (something it shows changed), focus kept
 
-    // The Info tab's numbers (frames, bitrate) change while it is open: rebuild it every second. The
-    // track tabs follow the engine, which switches tracks on its own threads.
+    // The Info tab's numbers (frames, bitrate) change while it is open: brought up to date every second,
+    // in place (update_info). The track tabs follow the engine, which switches tracks on its own threads.
     void update(Ui &ui, float dt) override {
         View::update(ui, dt);
         follow_tracks(ui, dt);
+        // A queue row to focus once the dialog that changed the queue has gone (it gives the focus
+        // back to the row it was opened from, which the change rebuilt).
+        if (queue_focus_ >= 0 && ui.dialog_count() == 0) {
+            focus_queue_row(ui, static_cast<size_t>(queue_focus_));
+            queue_focus_ = -1;
+        }
         if (!visible() || tab_ != TabInfo) return;
         info_s_ += dt;
         if (info_s_ >= 1) {
             info_s_ = 0;
-            refresh(ui);
+            update_info(ui);
         }
     }
 
     void show_tab(Ui &ui, int t, bool focus_rows) {
-        static const char *const names[] = {"audio", "subtitles", "video", "playback", "info", "player"};
+        static const char *const names[] = {"audio", "subtitles", "video", "playback", "queue", "info", "player"};
         tab_ = t;
+        moving_ = -1;
         tabs_->set_selected(t);
         if (t >= 0 && t <= TabPlayer) WNK_LOGI(kCat, "panel tab %s", names[t]);
         // The control bar shows behind the panel only while the Player tab's bar rows have the focus
@@ -429,18 +460,48 @@ class PlayerPanel : public View {
         screen_.set_bar_preview(std::find(bar_rows_.begin(), bar_rows_.end(), focused) != bar_rows_.end());
     }
 
+    static constexpr float kWidth = 1120, kTabsWidth = 240;
+
     bool on_action(Ui &ui, const input::ActionEvent &e) override {
+        if (moving_ >= 0 && moving(ui, e)) return true;
         if (e.action == input::Action::Back) {
             if (is_press(e)) screen_.close_panel(ui);
+            return true;
+        }
+        // From the rows, Left that no row took (a choice or a slider takes it to change its value) and
+        // Up from the top row go back to the selected tab, never to whichever tab is nearest (moving
+        // onto a tab selects it).
+        // Right from the tabs goes to the top of the rows, not to the row level with the tab. On the
+        // key's release: moved at the press, its repeats would reach a slider there and change it.
+        if (e.action == input::Action::Right && ui.has_focus_within(tabs_)) {
+            if (e.phase == input::Phase::Release) {
+                scroll_->scroll_to(0);
+                ui.focus_within(rows_);
+            }
+            return true;
+        }
+        const bool left = e.action == input::Action::Left, up = e.action == input::Action::Up;
+        if ((left || up) && ui.has_focus_within(rows_) && ui.focused() != nullptr &&
+            (left || !has_row_above(*rows_, ui.focused()->screen_rect()))) {
+            if (e.phase != input::Phase::Release) focus_tab(ui);
             return true;
         }
         return View::on_action(ui, e);
     }
 
  private:
+    static bool has_row_above(View &v, const wnk::Rect &r) {
+        for (const auto &c : v.children()) {
+            if (!c->visible()) continue;
+            if (c->focusable() && c->enabled() && c->screen_rect().y + c->screen_rect().h <= r.y + 1) return true;
+            if (has_row_above(*c, r)) return true;
+        }
+        return false;
+    }
+
     void section(const std::string &text) {
         auto &l = rows_->add<Label>(text);
-        l.set_font_size(18);
+        l.set_font_size(22);
         l.set_bold(true);
         l.set_color(col::accent);
         l.set_padding(Insets{6, 14, 0, 2});
@@ -448,9 +509,15 @@ class PlayerPanel : public View {
 
     void rebuild(Ui &ui) {
         bar_rows_.clear();  // destroyed with the rows
+        info_rows_.clear();
+        info_labels_.clear();
         rows_->clear_children();
         if (tab_ == TabPlayer) {  // the player's own look: no playback needed
             build_player();
+            return;
+        }
+        if (tab_ == TabQueue) {
+            build_queue();
             return;
         }
         Playback *p = screen_.playback();
@@ -557,6 +624,10 @@ class PlayerPanel : public View {
                 refresh(ui);
             });
         }
+        // Another file's sound as one more track (a dubbed language, a commentary).
+        rows_->add<ValueRow>(tr("Audio from another file"),
+                             screen_.added_audio().empty() ? tr("From this folder") : screen_.added_audio(),
+                             [this](Ui &ui) { screen_.offer_audio_files(ui); });
         section(tr("ADJUST"));
         auto &delay = rows_->add<Slider>(tr("Audio delay"), -5.0f, 5.0f, 0.05f, st.audio_delay_ms / 1000.0f,
                                          [this](Ui &, float v) {
@@ -581,6 +652,12 @@ class PlayerPanel : public View {
             screen_.settings().volume = 100 + i * 25;
             screen_.apply_effects(ui);
         });
+        rows_->add<Choice>(tr("Stereo mode"),
+                           std::vector<std::string>{tr("Stereo"), tr("Mono"), tr("Left only"), tr("Right only"), tr("Reversed")},
+                           st.stereo, [this](Ui &ui, int i) {
+                               screen_.settings().stereo = i;
+                               screen_.apply_effects(ui);
+                           }).set_description(tr("Mono mixes both sides together"));
         rows_->add<Toggle>(tr("Normalise loudness"), st.normalize, [this](Ui &ui, bool on) {
             screen_.settings().normalize = on;
             screen_.apply_effects(ui);
@@ -631,6 +708,11 @@ class PlayerPanel : public View {
         }
         rows_->add<ValueRow>(tr("Load a subtitle file"), tr("From this folder"), [this](Ui &ui) { pick_subtitle_file(ui); });
         rows_->add<ValueRow>(tr("Download subtitles"), "OpenSubtitles", [this](Ui &ui) { screen_.download_subtitles(ui); });
+        // A second line of subtitles from a text file (another language), on the other side.
+        rows_->add<ValueRow>(tr("Second subtitle"), screen_.second_subtitle().empty() ? tr("Off") : screen_.second_subtitle(),
+                             [this](Ui &ui) { screen_.offer_subtitle_files(ui, true); });
+        if (p.has_teletext())  // its pages, not only its subtitles
+            rows_->add<ValueRow>(tr("Teletext"), tr("Pages from 100"), [this](Ui &ui) { screen_.open_teletext(ui); });
         section(tr("ADJUST"));
         auto &delay = rows_->add<Slider>(tr("Subtitle delay"), -10.0f, 10.0f, 0.05f, st.subtitle_delay_ms / 1000.0f,
                                          [this](Ui &, float v) {
@@ -639,6 +721,12 @@ class PlayerPanel : public View {
                                          });
         delay.set_format(delay_text);
         delay.set_description(tr("Positive when the text comes too early"));
+        std::vector<std::string> encodings;
+        for (const auto &e : subtitle_encodings()) encodings.push_back(tr(e.label));
+        const int enc_at = subtitle_encoding_index(screen_.subtitle_encoding());
+        rows_->add<Choice>(tr("Text encoding"), encodings, enc_at, [this](Ui &, int i) {
+            screen_.change_subtitle_encoding(subtitle_encodings()[static_cast<size_t>(i)].name);
+        }).set_description(tr("When the letters are wrong; the file reopens here"));
     }
 
     void add_to_playlist(Ui &ui) {
@@ -929,6 +1017,112 @@ class PlayerPanel : public View {
         }
     }
 
+    // The queue: shuffle, then its files, the playing one marked. OK on a file offers to play it now
+    // or next, to move it (Up and Down then move it, OK or Back puts it down) or to take it out.
+    void build_queue() {
+        PlayQueue &q = screen_.queue();
+        rows_->add<Toggle>(tr("Shuffle"), q.shuffled(), [this](Ui &ui, bool on) {
+            PlayQueue &queue = screen_.queue();
+            queue.set_shuffle(on, std::random_device{}());
+            screen_.queue_changed();
+            refresh(ui);
+            ui.toast(on ? tr("Shuffled: this file first, the others in a random order")
+                        : tr("Back in the order they had"));
+        }).set_description(tr("The other files in a random order; off: back in their order"));
+        section(trn("{n} FILE", "{n} FILES", static_cast<int64_t>(q.size())));
+        queue_rows_ = rows_->children().size();
+        for (size_t i = 0; i < q.size(); ++i) {
+            std::string detail;
+            if (static_cast<long>(i) == moving_) {
+                detail = tr("Up and Down move it, OK puts it here");
+            } else if (i == q.index()) {
+                detail = tr("Playing");
+            } else if (i == q.index() + 1) {
+                detail = tr("Next");
+            }
+            rows_->add<OptionRow>(display_name(q.at(i).name), i == q.index(), [this, i](Ui &ui) { queue_options(ui, i); },
+                                  detail);
+        }
+    }
+
+    void focus_queue_row(Ui &ui, size_t i) {
+        if (tab_ != TabQueue) return;
+        rebuild(ui);
+        const size_t row = queue_rows_ + std::min(i, screen_.queue().empty() ? size_t{0} : screen_.queue().size() - 1);
+        if (row < rows_->children().size()) ui.focus(rows_->children()[row].get());
+    }
+
+    void queue_options(Ui &ui, size_t i) {
+        if (moving_ >= 0) {  // OK while moving puts the file down
+            moving_ = -1;
+            focus_queue_row(ui, i);
+            return;
+        }
+        PlayQueue &q = screen_.queue();
+        if (i >= q.size()) return;
+        const bool playing = i == q.index();
+        auto d = std::make_unique<Dialog>(display_name(q.at(i).name),
+                                          playing ? tr("Playing now") : tr("In the queue, {index} of {count}",
+                                                                           {{"index", std::to_string(i + 1)},
+                                                                            {"count", std::to_string(q.size())}}));
+        if (!playing) {
+            d->add_button(tr("Play now"), [this, i](Ui &u) {
+                screen_.play_at(u, i);
+                queue_focus_ = static_cast<int>(i);
+            });
+            if (i != q.index() + 1)
+                d->add_button(tr("Play next"), [this, i](Ui &u) {
+                    PlayQueue &queue = screen_.queue();
+                    if (!queue.play_next(i)) return;
+                    screen_.queue_changed();
+                    queue_focus_ = static_cast<int>(queue.index() + 1);
+                    u.toast(tr("Plays next"));
+                });
+        }
+        if (q.size() > 1)
+            d->add_button(tr("Move"), [this, i](Ui &) {
+                moving_ = static_cast<int>(i);
+                queue_focus_ = static_cast<int>(i);
+            });
+        if (!playing)
+            d->add_button(tr("Remove"), [this, i](Ui &u) {
+                PlayQueue &queue = screen_.queue();
+                if (!queue.remove(i)) return;
+                screen_.queue_changed();
+                queue_focus_ = static_cast<int>(i);
+                u.toast(tr("Removed from the queue"));
+            });
+        d->add_button(tr("Cancel"));
+        d->set_panel_width(1240);  // the five buttons in one row
+        ui.show_dialog(std::move(d));
+    }
+
+    // A file being moved: Up and Down move it, OK and Back put it down; the rest of the panel waits.
+    bool moving(Ui &ui, const input::ActionEvent &e) {
+        using input::Action;
+        if (tab_ != TabQueue) {
+            moving_ = -1;
+            return false;
+        }
+        if (e.action == Action::Back) {
+            if (is_press(e)) {
+                const auto at = static_cast<size_t>(moving_);
+                moving_ = -1;
+                focus_queue_row(ui, at);
+            }
+            return true;
+        }
+        if (e.action != Action::Up && e.action != Action::Down) return e.action == Action::Left || e.action == Action::Right;
+        if (e.phase == input::Phase::Release) return true;
+        const int delta = e.action == Action::Up ? -1 : +1;
+        if (screen_.queue().move(static_cast<size_t>(moving_), delta)) {
+            moving_ += delta;
+            screen_.queue_changed();
+        }
+        focus_queue_row(ui, static_cast<size_t>(moving_));
+        return true;
+    }
+
     // The player's own look (kept in the settings, for every file): the control bar and how text
     // subtitles look. Each change shows at once.
     void build_player() {
@@ -1046,21 +1240,56 @@ class PlayerPanel : public View {
     static std::string percent(float v) { return std::to_string(std::lround(v)) + " %"; }
     static std::string pixels(float v) { return std::to_string(std::lround(v)) + " px"; }
 
+    // The Info tab's rows, label and value: the file's, then the streams' (translated by the engine).
+    using Lines = std::vector<std::pair<std::string, std::string>>;
+    std::pair<Lines, Lines> info_lines(Playback &p) const {
+        Lines file{{tr("Name"), screen_.current().name}};
+        if (screen_.current().size > 0) file.emplace_back(tr("Size"), format_bytes(screen_.current().size));
+        file.emplace_back(tr("Length"), clock_text(p.length_ms()));
+        return {std::move(file), p.info()};
+    }
+
     void build_info(Playback &p) {
+        const auto [file, streams] = info_lines(p);
+        auto add = [this](const std::pair<std::string, std::string> &line) {
+            auto &row = rows_->add<ValueRow>(line.first, line.second);
+            row.name = "player.info." + std::to_string(info_rows_.size());
+            info_rows_.push_back(&row);
+            info_labels_.push_back(line.first);
+        };
         section(tr("FILE"));
-        rows_->add<ValueRow>(tr("Name"), screen_.current().name);
-        if (screen_.current().size > 0) rows_->add<ValueRow>(tr("Size"), format_bytes(screen_.current().size));
-        rows_->add<ValueRow>(tr("Length"), clock_text(p.length_ms()));
+        for (const auto &line : file) add(line);
         section(tr("STREAMS"));
-        for (const auto &[k, v] : p.info()) rows_->add<ValueRow>(k, v);  // translated by the engine
+        for (const auto &line : streams) add(line);
+    }
+
+    // The numbers of the rows shown, changed in place: a rebuild would take the focus from the row it
+    // is on and give it back, a flicker every second. The same rows or none: another stream, a length
+    // now known, no playback any more.
+    void update_info(Ui &ui) {
+        Playback *p = screen_.playback();
+        if (p == nullptr) return refresh(ui);
+        auto [file, streams] = info_lines(*p);
+        Lines lines = std::move(file);
+        lines.insert(lines.end(), streams.begin(), streams.end());
+        bool same = lines.size() == info_rows_.size();
+        for (size_t i = 0; same && i < lines.size(); ++i) same = lines[i].first == info_labels_[i];
+        if (!same) return refresh(ui);
+        for (size_t i = 0; i < lines.size(); ++i)
+            if (info_rows_[i]->value() != lines[i].second) info_rows_[i]->set_value(lines[i].second);
     }
 
     PlayerScreen &screen_;
-    ui::PillTabs *tabs_ = nullptr;
+    ui::SideTabs *tabs_ = nullptr;
     ScrollView *scroll_ = nullptr;
     Column *rows_ = nullptr;
     std::vector<View *> bar_rows_;  // the Player tab's control bar rows
+    std::vector<ValueRow *> info_rows_;      // the Info tab's rows (update_info), and their labels
+    std::vector<std::string> info_labels_;
     int tab_ = 0;
+    int moving_ = -1;        // the Queue tab's file being moved
+    int queue_focus_ = -1;   // the Queue tab's row to focus once its dialog has gone
+    size_t queue_rows_ = 0;  // rows_'s child index of the first file
     float info_s_ = 0;
     Pick audio_pick_, spu_pick_, video_pick_;
     Shown shown_;
@@ -1071,8 +1300,7 @@ class PlayerPanel : public View {
 
 PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std::vector<platform::FileEntry> queue,
                            size_t index)
-    : Screen("player"), s_(services), nav_(nav), open_(std::move(open)), queue_(std::move(queue)),
-      index_(std::min(index, queue_.empty() ? size_t{0} : queue_.size() - 1)) {
+    : Screen("player"), s_(services), nav_(nav), open_(std::move(open)), queue_(std::move(queue), index) {
     set_background(render::kBlack);
     video_ = &add<VideoView>(nullptr);
     video_->name = "player.video";
@@ -1093,6 +1321,18 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
     subs_->set_clock([this] {
         return playback_ ? (playback_->time_ms() - settings_.subtitle_delay_ms) * 1000 : int64_t{0};
     });
+    subs2_ = &add<wnk::media::SubtitleView>();
+    subs2_->name = "player.subtitles2";
+    subs2_->set_visible(false);
+    subs2_->set_provider([this] {
+        wnk::media::SubtitleView::Cues out;
+        if (!playback_ || closing_ || second_.empty()) return out;
+        for (const size_t i : cues_at(second_, playback_->time_ms() - settings_.subtitle_delay_ms)) out.push_back(second_cues_[i]);
+        return out;
+    });
+    subs2_->set_clock([this] {
+        return playback_ ? (playback_->time_ms() - settings_.subtitle_delay_ms) * 1000 : int64_t{0};
+    });
 
     catcher_ = &add<View>();
     catcher_->set_focusable(true);
@@ -1111,31 +1351,40 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
     clock_view_ = &add<ClockView>(s_.ctx->launch().app_dir + "/fonts/Inter-SemiBold.ttf");
     clock_view_->name = "player.clock";
 
+    teletext_box_ = &add<View>();
+    teletext_box_->set_padding(Insets{ui::metric::screen_x, ui::metric::screen_y, ui::metric::screen_x, ui::metric::screen_y});
+    teletext_label_ = &teletext_box_->add<Label>("");
+    teletext_label_->set_align(Align::Start, Align::Start);
+    teletext_label_->set_background(kPanel, 22);
+    teletext_label_->set_padding(Insets::xy(24, 10));
+    teletext_box_->set_visible(false);
+
     overlay_ = &add<View>();
     overlay_->set_padding(Insets{ui::metric::screen_x, ui::metric::screen_y, ui::metric::screen_x, ui::metric::screen_y});
 
     // ---- top: title, format (no Back button: the remote's Back leaves, as in other TV players) ----
     auto &top = overlay_->add<Row>(20);
+    top_row_ = &top;
     top.set_align(Align::Stretch, Align::Start);
-    top.set_height(Dim::fixed(76));
+    top.set_height(Dim::fixed(96));
     auto &titles = top.add<Column>(2);
     titles_box_ = &titles;
     titles.set_align(Align::Start, Align::Center);
-    titles.set_background(kPanel, 20);
-    titles.set_padding(Insets::xy(24, 10));
+    titles.set_background(kPanel, 22);
+    titles.set_padding(Insets::xy(30, 12));
     title_ = &titles.add<Label>("");
-    title_->set_font_size(30);
+    title_->set_font_size(38);
     title_->set_bold(true);
     subtitle_ = &titles.add<Label>("");
-    subtitle_->set_font_size(18);
+    subtitle_->set_font_size(23);
     subtitle_->set_color(col::text_soft);
     top.add<View>().set_width(Dim::fill());
-    format_ = &top.add<ui::Chip>("", kPanel, 18);
+    format_ = &top.add<ui::Chip>("", kPanel, 22);
     format_->set_align(Align::End, Align::Center);
     format_->set_visible(false);
 
     // ---- bottom: the floating control bar ----
-    auto &panel = overlay_->add<Column>(16);
+    auto &panel = overlay_->add<Column>(22);
     bar_ = &panel;
     panel.set_align(Align::Stretch, Align::End);
     panel.set_background(kPanel, 32);
@@ -1143,20 +1392,21 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
 
     auto &info_row = panel.add<Row>(16);
     chapter_ = &info_row.add<Label>("");
-    chapter_->set_font_size(20);
+    chapter_->set_font_size(28);
+    chapter_->set_bold(true);
     chapter_->set_color(col::text_soft);
     info_row.add<View>().set_width(Dim::fill());
     button_hint_ = &info_row.add<Label>("");
-    button_hint_->set_font_size(20);
+    button_hint_->set_font_size(26);
     button_hint_->set_bold(true);
     info_row.add<View>().set_width(Dim::fill());
     ends_ = &info_row.add<Label>("");
-    ends_->set_font_size(20);
+    ends_->set_font_size(28);
     ends_->set_color(col::text_soft);
 
     auto &seek_row = panel.add<Row>(24);
     time_ = &seek_row.add<Label>("0:00");
-    time_->set_font_size(20);
+    time_->set_font_size(34);
     time_->set_bold(true);
     time_->set_align(Align::Start, Align::Center);
     seek_ = &seek_row.add<SeekBar>(*this);
@@ -1164,15 +1414,16 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
     seek_->set_align(Align::Stretch, Align::Center);
     seek_->name = "player.seek";
     length_ = &seek_row.add<Label>("");
-    length_->set_font_size(20);
+    length_->set_font_size(34);
+    length_->set_bold(true);
     length_->set_color(col::text_soft);
     length_->set_align(Align::End, Align::Center);
 
-    auto &buttons = panel.add<Row>(16);
+    auto &buttons = panel.add<Row>(20);
     buttons_ = &buttons;
     auto round = [](Row &row, const char *icon, const std::string &label, ClickHandler h) -> View & {
-        auto &b = row.add<ui::IconButton>(ui::icon(icon), label, std::move(h), 64);
-        b.set_background(kButton, 32);
+        auto &b = row.add<ui::IconButton>(ui::icon(icon), label, std::move(h), 88);
+        b.set_background(kButton, 44);
         b.set_align(Align::Start, Align::Center);
         return b;
     };
@@ -1223,17 +1474,23 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
 }
 
 void PlayerScreen::apply_bar_look() {
-    // The opacity is the whole bar's (and the title box's and format chip's): background, buttons,
-    // icons and text. The view's opacity applies to its own background too, so that is opaque here.
+    // The opacity (the panel's Player tab; 100, solid, by default) is the whole bar's, the title box's
+    // and the format chip's: background, buttons, icons and text. A view's opacity applies to its own
+    // background too, so that is opaque here.
     const Color c{kPanel.r, kPanel.g, kPanel.b, 1.0f};
-    const float a = std::clamp(bar_opacity_, 40, 100) / 100.0f;
-    bar_->set_background(c, 32);
-    titles_box_->set_background(c, 20);
-    format_->set_background(c, 9);  // the chip's own radius (size 18)
+    titles_box_->set_background(c, 22);
+    format_->set_background(c, 11);  // the chip's own radius (size 22)
+    const float a = static_cast<float>(std::clamp(bar_opacity_, 40, 100)) / 100.0f;
     for (View *v : {static_cast<View *>(bar_), titles_box_, static_cast<View *>(format_)}) v->set_opacity(a);
-    // The bar's distance from the bottom edge; its sides follow 40 further in (56 → 96, as designed).
+    // At the bottom edge (0, the default) the bar is a band across the whole screen, its content in the
+    // safe margins; further up it floats, rounded, its sides 40 further in than its distance.
     const float m = static_cast<float>(std::clamp(bar_margin_, 0, 160));
-    overlay_->set_padding(Insets{m + 40, ui::metric::screen_y, m + 40, m});
+    const bool band = m <= 0;
+    const float side = band ? 0 : m + 40;
+    overlay_->set_padding(Insets{side, ui::metric::screen_y, side, m});
+    top_row_->set_padding(Insets::xy(std::max(0.0f, ui::metric::screen_x - side), 0));
+    bar_->set_background(c, band ? 0 : 32);
+    bar_->set_padding(band ? Insets{ui::metric::screen_x, 36, ui::metric::screen_x, 48} : Insets{40, 24, 40, 24});
     // The −10 s / +10 s buttons (play stays centred: the rows either side fill the rest).
     back10_btn_->set_visible(skip_buttons_);
     fwd10_btn_->set_visible(skip_buttons_);
@@ -1328,6 +1585,9 @@ void PlayerScreen::apply_subtitle_look(Ui &) {
     subs_->set_text_scale(subtitle_scale(look_.size));
     subs_->set_text_style(look_.box() ? wnk::media::SubtitleView::TextStyle::Box
                                       : wnk::media::SubtitleView::TextStyle::Outline);
+    subs2_->set_text_scale(subtitle_scale(look_.size));
+    subs2_->set_text_style(look_.box() ? wnk::media::SubtitleView::TextStyle::Box
+                                       : wnk::media::SubtitleView::TextStyle::Outline);
     if (!playback_) return;
     if (playback_->set_subtitle_look(look_)) subs_track_ = -2;  // the libass track made again with it
     static const char *const positions[] = {"bottom", "top", "left", "right"};
@@ -1360,6 +1620,14 @@ void PlayerScreen::on_show(Ui &ui) {
     Screen::on_show(ui);
     if (s_.thumbnails != nullptr) s_.thumbnails->set_paused(true);  // never competes with playback
     wake_ = s_.ctx->keep_screen_on("video playback");
+    if (background_) {  // opened again from the rail: the same playback, the controls on it
+        background_ = false;
+        queue_changed();
+        controls_ = false;
+        show_controls(ui, true);
+        WNK_LOGI(kCat, "music: back in the player");
+        return;
+    }
     start(ui);
     ui.focus(play_);
 }
@@ -1368,12 +1636,13 @@ void PlayerScreen::on_hide(Ui &ui) {
     Screen::on_hide(ui);
     if (s_.thumbnails != nullptr) s_.thumbnails->set_paused(false);
     ui.set_clear_color(std::nullopt);
+    set_toast_span(ui, false);  // the panel may have been open
 }
 
 void PlayerScreen::start(Ui &ui) {
     if (queue_.empty()) return;
     leave_notice_.clear();  // an earlier file's error is not this one's
-    const auto &e = queue_[index_];
+    const auto &e = queue_.current();
     playback_ = open_(e, software_, settings_.effects());
     if (!playback_) {
         ui.toast(tr("Cannot open {name}", {{"name", e.name}}));
@@ -1386,6 +1655,16 @@ void PlayerScreen::start(Ui &ui) {
     video_->set_sink(plane ? nullptr : playback_->frames());
     subs_->set_visible(plane);
     subs_->clear_ass_track();
+    if (second_for_ != e.path) clear_second_subtitle();  // another video (a reopen keeps it)
+    // Teletext: shown again after a reopen of this file; another file starts without.
+    teletext_pending_ = reopen_ && teletext_ > 0 ? teletext_ : reopen_ ? teletext_pending_ : 0;
+    teletext_ = 0;
+    teletext_box_->set_visible(false);
+    if (added_audio_for_ != e.path) {  // another video: its own sound only
+        added_audio_.clear();
+        added_audio_name_.clear();
+        added_audio_for_.clear();
+    }
     apply_subtitle_look(ui);
     subs_track_ = -2;
     subs_size_ = {0, 0};
@@ -1405,12 +1684,6 @@ void PlayerScreen::start(Ui &ui) {
         const std::string cover = pick_cover(images);
         art_->set_url(cover.empty() ? ui::icon("music") : "file://" + cover);
     }
-    const std::string folder = e.path.substr(0, e.path.rfind('/'));
-    std::string sub = group_.empty() ? folder.substr(folder.rfind('/') + 1) : group_;
-    if (queue_.size() > 1)
-        sub = tr("{folder} · {index} of {count}",
-                 {{"folder", sub}, {"index", std::to_string(index_ + 1)}, {"count", std::to_string(queue_.size())}});
-    subtitle_->set_text(sub);
     format_->set_visible(false);
     if (!reopen_) {  // a new file: no delays, no A-B (a reopened one keeps them)
         settings_.audio_delay_ms = settings_.subtitle_delay_ms = 0;
@@ -1428,15 +1701,14 @@ void PlayerScreen::start(Ui &ui) {
     }
     applied_ = reported_ = false;
     in_menu_ = menu_skipped_ = false;
-    prev_btn_->set_enabled(has_previous());
-    next_btn_->set_enabled(has_next());
-    WNK_LOGI(kCat, "open %zu/%zu: %s", index_ + 1, queue_.size(), loggable(e.path).c_str());
+    queue_changed();  // the bar's previous/next and "3 of 12"
+    WNK_LOGI(kCat, "open %zu/%zu: %s", queue_.index() + 1, queue_.size(), loggable(e.path).c_str());
 }
 
 // Where this file stopped, for its resume point and "Continue watching".
 void PlayerScreen::remember_position() {
     if (!playback_ || s_.history == nullptr || !reported_ || queue_.empty()) return;
-    const auto &e = queue_[index_];
+    const auto &e = queue_.current();
     HistoryEntry h;
     h.path = e.path;
     h.name = e.name;
@@ -1467,7 +1739,7 @@ void PlayerScreen::take_snapshot(Ui &ui) {
     char stamp[32];
     const std::time_t now = std::time(nullptr);
     std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H.%M.%S", std::localtime(&now));
-    const std::string file = folder + "/" + display_name(queue_[index_].name) + " " + clock_text(playback_->time_ms()) + " " + stamp + ".png";
+    const std::string file = folder + "/" + display_name(queue_.current().name) + " " + clock_text(playback_->time_ms()) + " " + stamp + ".png";
     std::string safe = file;
     for (size_t i = folder.size() + 1; i < safe.size(); ++i)
         if (safe[i] == ':' || safe[i] == '/') safe[i] = '.';  // FAT drives refuse ':'
@@ -1479,7 +1751,7 @@ void PlayerScreen::take_snapshot(Ui &ui) {
 void PlayerScreen::restart_file(Ui &ui) {
     if (!playback_) return;
     playback_->seek_ms(0);
-    if (s_.history != nullptr && !queue_.empty()) s_.history->restart(queue_[index_].path, s_.ctx->pool());
+    if (s_.history != nullptr && !queue_.empty()) s_.history->restart(queue_.current().path, s_.ctx->pool());
     history_s_ = 0;
     ui.toast(tr("From the beginning."));
 }
@@ -1496,9 +1768,9 @@ void PlayerScreen::stop_current() {
 void PlayerScreen::apply_session() {
     // What carries over from the previous file, once this one plays (track lists exist by then).
     applied_ = true;
-    if (!queue_.empty()) find_sidecars(queue_[index_].path);  // playing: any sign-in has happened
+    if (!queue_.empty()) find_sidecars(queue_.current().path);  // playing: any sign-in has happened
     for (const auto &[path, sub] : given_subtitles_) {
-        if (queue_.empty() || path != queue_[index_].path) continue;
+        if (queue_.empty() || path != queue_.current().path) continue;
         const bool ok = playback_->add_subtitle_file(sub);
         WNK_LOGI(kCat, "subtitle file given with it: %s%s", loggable(sub).c_str(), ok ? "" : " (not added)");
     }
@@ -1507,35 +1779,238 @@ void PlayerScreen::apply_session() {
     if (settings_.deinterlace > 0) playback_->set_deinterlace(kDeinterlace[settings_.deinterlace]);
     if (settings_.adjust.enabled) playback_->set_picture_adjust(settings_.adjust);
     apply_picture();
+    // An audio file added to this one: again (selected, so the track chosen before is not restored).
+    const bool added = !added_audio_.empty() && !queue_.empty() && added_audio_for_ == queue_.current().path;
+    if (added) {
+        const bool ok = playback_->add_audio_file(added_audio_);
+        WNK_LOGI(kCat, "audio file %s again: %s", added_audio_name_.c_str(), ok ? "added" : "refused");
+    }
+    if (teletext_pending_ > 0 && playback_->shows_teletext_pages()) {
+        const int page = teletext_pending_;
+        teletext_pending_ = 0;
+        teletext_go(s_.ctx->ui(), page);
+        close_panel(s_.ctx->ui());  // the arrows turn the pages, not the panel's rows
+        hide_controls(s_.ctx->ui(), "teletext");
+        s_.ctx->ui().toast(tr("Teletext: Up and Down turn the page, OK for more, Back closes it."), 4000);
+    }
     if (reopen_) {  // the same file again: the viewer's tracks and delays
         const Reopen r = *reopen_;
         reopen_.reset();
-        if (r.audio_track >= 0 && r.audio_track != playback_->audio_track()) playback_->set_audio_track(r.audio_track);
+        if (!added && r.audio_track >= 0 && r.audio_track != playback_->audio_track()) playback_->set_audio_track(r.audio_track);
         if (r.subtitle_track != playback_->subtitle_track()) playback_->set_subtitle_track(r.subtitle_track);
         if (r.audio_delay_ms != 0) playback_->set_audio_delay_ms(r.audio_delay_ms);
         if (r.subtitle_delay_ms != 0) playback_->set_subtitle_delay_ms(r.subtitle_delay_ms);
     }
 }
 
-void PlayerScreen::offer_subtitle_files(Ui &ui) {
+void PlayerScreen::offer_subtitle_files(Ui &ui, bool second) {
     if (queue_.empty()) return;
-    const std::string path = queue_[index_].path;
-    const uint64_t which = opened_;
-    auto show = [this, which](Ui &u, std::vector<std::pair<std::string, std::string>> files) {  // name, path
-        WNK_LOGI(kCat, "subtitle files in the folder: %zu%s", files.size(), which != opened_ || !playback_ ? " (too late)" : "");
-        if (which != opened_ || !playback_) return;
-        if (files.empty()) {
-            u.toast(tr("No subtitle files in this folder."));
+    files_beside(ui, platform::FileKind::Subtitle, [this, second](Ui &u, std::vector<std::pair<std::string, std::string>> files) {
+        if (second) {  // text files the screen reads itself
+            files.erase(std::remove_if(files.begin(), files.end(), [](const auto &f) {
+                            const std::string n = lower_ascii(f.first);
+                            return !(ends_with(n, ".srt") || ends_with(n, ".vtt") || ends_with(n, ".ass") || ends_with(n, ".ssa"));
+                        }),
+                        files.end());
+        }
+        if (files.empty() && !(second && !second_.empty())) {
+            u.toast(second ? tr("No SRT, VTT or ASS files in this folder.") : tr("No subtitle files in this folder."));
             return;
         }
-        auto d = std::make_unique<Dialog>(tr("Load a subtitle file"));
+        auto d = std::make_unique<Dialog>(second ? tr("Second subtitle") : tr("Load a subtitle file"));
+        if (second && !second_.empty())
+            d->add_button(tr("Off"), [this](Ui &ui2) {
+                clear_second_subtitle();
+                if (panel_->visible()) panel_->refresh_rows(ui2);
+            });
         for (size_t k = 0; k < files.size() && k < 12; ++k)
-            d->add_button(files[k].first, [this, file = files[k].second, name = files[k].first](Ui &ui2) {
+            d->add_button(files[k].first, [this, second, file = files[k].second, name = files[k].first](Ui &ui2) {
+                if (second) {
+                    load_second_subtitle(ui2, file, name);
+                    return;
+                }
                 const bool ok = playback_ && playback_->add_subtitle_file(file);
                 ui2.toast(ok ? tr("Loaded {name}", {{"name", name}}) : tr("Could not load {name}", {{"name", name}}));
             });
         d->add_button(tr("Cancel"));
         u.show_dialog(std::move(d));
+    });
+}
+
+void PlayerScreen::offer_audio_files(Ui &ui) {
+    if (queue_.empty()) return;
+    const std::string video = queue_.current().path;
+    files_beside(ui, platform::FileKind::Audio, [this, video](Ui &u, std::vector<std::pair<std::string, std::string>> files) {
+        // Those named like the video first ("Film.mkv": "Film.de.ac3", "Film commentary.mp3").
+        const std::string own = video.find("://") == std::string::npos ? video.substr(video.rfind('/') + 1) : mrl_display_name(video);
+        const std::string base = lower_ascii(own.substr(0, own.rfind('.')));
+        std::stable_partition(files.begin(), files.end(),
+                              [&](const auto &f) { return !base.empty() && lower_ascii(f.first).rfind(base, 0) == 0; });
+        if (files.empty()) {
+            u.toast(tr("No audio files in this folder."));
+            return;
+        }
+        auto d = std::make_unique<Dialog>(tr("Audio from another file"));
+        for (size_t k = 0; k < files.size() && k < 12; ++k)
+            d->add_button(files[k].first, [this, file = files[k].second, name = files[k].first](Ui &ui2) {
+                if (!playback_ || queue_.empty()) return;
+                added_audio_ = file;
+                added_audio_name_ = name;
+                added_audio_for_ = queue_.current().path;
+                if (playback_->video_plane()) {  // the TV decoder takes the file's own audio only
+                    WNK_LOGI(kCat, "audio file %s: software path for it", name.c_str());
+                    software_ = true;
+                    reopen(ui2, tr("Playing in software to add {name}…", {{"name", name}}));
+                    return;
+                }
+                const bool ok = playback_->add_audio_file(file);
+                WNK_LOGI(kCat, "audio file %s: %s", name.c_str(), ok ? "added" : "refused");
+                if (!ok) {
+                    added_audio_.clear();
+                    added_audio_name_.clear();
+                }
+                ui2.toast(ok ? tr("Loaded {name}", {{"name", name}}) : tr("Could not load {name}", {{"name", name}}));
+                if (panel_->visible()) panel_->refresh_rows(ui2);
+            });
+        d->add_button(tr("Cancel"));
+        u.show_dialog(std::move(d));
+    });
+}
+
+void PlayerScreen::open_teletext(Ui &ui) {
+    if (!playback_) return;
+    if (!playback_->has_teletext()) {
+        ui.toast(tr("This file has no teletext."));
+        return;
+    }
+    if (!playback_->shows_teletext_pages()) {  // the TV decoder: VLC draws the pages in software
+        WNK_LOGI(kCat, "teletext: software path for its pages");
+        software_ = true;
+        teletext_pending_ = 100;  // start() keeps it for the reopened file
+        close_panel(ui);
+        reopen(ui, tr("Playing in software to show teletext…"));
+        return;
+    }
+    close_panel(ui);
+    teletext_go(ui, 100);
+    hide_controls(ui, "teletext");
+    ui.toast(tr("Teletext: Up and Down turn the page, OK for more, Back closes it."), 4000);
+}
+
+void PlayerScreen::close_teletext() {
+    if (teletext_ == 0) return;
+    teletext_ = 0;
+    teletext_box_->set_visible(false);
+    if (playback_) playback_->set_teletext_page(0);
+    WNK_LOGI(kCat, "teletext: closed");
+}
+
+void PlayerScreen::teletext_go(Ui &ui, int page) {
+    if (!playback_) return;
+    if (page >= 1000) {  // a link of the page shown
+        playback_->set_teletext_page(page);
+        return;
+    }
+    if (page > 899) page = 100 + (page - 900);
+    if (page < 100) page = 899 - (99 - page);
+    teletext_ = page;
+    playback_->set_teletext_page(page);
+    teletext_label_->set_text(tr("Teletext page {page}", {{"page", std::to_string(page)}}) + "  ·  " +
+                              tr("OK for more"));
+    teletext_box_->set_visible(true);
+    (void)ui;
+    WNK_LOGI(kCat, "teletext: page %d", page);
+}
+
+bool PlayerScreen::teletext_key(Ui &ui, const input::ActionEvent &e) {
+    using input::Action;
+    using K = Playback::TeletextKey;
+    switch (e.action) {
+        case Action::Back:
+            if (is_press(e)) close_teletext();
+            return true;
+        case Action::Up:
+        case Action::ChannelUp:
+        case Action::Down:
+        case Action::ChannelDown:
+        case Action::Left:
+        case Action::Right:
+            if (is_press_or_repeat(e)) {
+                const int step = e.action == Action::Up || e.action == Action::ChannelUp       ? 1
+                                 : e.action == Action::Down || e.action == Action::ChannelDown ? -1
+                                 : e.action == Action::Right                                   ? 10
+                                                                                               : -10;
+                teletext_go(ui, teletext_ + step);
+            }
+            return true;
+        case Action::Confirm:
+            if (is_press(e)) teletext_menu(ui);
+            return true;
+        case Action::Red:
+        case Action::Green:
+        case Action::Yellow:
+        case Action::Blue:
+            if (is_press(e))
+                teletext_go(ui, e.action == Action::Red      ? K::TeletextRed
+                                : e.action == Action::Green  ? K::TeletextGreen
+                                : e.action == Action::Yellow ? K::TeletextYellow
+                                                             : K::TeletextBlue);
+            return true;
+        default: return false;  // playing, pausing, seeking: as without teletext
+    }
+}
+
+void PlayerScreen::teletext_menu(Ui &ui) {
+    using K = Playback::TeletextKey;
+    auto d = std::make_unique<Dialog>(tr("Teletext page {page}", {{"page", std::to_string(teletext_)}}));
+    d->add_button(tr("Page number"), [this](Ui &u) {
+        auto nd = std::make_unique<Dialog>(tr("Page number"), tr("From 100 to 899."));
+        auto &field = nd->body().add<TextField>(std::to_string(teletext_));
+        auto go = [this](Ui &u2, const std::string &text) {
+            int page = 0;
+            for (const char c : text) {
+                if (c < '0' || c > '9' || page > 899) {
+                    page = 0;
+                    break;
+                }
+                page = page * 10 + (c - '0');
+            }
+            if (page < 100 || page > 899) {
+                u2.toast(tr("A page is a number from 100 to 899."));
+                return false;
+            }
+            teletext_go(u2, page);
+            return true;
+        };
+        field.set_on_submit([go](Ui &u2, const std::string &text) {
+            if (go(u2, text)) u2.dismiss_dialog(u2.top_dialog());
+        });
+        nd->add_button(tr("Go"), [go, &field](Ui &u2) { go(u2, field.text()); });
+        nd->add_button(tr("Cancel"));
+        u.show_dialog(std::move(nd));
+        u.focus(&field);
+    });
+    d->add_button(tr("Links"), [this](Ui &u) {  // the coloured links at the page's foot, as the colour keys
+        auto ld = std::make_unique<Dialog>(tr("Links"), tr("The coloured links at the foot of the page."));
+        ld->set_panel_width(1240);  // five buttons in a row
+        ld->add_button(tr("Red"), [this](Ui &u2) { teletext_go(u2, K::TeletextRed); });
+        ld->add_button(tr("Green"), [this](Ui &u2) { teletext_go(u2, K::TeletextGreen); });
+        ld->add_button(tr("Yellow"), [this](Ui &u2) { teletext_go(u2, K::TeletextYellow); });
+        ld->add_button(tr("Blue"), [this](Ui &u2) { teletext_go(u2, K::TeletextBlue); });
+        ld->add_button(tr("Index"), [this](Ui &u2) { teletext_go(u2, K::TeletextIndex); });
+        u.show_dialog(std::move(ld));
+    });
+    d->add_button(tr("Close"), [this](Ui &) { close_teletext(); });
+    ui.show_dialog(std::move(d));  // Back: back to the page
+}
+
+void PlayerScreen::files_beside(Ui &ui, platform::FileKind kind, FilesShow show) {
+    const std::string path = queue_.current().path;
+    const uint64_t which = opened_;
+    auto shown = [this, which, show = std::move(show)](Ui &u, std::vector<std::pair<std::string, std::string>> files) {
+        WNK_LOGI(kCat, "files in the folder: %zu%s", files.size(), which != opened_ || !playback_ ? " (too late)" : "");
+        if (which != opened_ || !playback_) return;
+        show(u, std::move(files));
     };
     if (path.find("://") == std::string::npos) {  // a drive: quick, here
         std::vector<platform::FileEntry> entries;
@@ -1543,8 +2018,8 @@ void PlayerScreen::offer_subtitle_files(Ui &ui) {
         platform::list_folder(path.substr(0, path.rfind('/')), &entries, &err, 2000);
         std::vector<std::pair<std::string, std::string>> files;
         for (const auto &e : entries)
-            if (e.kind == platform::FileKind::Subtitle) files.emplace_back(e.name, e.path);
-        show(ui, std::move(files));
+            if (e.kind == kind && e.path != path) files.emplace_back(e.name, e.path);
+        shown(ui, std::move(files));
         return;
     }
     // A share: its folder listed on a worker, subtitle files included (VLC's listing hides them).
@@ -1552,19 +2027,76 @@ void PlayerScreen::offer_subtitle_files(Ui &ui) {
         ui.toast(tr("This address has no folder to look in."));
         return;
     }
-    ui.toast(tr("Looking for subtitle files…"));
+    ui.toast(kind == platform::FileKind::Audio ? tr("Looking for audio files…") : tr("Looking for subtitle files…"));
+    const NetEntry::Kind want = kind == platform::FileKind::Audio ? NetEntry::Kind::Audio : NetEntry::Kind::Subtitle;
     wnk::async::run_then_post<std::vector<std::pair<std::string, std::string>>>(
         s_.ctx->pool(), s_.ctx->dispatcher(), lifetime_.weak(), wnk::async::CancellationToken{},
-        [vlc = hold_vlc(s_.vlc), folder = mrl_parent(path)](const wnk::async::CancellationToken &cancel) {
+        [vlc = hold_vlc(s_.vlc), folder = mrl_parent(path), want, path](const wnk::async::CancellationToken &cancel) {
             std::vector<NetEntry> entries;
             std::string err;
             std::vector<std::pair<std::string, std::string>> files;
             if (list_network_folder(vlc.get(), folder, &entries, &err, cancel, false, true))
                 for (const auto &e : entries)
-                    if (e.kind == NetEntry::Kind::Subtitle) files.emplace_back(mrl_display_name(e.mrl), e.mrl);
+                    if (e.kind == want && e.mrl != path) files.emplace_back(mrl_display_name(e.mrl), e.mrl);
             return files;
         },
-        [this, show](std::vector<std::pair<std::string, std::string>> files) { show(s_.ctx->ui(), std::move(files)); });
+        [this, shown](std::vector<std::pair<std::string, std::string>> files) { shown(s_.ctx->ui(), std::move(files)); });
+}
+
+void PlayerScreen::load_second_subtitle(Ui &ui, const std::string &path, const std::string &name) {
+    const std::string encoding = resolve_subtitle_encoding(
+        subtitle_encoding(), s_.settings != nullptr ? s_.settings->subtitle_language : std::string(), catalog().locale().language);
+    const uint64_t which = opened_;
+    ui.toast(tr("Loading {name}", {{"name", name}}));
+    wnk::async::run_then_post<std::vector<TextCue>>(
+        s_.ctx->pool(), s_.ctx->dispatcher(), lifetime_.weak(), wnk::async::CancellationToken{},
+        [path, name, encoding, vlc = hold_vlc(s_.vlc)](const wnk::async::CancellationToken &) {
+            constexpr size_t kMax = 16u << 20;  // larger: not a subtitle file
+            std::string bytes;
+            if (path.find("://") != std::string::npos) {  // a share: through VLC, signed in as for playback
+                if (!read_with_vlc(vlc.get(), path, kMax, &bytes)) return std::vector<TextCue>{};
+            } else {
+                std::ifstream in(path, std::ios::binary);
+                if (in) {
+                    std::ostringstream ss;
+                    ss << in.rdbuf();
+                    bytes = ss.str();
+                }
+                if (bytes.size() > kMax) return std::vector<TextCue>{};
+            }
+            return parse_text_subtitles(name, is_utf8(bytes) ? bytes : to_utf8(bytes, encoding));
+        },
+        [this, which, name](std::vector<TextCue> cues) {
+            Ui &u = s_.ctx->ui();
+            WNK_LOGI(kCat, "second subtitle %s: %zu cues", name.c_str(), cues.size());
+            if (which != opened_ || queue_.empty()) return;
+            if (cues.empty()) {
+                u.toast(tr("Could not load {name}", {{"name", name}}));
+                return;
+            }
+            second_ = std::move(cues);
+            second_cues_.clear();
+            for (const auto &c : second_) {
+                auto cue = std::make_shared<wnk::media::SubtitleCue>();
+                cue->start_us = c.start_ms * 1000;
+                cue->end_us = c.end_ms * 1000;
+                cue->text = c.text;
+                second_cues_.push_back(std::move(cue));
+            }
+            second_name_ = name;
+            second_for_ = queue_.current().path;
+            subs2_->set_visible(true);
+            u.toast(tr("Second subtitle: {name}", {{"name", name}}));
+            if (panel_->visible()) panel_->refresh_rows(u);
+        });
+}
+
+void PlayerScreen::clear_second_subtitle() {
+    second_.clear();
+    second_cues_.clear();
+    second_name_.clear();
+    second_for_.clear();
+    subs2_->set_visible(false);
 }
 
 void PlayerScreen::download_subtitles(Ui &ui) {
@@ -1581,7 +2113,7 @@ void PlayerScreen::download_subtitles(Ui &ui) {
     for (const auto &l : langs) names.emplace_back(tr(l.name));
     auto choice = std::make_shared<int>(at);
     auto d = std::make_unique<Dialog>(tr("Download subtitles"),
-                                      tr("From OpenSubtitles, for {name}.", {{"name", display_name(queue_[index_].name)}}));
+                                      tr("From OpenSubtitles, for {name}.", {{"name", display_name(queue_.current().name)}}));
     d->body().add<Choice>(tr("Language"), names, at, [choice](Ui &, int i) { *choice = i; });
     d->add_button(tr("Search"), [this, choice](Ui &u) { search_subtitles(u, languages()[static_cast<size_t>(*choice)].code); });
     d->add_button(tr("Cancel"));
@@ -1590,7 +2122,7 @@ void PlayerScreen::download_subtitles(Ui &ui) {
 
 void PlayerScreen::search_subtitles(Ui &ui, const std::string &language) {
     if (!s_.subtitles || queue_.empty()) return;
-    const auto &e = queue_[index_];
+    const auto &e = queue_.current();
     const uint64_t which = opened_;
     ui.toast(tr("Searching OpenSubtitles…"));
     wnk::async::run_then_post<std::pair<std::vector<opensubs::Result>, std::string>>(
@@ -1711,13 +2243,23 @@ void PlayerScreen::apply_effects(Ui &ui) {
 
 void PlayerScreen::reopen_for_effects(Ui &ui) {
     if (!playback_ || playback_->apply_audio_effects(settings_.effects())) return;
+    reopen(ui, tr("Applying the audio effects…"));
+}
+
+void PlayerScreen::reopen(Ui &ui, const std::string &notice) {
+    if (!playback_) return;
     start_at_ms_ = playback_->time_ms();
     reopen_ = Reopen{playback_->audio_track(), playback_->subtitle_track(), settings_.audio_delay_ms,
                      settings_.subtitle_delay_ms};
-    ui.toast(tr("Applying the audio effects…"));
+    ui.toast(notice);
     stop_current();
     start(ui);
     if (!playback_) reopen_.reset();
+}
+
+void PlayerScreen::change_subtitle_encoding(const std::string &name) {
+    if (s_.update_settings) s_.update_settings([name](AppSettings &a) { a.subtitle_encoding = name; });
+    encoding_wait_s_ = 0.8f;
 }
 
 void PlayerScreen::apply_speed() {
@@ -1729,22 +2271,49 @@ void PlayerScreen::apply_speed() {
 }
 
 void PlayerScreen::go_to(Ui &ui, int delta) {
-    const long target = static_cast<long>(index_) + delta;
+    const long target = static_cast<long>(queue_.index()) + delta;
     if (target < 0 || target >= static_cast<long>(queue_.size())) {
         ui.toast(delta > 0 ? tr("This is the last file in the folder.") : tr("This is the first file in the folder."));
+        return;
+    }
+    play_at(ui, static_cast<size_t>(target));
+    show_controls(ui, false);
+}
+
+void PlayerScreen::play_at(Ui &ui, size_t index) {
+    if (index >= queue_.size()) return;
+    if (background_ && queue_.at(index).kind != platform::FileKind::Audio) {
+        ui.toast(tr("The music stopped: next in the queue is a video."));
+        close(ui);
         return;
     }
     stop_current();
     reopen_.reset();
     effects_wait_s_ = 0;  // the next file opens with the effects as they are
+    encoding_wait_s_ = 0;
     // Another file: its own resume point, not the one this file had yet to reach (the launch
     // parameter "at", a resume point, when it failed or was skipped before its first frame).
     start_at_ms_ = -1;
     resume_note_ = false;
-    index_ = static_cast<size_t>(target);
+    queue_.go_to(index);
     software_ = false;
     start(ui);
-    show_controls(ui, false);
+}
+
+void PlayerScreen::shuffle_queue() { queue_.set_shuffle(true, std::random_device{}()); }
+
+void PlayerScreen::queue_changed() {
+    prev_btn_->set_enabled(has_previous());
+    next_btn_->set_enabled(has_next());
+    if (queue_.empty()) return;
+    const std::string &path = queue_.current().path;
+    const std::string folder = path.substr(0, path.rfind('/'));
+    // The list's name when another app gave one (set_group), else the folder's.
+    std::string sub = group_.empty() ? folder.substr(folder.rfind('/') + 1) : group_;
+    if (queue_.size() > 1)
+        sub = tr("{folder} · {index} of {count}",
+                 {{"folder", sub}, {"index", std::to_string(queue_.index() + 1)}, {"count", std::to_string(queue_.size())}});
+    subtitle_->set_text(sub);
 }
 
 void PlayerScreen::on_descendant_focused(Ui &ui, View *child, View *focused) {
@@ -1767,6 +2336,17 @@ void PlayerScreen::toggle_pause(Ui &ui) {
     show_controls(ui, false);
 }
 
+void PlayerScreen::pause_for_background() {
+    // Opening too: libVLC holds the pause until the file is open. A stream that cannot pause
+    // (live) is stopped by libVLC instead.
+    if (!playback_) return;
+    const PlayState st = playback_->state();
+    if (st != PlayState::Playing && st != PlayState::Opening) return;
+    WNK_LOGI(kCat, "paused: the app went to the background");
+    playback_->set_pause(true);
+    play_->set_paused(true);
+}
+
 void PlayerScreen::skip(Ui &ui, int64_t delta_ms) {
     if (!playback_ || !playback_->seekable()) {
         ui.toast(tr("This stream cannot be skipped."));
@@ -1777,11 +2357,22 @@ void PlayerScreen::skip(Ui &ui, int64_t delta_ms) {
     if (!controls_) show_controls(ui, false);
 }
 
+// Where toasts show (toast_place.hpp), with the panel open or not: left of it rather than over its rows.
+void PlayerScreen::set_toast_span(Ui &ui, bool panel) {
+    const float w = ui.canvas().w;
+    const auto span = toast_span_for(s_.toast_place, w, panel ? w - PlayerPanel::kWidth - ui::metric::screen_y : 0);
+    ui.set_toast_span(span.left, span.right);
+}
+
 void PlayerScreen::open_panel(Ui &ui, int tab) {
     panel_opener_ = ui.focused();
     overlay_->set_visible(false);
     bar_preview_ = false;
     panel_->set_visible(true);
+    // The subtitles move into the picture left of the panel, rather than under it.
+    subs_->set_translation({-(PlayerPanel::kWidth + ui::metric::screen_y) / 2, 0});
+    // Toasts too: in the picture left of the panel, not over its rows.
+    set_toast_span(ui, true);
     panel_->show_tab(ui, tab, true);
     controls_ = true;
     catcher_->set_enabled(false);  // the focus is in the panel now
@@ -1791,6 +2382,8 @@ void PlayerScreen::open_panel(Ui &ui, int tab) {
 void PlayerScreen::close_panel(Ui &ui) {
     store_player_look();
     panel_->set_visible(false);
+    subs_->set_translation({0, 0});
+    set_toast_span(ui, false);
     overlay_->set_visible(true);
     show_controls(ui, false);
     ui.focus(panel_opener_ && panel_opener_ != catcher_ ? panel_opener_ : static_cast<View *>(play_));
@@ -1798,6 +2391,32 @@ void PlayerScreen::close_panel(Ui &ui) {
 }
 
 void PlayerScreen::refresh_bar() { apply_speed(); }
+
+void PlayerScreen::place_second_subtitle() {
+    // On the other side from the first: near the top, or at the bottom when the first is at the top;
+    // clear of the controls while they show.
+    const bool bar = overlay_->visible() && overlay_alpha_ > 0.5f;
+    const float margin = look_.position == SubtitleLook::Top ? std::max(look_.margin / 1080.0f, bar ? 0.28f : 0.0f)
+                                                             : (bar ? 0.70f : 0.80f);
+    Rect video = frame();
+    const auto size = playback_->video_size();
+    if (size.first > 0 && size.second > 0) {  // on the picture
+        const float scale = std::min(video.w / size.first, video.h / size.second);
+        const float w = size.first * scale, h = size.second * scale;
+        video = {video.x + (video.w - w) / 2, video.y + (video.h - h) / 2, w, h};
+        subs2_->set_video_rect(video);
+    }
+    // Beside the panel: in the part of the picture left of it, the lines wrapped to that width.
+    if (panel_->visible()) {
+        const float right = frame().x + frame().w - PlayerPanel::kWidth - ui::metric::screen_y;
+        subs2_->set_video_rect({video.x, video.y, std::max(1.0f, right - video.x), video.h});
+    } else if (size.first <= 0 || size.second <= 0) {
+        subs2_->set_video_rect(video);
+    }
+    // The view takes at most half the height as its margin: the rest as a move up.
+    subs2_->set_bottom_margin(std::min(margin, 0.5f));
+    subs2_->set_translation({0, -std::max(0.0f, margin - 0.5f) * video.h});
+}
 
 void PlayerScreen::update_subtitles(float dt) {
     // Clear of the controls while they show (not for the side panel): above the bar at the bottom
@@ -1837,14 +2456,17 @@ void PlayerScreen::update_subtitles(float dt) {
     if (header.empty()) return;
     subs_ass_done_ = true;
     const std::string font = s_.ctx->launch().app_dir + "/fonts/Inter-SemiBold.ttf";
-    const auto fonts = playback_->subtitle_fonts();
+    auto fonts = playback_->subtitle_fonts();
+    const size_t attached = fonts.size();
+    for (auto &f : fallback_fonts(s_.ctx->launch().app_dir + "/fonts")) fonts.push_back(std::move(f));
     const bool styled = subs_->set_ass_track(header, fonts, font, size.first > 0 ? size.first : 1920,
                                              size.second > 0 ? size.second : 1080);
     WNK_LOGI(kCat, "subtitles: track %d, ASS %s, %zu attached font(s)", track, styled ? "styled by libass" : "as plain text",
-             fonts.size());
+             attached);
 }
 
 void PlayerScreen::show_controls(Ui &ui, bool focus_play) {
+    if (background_) return;  // out of the screens: nothing to focus
     idle_s_ = 0;
     overlay_target_ = 1;
     if (!controls_) {
@@ -1855,7 +2477,7 @@ void PlayerScreen::show_controls(Ui &ui, bool focus_play) {
 }
 
 void PlayerScreen::hide_controls(Ui &ui, const char *why) {
-    if (!controls_ || panel_->visible()) return;
+    if (background_ || !controls_ || panel_->visible()) return;
     controls_ = false;
     overlay_target_ = 0;
     // The catcher sits in the top-left corner: without a snap the ring would fly there as it fades.
@@ -1877,7 +2499,7 @@ void PlayerScreen::close(Ui &ui) {
         remember_position();
         auto held = std::make_shared<std::shared_ptr<Playback>>(std::move(playback_));
         for (View *v : {static_cast<View *>(video_), static_cast<View *>(art_), static_cast<View *>(subs_),
-                        static_cast<View *>(spinner_), static_cast<View *>(clock_view_), overlay_,
+                        static_cast<View *>(spinner_), static_cast<View *>(clock_view_), teletext_box_, overlay_,
                         static_cast<View *>(panel_)})
             v->set_visible(false);
         set_background(render::kBlack);
@@ -1890,6 +2512,11 @@ void PlayerScreen::close(Ui &ui) {
         return;
     }
     stop_current();
+    if (background_) {  // not on the navigator: the app lets the screen go
+        WNK_LOGI(kCat, "music: stopped in the background");
+        if (s_.background_closed) s_.background_closed(ui);
+        return;
+    }
     nav_.pop(ui);
 }
 
@@ -1910,7 +2537,7 @@ void PlayerScreen::ended(Ui &ui) {
     }
     if (settings_.repeat == 2 && queue_.size() > 1) {
         stop_current();
-        index_ = 0;
+        queue_.go_to(0);
         start(ui);
         return;
     }
@@ -1938,12 +2565,44 @@ bool PlayerScreen::on_back(Ui &ui) {
         hide_controls(ui, "Back");
         return true;
     }
+    if (can_play_in_background()) {
+        to_background(ui);
+        return true;
+    }
     close(ui);
     return true;
 }
 
+bool PlayerScreen::can_play_in_background() const {
+    if (on_leave_ || closing_ || !playback_ || queue_.empty() || !s_.player_to_background) return false;
+    if (queue_.current().kind != platform::FileKind::Audio) return false;
+    const PlayState st = playback_->state();
+    return st == PlayState::Playing || st == PlayState::Paused || st == PlayState::Opening;
+}
+
+void PlayerScreen::to_background(Ui &ui) {
+    store_player_look();
+    static bool told = false;  // once per session
+    if (!told) {
+        told = true;
+        ui.toast(tr("The music keeps playing. It is in the menu on the left; Stop ends it."), 5000);
+    }
+    WNK_LOGI(kCat, "music: playing in the background");
+    background_ = true;
+    s_.player_to_background(ui);  // takes this screen out (on_hide runs)
+}
+
+std::string PlayerScreen::now_playing_detail() const {
+    if (paused()) return tr("Paused");
+    if (queue_.empty()) return {};
+    const std::string &path = queue_.current().path;
+    const std::string folder = path.substr(0, path.rfind('/'));
+    return folder.substr(folder.rfind('/') + 1);
+}
+
 bool PlayerScreen::on_action(Ui &ui, const input::ActionEvent &e) {
     using input::Action;
+    if (teletext_ > 0 && !controls_ && !panel_->visible() && teletext_key(ui, e)) return true;
     switch (e.action) {
         case Action::Back:
             // In a disc menu, the first Back brings the controls (the panel, leaving).
@@ -2031,9 +2690,16 @@ void PlayerScreen::update(Ui &ui, float dt) {
     playback_->tick();
     video_->poll();
     if (playback_->video_plane()) update_subtitles(dt);
+    if (!second_.empty()) place_second_subtitle();
     if (effects_wait_s_ > 0 && (effects_wait_s_ -= dt) <= 0) {
         effects_wait_s_ = 0;
         reopen_for_effects(ui);
+        if (!playback_) return;
+    }
+    if (encoding_wait_s_ > 0 && (encoding_wait_s_ -= dt) <= 0) {
+        encoding_wait_s_ = 0;
+        effects_wait_s_ = 0;  // the reopened file takes the effects as they are
+        reopen(ui, tr("Reading the subtitles again…"));
         if (!playback_) return;
     }
 
@@ -2078,7 +2744,7 @@ void PlayerScreen::update(Ui &ui, float dt) {
     if (!applied_ && (state == PlayState::Playing || state == PlayState::Paused)) apply_session();
     // Disc menus: checked a few times a second; entering one hides the controls so the remote's
     // arrows reach its buttons.
-    if ((menu_check_s_ += dt) >= 0.25f) {
+    if (!background_ && (menu_check_s_ += dt) >= 0.25f) {
         menu_check_s_ = 0;
         bool menu = playback_->in_menu();
         if (menu && !in_menu_ && !menu_skipped_ && s_.settings != nullptr && !s_.settings->disc_menus) {
@@ -2124,7 +2790,7 @@ void PlayerScreen::update(Ui &ui, float dt) {
         resume_note_ = false;
         start_at_ms_ = -1;
     }
-    if (pending_panel_ >= 0 && applied_ && shown) {
+    if (pending_panel_ >= 0 && applied_ && shown && !background_) {
         open_panel(ui, pending_panel_);
         pending_panel_ = -1;
     }
@@ -2140,6 +2806,13 @@ void PlayerScreen::update(Ui &ui, float dt) {
             close(ui);
             return;
         }
+    }
+    if (background_) {  // the rest is the screen's
+        if ((history_s_ += dt) >= 10 && state == PlayState::Playing) {
+            history_s_ = 0;
+            remember_position();
+        }
+        return;
     }
 
     // What the focused round button does (icons alone leave people guessing).

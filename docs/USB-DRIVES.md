@@ -55,7 +55,7 @@ on: its jail is made at its first start. Start Pylon, then check again.
 ## Automatic: Settings → Share USB drives with root
 
 On a rooted TV with Homebrew Channel, Pylon can run the script below by itself. Turn on
-**Settings → ROOT → Share USB drives with root** (off by default). While it is on, Pylon looks for
+**Settings → Root → Share USB drives with root** (off by default). While it is on, Pylon looks for
 partitions the TV mounted but did not share every couple of seconds. For each new one it asks Homebrew
 Channel's root service (`luna://org.webosbrew.hbchannel.service/exec`) once to run the copy that
 comes in the package, from Pylon's own folder and with Pylon's own jail as the argument:
@@ -65,7 +65,7 @@ comes in the package, from Pylon's own folder and with Pylon's own jail as the a
 ```
 
 Installed through Homebrew Channel, the folder is under `/media/cryptofs/apps/` instead. While
-Pylon stands in for the TV's Media Player (Settings → ROOT → Open Pylon instead of the TV's Media
+Pylon stands in for the TV's Media Player (Settings → Root → Open Pylon instead of the TV's Media
 Player), both the folder and the jail are Media Player's: `/usr/palm/applications/com.webos.app.mediadiscovery` and
 `/var/palm/jail/com.webos.app.mediadiscovery`.
 

@@ -60,15 +60,12 @@ std::string duration_text(int64_t ms) { return ms > 0 ? clock_text(ms) : std::st
 PlaylistsPage::PlaylistsPage(Services &services) : s_(services) {
     name = "page.playlists";
     auto &col = add<Column>(24);
-    auto &header = col.add<Row>(12);
-    header.set_height(Dim::fixed(52));
-    crumbs_ = &header.add<Row>(10);
-    crumbs_->set_align(Align::Start, Align::Center);
-    header.add<View>().set_width(Dim::fill());
-    count_ = &header.add<Label>("");
-    count_->set_font_size(20);
-    count_->set_muted(true);
-    count_->set_align(Align::End, Align::Center);
+    // The folder's name as the page's title (with the way there before it), then its count and the
+    // view controls on a row of their own.
+    const ui::PageHeader page_header = ui::add_page_header(col);
+    crumbs_ = page_header.crumbs;
+    count_ = page_header.count;
+    auto &header = *page_header.tools;
     view_ctl_ = &header.add<ui::ViewControls>("playlists", [this](Ui &u, bool list, SortMode sort) {
         view_touched_ = true;
         store_view_prefs(s_, "playlists", list, sort);
@@ -80,11 +77,12 @@ PlaylistsPage::PlaylistsPage(Services &services) : s_(services) {
     auto &body = col.add<View>();
     body.set_height(Dim::fill());
     items_ = &body.add<ui::ItemsView>("playlists");
+    main_items_ = items_;
     items_->has_menu = [this](size_t i) { return has_menu(i); };
     items_->on_menu = [this](Ui &u, size_t i) { item_menu(u, i); };
     items_->on_activate = [this](Ui &ui, size_t i) { activate(ui, i); };
     message_ = &body.add<Label>("");
-    message_->set_font_size(24);
+    message_->set_font_size(30);
     message_->set_muted(true);
     message_->set_max_lines(3);
     message_->set_text_align(Align::Center);
@@ -92,7 +90,7 @@ PlaylistsPage::PlaylistsPage(Services &services) : s_(services) {
     message_->set_visible(false);
 
     hint_ = &col.add<Label>("");
-    hint_->set_font_size(18);
+    hint_->set_font_size(24);
     hint_->set_muted(true);
 }
 
@@ -105,15 +103,10 @@ void PlaylistsPage::apply_view_prefs(Ui &ui) {
 void PlaylistsPage::set_header(const std::string &crumb2, const std::string &crumb3, const std::string &count) {
     crumbs_->clear_children();
     auto crumb = [this](const std::string &text, bool last) {
-        auto &c = crumbs_->add<Chip>(text, last ? col::crumb : col::surface, 21, last);
-        c.set_color(last ? col::text : col::text_soft);
-        c.set_align(Align::Start, Align::Center);
+        ui::add_crumb(*crumbs_, text, last);
     };
     auto chevron = [this] {
-        auto &c = crumbs_->add<ImageView>(ui::icon("chevron-right"));
-        c.set_size(22, 22);
-        c.set_fit(ImageFit::Contain);
-        c.set_align(Align::Start, Align::Center);
+        ui::add_crumb_chevron(*crumbs_);
     };
     crumb(tr("Playlists"), crumb2.empty());
     if (!crumb2.empty()) {
@@ -252,7 +245,7 @@ void PlaylistsPage::show_list(Ui &ui, Playlist list, const std::string &error) {
         return;
     }
     if (list.is_stream) {  // an HLS address: it plays
-        s_.play_queue({to_file_entry({list_name_, list_location_, NetEntry::Kind::Media, {}})}, 0);
+        s_.play_queue({to_file_entry({list_name_, list_location_, NetEntry::Kind::Media, {}})}, 0, false);
         show_root(ui, true);
         return;
     }
@@ -352,7 +345,7 @@ void PlaylistsPage::activate(Ui &ui, size_t i) {
                                                                                          : platform::FileKind::Video;
                 queue.push_back(std::move(e));
             }
-            s_.play_queue(std::move(queue), i);
+            s_.play_queue(std::move(queue), i, false);
             return;
         }
     }

@@ -80,11 +80,33 @@ TEST("bookmarks") {
     CHECK(back[0].bookmarks_ms == h[0].bookmarks_ms);
 }
 
+TEST("set_watched") {
+    std::vector<HistoryEntry> h;
+    history_record(&h, entry("/a", 90'000, 600'000));
+    history_record(&h, entry("/b", 60'000, 600'000));
+    history_add_bookmark(&h, "/a", "a", 5'000);
+    history_set_watched(&h, "/a", "a", true, 100);
+    REQUIRE(h.size() == 2);
+    CHECK_EQ(h[0].path, std::string("/a"));
+    CHECK(h[0].watched);
+    CHECK_EQ(h[0].position_ms, int64_t{0});
+    CHECK_EQ(h[0].bookmarks_ms.size(), size_t{1});
+    CHECK_EQ(history_resume_ms(h, "/a"), int64_t{0});
+    history_set_watched(&h, "/new", "new", true, 100);  // never played
+    CHECK(h[0].watched);
+    CHECK_EQ(h[0].name, std::string("new"));
+    history_set_watched(&h, "/a", "a", false, 200);
+    CHECK_EQ(h[1].path, std::string("/a"));  // in its place
+    CHECK(!h[1].watched);
+    history_set_watched(&h, "/none", "none", false, 200);  // nothing to unmark
+    CHECK_EQ(h.size(), size_t{3});
+}
+
 TEST("cap_and_json") {
     std::vector<HistoryEntry> h;
-    for (int i = 0; i < 250; ++i) history_record(&h, entry("/f" + std::to_string(i), 60'000, 600'000));
+    for (int i = 0; i < 1050; ++i) history_record(&h, entry("/f" + std::to_string(i), 60'000, 600'000));
     CHECK_EQ(h.size(), kHistoryMax);
-    CHECK_EQ(h.front().path, std::string("/f249"));
+    CHECK_EQ(h.front().path, std::string("/f1049"));
     const auto back = history_from_json(history_json(h));
     REQUIRE(back.size() == h.size());
     CHECK_EQ(back[3].path, h[3].path);

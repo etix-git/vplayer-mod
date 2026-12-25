@@ -27,7 +27,8 @@ struct Palette {
 };
 
 // The text, the same in every theme.
-inline constexpr uint32_t kText = 0xF5F5F7, kTextSoft = 0xD4D4D8, kMuted = 0xA1A1AA, kTextDisabled = 0x52525B;
+// Bright on purpose (read from across a room): pure white, and secondary text only a step down.
+inline constexpr uint32_t kText = 0xFFFFFF, kTextSoft = 0xECECF2, kMuted = 0xD4D4DE, kTextDisabled = 0x6A6A78;
 // The accent the SVG icons are drawn in (their two shades).
 inline constexpr uint32_t kIconAccent = 0xFF8A00, kIconAccentDim = 0xE86A00;
 

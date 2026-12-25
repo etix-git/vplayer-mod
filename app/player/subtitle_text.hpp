@@ -12,8 +12,9 @@
 //   'wvtt'  WebVTT as ISO boxes (MP4, and Matroska/WebM, which VLC repacks): vttc → payl; vtte is
 //           an empty cue
 //
-// Text that is not valid UTF-8 and has no declared encoding is read as Windows-1252, as VLC's own
-// subtitle decoder does by default. Everything here is pure: no libVLC, testable on the host.
+// Text that is valid UTF-8 is read as UTF-8; other text in its declared encoding, else the viewer's
+// (subtitle_encoding.hpp, passed as `fallback`), else Windows-1252, as VLC's own subtitle decoder does.
+// Everything here is pure: no libVLC, testable on the host.
 #pragma once
 
 #include "clock_look.hpp"
@@ -38,7 +39,7 @@ wnk::media::SubtitleKind subtitle_kind(uint32_t vlc_fourcc);
 // by libass with subtitle_ass_header() (the viewer's look); the plain text is the fallback.
 std::shared_ptr<const wnk::media::SubtitleCue> text_subtitle_cue(uint32_t vlc_fourcc, const uint8_t *data, size_t size,
                                                                  const char *encoding, int track, int64_t start_us,
-                                                                 int64_t length_us);
+                                                                 int64_t length_us, const std::string &fallback = {});
 
 // The script header text subtitles without one of their own are drawn with (all but styled ASS):
 // one "Default" style from the viewer's look. `room`: what the player's controls take at that edge
@@ -61,7 +62,8 @@ std::string plain_ass_event(const std::string &utf8_text, int read_order);
 std::shared_ptr<const wnk::media::SubtitleCue> with_ass_event(std::shared_ptr<const wnk::media::SubtitleCue> cue);
 
 // Helpers, exposed for tests.
-std::string subtitle_utf8(const std::string &text, const char *encoding);  // valid UTF-8 out
+// Valid UTF-8 out; `fallback`: the encoding for text that is not UTF-8 and declares none.
+std::string subtitle_utf8(const std::string &text, const char *encoding, const std::string &fallback = {});
 std::string subrip_plain_text(const std::string &text);                    // tags and {\...} removed
 
 }  // namespace vplayer

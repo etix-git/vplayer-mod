@@ -1,0 +1,32 @@
+demux: asf: after a seek, wait for a video keyframe as long on a network stream as on a file
+
+On a stream that cannot seek fast (SMB, NFS, DLNA, FTP, SFTP) VLC waited only 5 s of frames,
+counted in payloads (a frame is often several), so 2-3 s of HD video: less than the 8-10 s
+between WMV keyframes. The video then went on from a frame whose reference was never
+decoded: blocks until the next keyframe.
+
+diff --git a/modules/demux/asf/asf.c b/modules/demux/asf/asf.c
+--- a/modules/demux/asf/asf.c
++++ b/modules/demux/asf/asf.c
+@@ -333,15 +333,17 @@
+         asf_track_t *tk = p_sys->track[p_sys->i_seek_track];
+         if ( tk->info.p_esp && tk->info.p_esp->i_average_time_per_frame )
+         {
+-            /* 1 min if fastseek, otherwise 5 sec */
+-            /* That's a guess for bandwidth */
+-            uint64_t i_maxwaittime = ( p_sys->b_canfastseek ) ? 600000000 : 50000000;
++            /* 1 min, also when the stream cannot seek fast (a network share, a DLNA server): WMV
++             * keyframes are often 8-10 s apart, and after 5 s (VLC's guess for bandwidth there) the
++             * video went on from a frame that is not a keyframe, its reference missing: a picture
++             * broken into blocks until the next keyframe. A minute of WMV is a few MB. */
++            uint64_t i_maxwaittime = 600000000;
+             i_maxwaittime /= tk->info.p_esp->i_average_time_per_frame;
+             p_sys->i_wait_keyframe = __MIN( i_maxwaittime, UINT_MAX );
+         }
+         else
+         {
+-            p_sys->i_wait_keyframe = ( p_sys->b_canfastseek ) ? 25 * 30 : 25 * 5;
++            p_sys->i_wait_keyframe = 25 * 60;
+         }
+     }
+     else

@@ -6,6 +6,7 @@
 #if VPLAYER_HAVE_LIBVLC
 #include <vlc/vlc.h>
 #include <vlc_common.h>
+#include <vlc_stream.h>
 #include <vlc_variables.h>
 
 #include <cstring>
@@ -82,6 +83,66 @@ bool set_player_address(libvlc_media_player_t *mp, const char *name, void *value
     if (var_Type(obj, name) == 0 && var_Create(obj, name, VLC_VAR_ADDRESS) != VLC_SUCCESS) return false;
     return var_SetAddress(obj, name, value) == VLC_SUCCESS;
 }
+bool set_player_bool(libvlc_media_player_t *mp, const char *name, bool value) {
+    if (mp == nullptr) return false;
+    vlc_object_t *obj = reinterpret_cast<vlc_object_t *>(mp);
+    if (var_Type(obj, name) == 0 && var_Create(obj, name, VLC_VAR_BOOL) != VLC_SUCCESS) return false;
+    return var_SetBool(obj, name, value) == VLC_SUCCESS;
+}
+bool read_with_vlc(libvlc_instance_t *vlc, const std::string &mrl, size_t max_bytes, std::string *out) {
+    if (vlc == nullptr || out == nullptr) return false;
+    // libVLC's instance starts with its libvlc_int_t, a VLC object (lib/libvlc_internal.h).
+    auto *libvlc = *reinterpret_cast<vlc_object_t **>(vlc);
+    stream_t *s = vlc_stream_NewURL(libvlc, mrl.c_str());
+    if (s == nullptr) return false;
+    out->clear();
+    char buf[64 * 1024];
+    bool ok = true;
+    for (;;) {
+        const ssize_t n = vlc_stream_Read(s, buf, sizeof buf);
+        if (n <= 0) break;
+        if (out->size() + static_cast<size_t>(n) > max_bytes) {
+            ok = false;
+            break;
+        }
+        out->append(buf, static_cast<size_t>(n));
+    }
+    vlc_stream_Delete(s);
+    return ok;
+}
+bool player_has_teletext(libvlc_media_player_t *mp) {
+    libvlc_media_t *m = mp != nullptr ? libvlc_media_player_get_media(mp) : nullptr;
+    if (m == nullptr) return false;
+    libvlc_media_track_t **tracks = nullptr;
+    const unsigned n = libvlc_media_tracks_get(m, &tracks);
+    bool found = false;
+    for (unsigned i = 0; i < n && !found; ++i)
+        found = tracks[i]->i_type == libvlc_track_text && tracks[i]->i_codec == VLC_FOURCC('t', 'e', 'l', 'x');
+    if (tracks != nullptr) libvlc_media_tracks_release(tracks, n);
+    libvlc_media_release(m);
+    return found;
+}
+bool set_stereo_options(libvlc_media_player_t *mp, const AudioEffects &fx) {
+    if (mp == nullptr) return false;
+    vlc_object_t *obj = reinterpret_cast<vlc_object_t *>(mp);
+    switch (fx.stereo) {
+    case AudioEffects::Mono:
+    case AudioEffects::LeftOnly:
+    case AudioEffects::RightOnly: {
+        // Stereo out (not the 1-channel "downmix"), both sides the mix (-1) or the side kept (0, 1).
+        if (var_Type(obj, "sout-mono-downmix") == 0 && var_Create(obj, "sout-mono-downmix", VLC_VAR_BOOL) != VLC_SUCCESS)
+            return false;
+        var_SetBool(obj, "sout-mono-downmix", false);
+        const int keep = fx.stereo == AudioEffects::Mono ? -1 : fx.stereo == AudioEffects::LeftOnly ? 0 : 1;
+        return set_player_int(mp, "sout-mono-channel", keep);
+    }
+    case AudioEffects::Reversed:  // left in to right out (remap's index 2) and right in to left (0)
+        return set_player_int(mp, "aout-remap-channel-left", 2) && set_player_int(mp, "aout-remap-channel-right", 0);
+    default:
+        return true;
+    }
+}
+
 libvlc_equalizer_t *make_equalizer(const AudioEffects &fx) {
     if (fx.equalizer < 0) return nullptr;
     if (fx.equalizer != AudioEffects::kCustomEqualizer)
@@ -101,6 +162,10 @@ bool set_player_int(libvlc_media_player_t *, const char *, int64_t) { return fal
 int set_vout_int(libvlc_media_player_t *, const char *, int64_t) { return 0; }
 bool set_player_address(libvlc_media_player_t *, const char *, void *) { return false; }
 bool set_player_visualisation(libvlc_media_player_t *, const char *) { return false; }
+bool set_stereo_options(libvlc_media_player_t *, const AudioEffects &) { return false; }
+bool set_player_bool(libvlc_media_player_t *, const char *, bool) { return false; }
+bool player_has_teletext(libvlc_media_player_t *) { return false; }
+bool read_with_vlc(libvlc_instance_t *, const std::string &, size_t, std::string *) { return false; }
 #endif
 
 }  // namespace vplayer

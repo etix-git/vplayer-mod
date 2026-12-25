@@ -8,7 +8,7 @@
 //   resume_ms()       where to start a file again: only past the first 30 s, and not when watched
 //   continue_list()   unfinished files with a resume point, most recent first
 //
-// One entry per path (a local path or a libVLC address), newest first, at most 200. Kept in the
+// One entry per path (a local path or a libVLC address), newest first, at most 1000. Kept in the
 // app's key/value store as JSON; loaded once, saved on a worker. Main thread only.
 #pragma once
 
@@ -35,7 +35,7 @@ struct HistoryEntry {
 };
 
 // ---- pure (tested on the host) ----
-constexpr size_t kHistoryMax = 200;
+constexpr size_t kHistoryMax = 1000;  // also the watched marks in Browse: kept for a while
 constexpr int64_t kResumeMinMs = 30'000;
 // Whether `position` of `length` counts as having watched the file.
 bool is_watched(int64_t position_ms, int64_t length_ms);
@@ -46,6 +46,10 @@ void history_record(std::vector<HistoryEntry> *list, HistoryEntry e);
 // not added again. Returns false then.
 bool history_add_bookmark(std::vector<HistoryEntry> *list, const std::string &path, const std::string &name,
                           int64_t position_ms);
+// Marks `path` watched (first in the list, its resume point dropped) or not watched (in its place,
+// from the start; an entry kept for its bookmarks). `now_s` is the time played for a new mark.
+void history_set_watched(std::vector<HistoryEntry> *list, const std::string &path, const std::string &name,
+                         bool watched, int64_t now_s);
 int64_t history_resume_ms(const std::vector<HistoryEntry> &list, const std::string &path);
 std::vector<HistoryEntry> history_continue(const std::vector<HistoryEntry> &list, size_t max);
 std::string history_json(const std::vector<HistoryEntry> &list);
@@ -65,6 +69,8 @@ class PlayHistory {
     void record(const HistoryEntry &e, wnk::async::WorkerPool &pool);
     void forget(const std::string &path, wnk::async::WorkerPool &pool);
     void restart(const std::string &path, wnk::async::WorkerPool &pool);  // resume point dropped
+    // Browse's "Mark as watched" and "Mark as not watched".
+    void set_watched(const std::string &path, const std::string &name, bool watched, wnk::async::WorkerPool &pool);
     bool add_bookmark(const std::string &path, const std::string &name, int64_t position_ms, wnk::async::WorkerPool &pool);
     std::vector<int64_t> bookmarks(const std::string &path) const;
     int64_t resume_ms(const std::string &path) const { return resume_ ? history_resume_ms(list_, path) : 0; }

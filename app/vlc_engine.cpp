@@ -175,6 +175,8 @@ std::unique_ptr<VlcEngine> VlcEngine::create(const std::string &app_dir, VlcInfo
         mono.c_str(),
         "--freetype-outline-thickness=4",
         "--freetype-rel-fontsize=12",
+        // Each line's direction from its text (VLC's default is left to right), for Arabic and Hebrew.
+        "--freetype-text-direction=2",
         // Software decoding on a 3-core TV CPU: allow FFmpeg's non-bit-exact speedups and skip the
         // H.264/HEVC deblocking filter on non-reference frames (invisible in motion, ~20-30% less work).
         "--avcodec-fast",
@@ -199,7 +201,7 @@ std::unique_ptr<VlcEngine> VlcEngine::create(const std::string &app_dir, VlcInfo
     }
     libvlc_log_set(vlc, on_vlc_log, nullptr);
     libvlc_set_user_agent(vlc, "Pylon", "Pylon/0.1 LibVLC");
-    libvlc_set_app_id(vlc, "com.sostk.vplayer", "0.1.1", "");
+    libvlc_set_app_id(vlc, "com.sostk.vplayer", "0.1.0", "");
 
     if (libvlc_audio_output_t *list = libvlc_audio_output_list_get(vlc)) {
         for (auto *o = list; o; o = o->p_next) info.audio_outputs.emplace_back(o->psz_name);

@@ -24,7 +24,9 @@ def unit(mag, row, payload40, kind=0x03):
     b = [0xC0 | 7, 0xE4]  # field/line (first field, line 7); framing code
     addr = (mag & 7) | row << 3
     b += [HAM[addr & 15], HAM[addr >> 4]] + payload40
-    return bytes([kind, 0x2C, b[0]] + [rev(x) for x in b[1:]])
+    # The field/line byte and the framing code as they are (0xE4, as libzvbi and VLC's zvbi read it),
+    # the rest bit-reversed (EN 300 472).
+    return bytes([kind, 0x2C, b[0], b[1]] + [rev(x) for x in b[2:]])
 
 
 def header(mag, page, erase, national):

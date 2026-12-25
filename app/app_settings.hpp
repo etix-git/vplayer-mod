@@ -17,6 +17,8 @@
 //   ui_language     the UI language picked in Settings ("ru"); empty: the TV's (tr.hpp)
 //   theme           the colour theme picked in Settings ("midnight"); empty: the default (ui/palette.hpp).
 //                   Applied at the next start, from its copy in a file (read_theme_cache)
+//   toast_place     where toasts show ("Notification position" in Settings; toast_place.hpp). Applied at
+//                   the next start, from its copy in a file (read_toast_place_cache)
 #pragma once
 
 #include "clock_look.hpp"
@@ -48,9 +50,12 @@ struct AppSettings {
     bool disc_menus = true;     // DVD and Blu-ray images start at their menu (the software path)
     std::string audio_language;     // ISO 639-1 ("en"); empty: the file's default track
     std::string subtitle_language;  // ISO 639-1; "any": the first track; empty: as the file says
+    // Text subtitles that are not UTF-8 and declare no encoding: an iconv name ("Windows-1251");
+    // empty: Automatic, from the subtitle or UI language (subtitle_encoding.hpp)
+    std::string subtitle_encoding;
     std::map<std::string, ViewPrefs> views;  // by screen
-    int bar_opacity = 85;  // the player's control bar background, percent (40..100)
-    int bar_margin = 56;   // its distance from the screen's bottom edge (0..160; the sides: +40)
+    int bar_opacity = 100;  // the control bar's (and the picture viewer's panel's) opacity, 40..100
+    int bar_margin = 0;    // its distance from the screen's bottom edge (0..160; 0: a band across the screen)
     int bar_hide_s = 4;    // it hides after this many idle seconds of playing video (1..10)
     bool skip_buttons = false;  // its −10 s / +10 s buttons beside play
     int slideshow_s = 5;        // the picture viewer's slideshow, seconds per picture (slideshow_intervals())
@@ -60,6 +65,7 @@ struct AppSettings {
     bool replace_tv_player = false;  // scripts/default-player.sh on (default_player.hpp)
     std::string ui_language;  // the UI language picked in Settings ("ru"); empty: the TV's (tr.hpp)
     std::string theme;        // the colour theme's id ("midnight"); empty: the default (ui/palette.hpp)
+    int toast_place = 0;      // ToastPlace (toast_place.hpp): 0 the default, above the player's controls
 };
 
 // The slideshow intervals offered in Settings, in seconds: 2, 5, 10, 20, 30, 60.

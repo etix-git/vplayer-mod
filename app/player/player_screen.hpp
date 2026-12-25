@@ -9,6 +9,7 @@
 //          Subtitles track (or off), delay, load a subtitle file from the folder
 //          Video     aspect ratio, zoom, deinterlace, picture adjustments, video track
 //          Playback  speed, chapters, A-B repeat, repeat, play next automatically, sleep timer
+//          Queue     shuffle, and the files to play: play one now or next, move it, take it out
 //          Info      codecs, sizes, bitrates, frames shown and dropped
 //          Player    the control bar's opacity, distance from the screen's edge and how long it
 //                    stays (1..10 s with nothing pressed), how text subtitles look, the clock in a
@@ -22,8 +23,10 @@
 // first). There is no Back button on screen.
 #pragma once
 
+#include "player/text_subtitles.hpp"
 #include "clock_look.hpp"
 #include "pages.hpp"
+#include "play_queue.hpp"
 #include "player/playback.hpp"
 #include "player/video_view.hpp"
 
@@ -58,6 +61,7 @@ struct PlayerSettings {
     bool compressor = false, spatializer = false;
     int pitch = 0;               // semitones
     int visual = 0;              // visual_effect_names()
+    int stereo = AudioEffects::Stereo;
     AudioEffects effects() const {
         AudioEffects fx;
         fx.equalizer = equalizer;
@@ -69,6 +73,7 @@ struct PlayerSettings {
         fx.spatializer = spatializer;
         fx.pitch = pitch;
         fx.visual = visual;
+        fx.stereo = stereo;
         return fx;
     }
     AspectMode aspect = AspectMode::Fit;
@@ -108,23 +113,67 @@ class PlayerScreen : public wnk::ui::Screen {
     uint64_t opened() const { return opened_; }  // another value: another file (or the same reopened)
     PlayerSettings &settings() { return settings_; }
     VideoView &video() { return *video_; }
-    const wnk::platform::FileEntry &current() const { return queue_[index_]; }
+    const wnk::platform::FileEntry &current() const { return queue_.current(); }
     void toggle_pause(wnk::ui::Ui &ui);
+    // Home or another app in front: paused (not resumed on return; OK or Play goes on).
+    void pause_for_background();
     void skip(wnk::ui::Ui &ui, int64_t delta_ms);
-    void go_to(wnk::ui::Ui &ui, int delta);  // next (+1) / previous (-1) file
-    bool has_next() const { return index_ + 1 < queue_.size(); }
-    bool has_previous() const { return index_ > 0; }
+    void go_to(wnk::ui::Ui &ui, int delta);  // next (+1) / previous (-1) file in the queue
+    bool has_next() const { return queue_.has_next(); }
+    bool has_previous() const { return queue_.has_previous(); }
+    // The queue (the panel's Queue tab changes it): after a change, queue_changed() updates the bar.
+    PlayQueue &queue() { return queue_; }
+    void queue_changed();
+    void play_at(wnk::ui::Ui &ui, size_t index);  // the queue's file at `index`, now
+    void shuffle_queue();  // before it starts: its file first, the rest in a random order
+
+    // ---- music in the background ----
+    // Music from Pylon's own screens keeps playing when Back leaves the player: the screen hands
+    // itself to the app (Services::player_to_background), which keeps it out of the screens, calls
+    // update() every frame, shows it in the rail and pushes it again to open it. A video next in the
+    // queue stops it there (it needs the screen); so do Stop and the end of the queue
+    // (Services::background_closed).
+    bool can_play_in_background() const;
+    bool in_background() const { return background_; }
+    bool paused() const { return playback_ && playback_->state() == PlayState::Paused; }
+    // The rail's line under the title: the folder (album), or "Paused".
+    std::string now_playing_detail() const;
     void open_panel(wnk::ui::Ui &ui, int tab);
     void close_panel(wnk::ui::Ui &ui);
+    void set_toast_span(wnk::ui::Ui &ui, bool panel);
     // The picture's aspect mode, zoom and crop (settings()) to the view and the engine.
     void apply_picture();
     void apply_speed();
     // The audio effects changed: applied live where the engine can, else the file reopens here.
     void apply_effects(wnk::ui::Ui &ui);
     void reopen_for_effects(wnk::ui::Ui &ui);
+    // The subtitle text encoding (Settings) changed: kept, and the file reopens here with it once the
+    // viewer stops stepping through the choices.
+    void change_subtitle_encoding(const std::string &name);
+    // Settings → Subtitle text encoding ("" Automatic).
+    std::string subtitle_encoding() const { return s_.settings != nullptr ? s_.settings->subtitle_encoding : std::string(); }
     void find_sidecars(const std::string &path);
     // "Load a subtitle file": the subtitle files in the playing file's folder (a share's too).
-    void offer_subtitle_files(wnk::ui::Ui &ui);
+    // A subtitle file from the video's folder: as a track of VLC's, or (second) the second subtitle.
+    void offer_subtitle_files(wnk::ui::Ui &ui, bool second = false);
+    // "Audio from another file": the audio files in the video's folder (a share's too). The one picked
+    // plays as one more audio track, with VLC's audio output: the TV decoder's path reopens the file on
+    // the software path for it. It stays for this file (a reopen adds it again).
+    void offer_audio_files(wnk::ui::Ui &ui);
+    const std::string &added_audio() const { return added_audio_name_; }
+    // Teletext pages (Subtitles tab), drawn by VLC over the picture: the controls hide and the remote
+    // turns the pages. Up/Down (and P+/P-) a page, Left/Right ten, OK a menu (a page number, the
+    // page's coloured links, its index, close), the colour keys the links, Back closes. The TV
+    // decoder's path reopens on the software path first.
+    void open_teletext(wnk::ui::Ui &ui);
+    void close_teletext();
+    bool teletext_open() const { return teletext_ > 0; }
+    // The second subtitle (text_subtitles.hpp): a text file the screen draws itself, on the side
+    // away from the first; it stays for this file (a reopen keeps it).
+    void load_second_subtitle(wnk::ui::Ui &ui, const std::string &path, const std::string &name);
+    void clear_second_subtitle();
+    void place_second_subtitle();  // every frame while it shows
+    const std::string &second_subtitle() const { return second_name_; }
     // "Download subtitles": OpenSubtitles with the viewer's account (Settings), the language chosen.
     void download_subtitles(wnk::ui::Ui &ui);
     void search_subtitles(wnk::ui::Ui &ui, const std::string &language);
@@ -171,7 +220,7 @@ class PlayerScreen : public wnk::ui::Screen {
     // The bar's, the subtitles' and the clock's look back to the defaults (the same tab), applied and
     // stored at once.
     void reset_player_look(wnk::ui::Ui &ui);
-    // Opens the panel on `tab` (0 audio … 4 info, 5 player) once the file plays: launch parameter "panel".
+    // Opens the panel on `tab` (0 audio … 4 queue, 5 info, 6 player) once the file plays: launch parameter "panel".
     void open_panel_when_playing(int tab) { pending_panel_ = tab; }
     // Starts the first file at `ms` once it plays (launch parameter "at"; later: resume points).
     void start_at(int64_t ms) { start_at_ms_ = ms; }
@@ -188,7 +237,9 @@ class PlayerScreen : public wnk::ui::Screen {
     void on_descendant_focused(wnk::ui::Ui &ui, View *child, View *focused) override;
 
  private:
-    void start(wnk::ui::Ui &ui);           // opens queue_[index_]
+    // The same file again from where it is, with its tracks and delays; `notice` as a toast.
+    void reopen(wnk::ui::Ui &ui, const std::string &notice);
+    void start(wnk::ui::Ui &ui);           // opens queue_.current()
     void stop_current();                   // releases the playback on a worker
     void apply_session();                  // settings that carry over, once the file plays
     void show_controls(wnk::ui::Ui &ui, bool focus_play);
@@ -198,14 +249,14 @@ class PlayerScreen : public wnk::ui::Screen {
     void store_player_look();  // the bar's, the subtitles' and the clock's look into the settings, if changed
     void apply_clock_look();
     void ended(wnk::ui::Ui &ui);
+    void to_background(wnk::ui::Ui &ui);
     void remember_position();              // resume point and history, from the current playback
     void update_subtitles(float dt);             // hardware path: styled ASS, the picture's rectangle
 
     Services &s_;
     wnk::ui::Navigator &nav_;
     Opener open_;
-    std::vector<wnk::platform::FileEntry> queue_;
-    size_t index_;
+    PlayQueue queue_;
     std::string group_;  // set_group()
     std::vector<std::pair<std::string, std::string>> given_subtitles_;  // add_subtitle_for()
     std::unique_ptr<Playback> playback_;
@@ -217,6 +268,20 @@ class PlayerScreen : public wnk::ui::Screen {
     // Hardware path: subtitles drawn by the app over the TV's picture (the software path has VLC
     // blend them into its frames).
     wnk::media::SubtitleView *subs_ = nullptr;
+    wnk::media::SubtitleView *subs2_ = nullptr;  // the second subtitle
+    std::vector<TextCue> second_;
+    std::vector<std::shared_ptr<const wnk::media::SubtitleCue>> second_cues_;  // second_'s, for subs2_
+    std::string second_name_, second_for_;  // the file's name; the video it is for
+    std::string added_audio_, added_audio_name_, added_audio_for_;  // offer_audio_files: path, name, video
+    int teletext_ = 0;          // the teletext page shown (0: none)
+    int teletext_pending_ = 0;  // a page to show once this file (reopened) plays
+    void teletext_go(wnk::ui::Ui &ui, int page);  // a page (wraps within 100-899) or a link key
+    void teletext_menu(wnk::ui::Ui &ui);
+    bool teletext_key(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e);  // while pages show
+    // The files of one kind (Subtitle or Audio) in the playing file's folder, as (name, path), to
+    // `show` (on a share: listed on a worker; dropped when another file opens meanwhile).
+    using FilesShow = std::function<void(wnk::ui::Ui &, std::vector<std::pair<std::string, std::string>>)>;
+    void files_beside(wnk::ui::Ui &ui, wnk::platform::FileKind kind, FilesShow show);
     int subs_track_ = -2;          // the track styled ASS was looked at for
     bool subs_ass_done_ = false;   // its header was found and given to libass (or it has none)
     float subs_retry_s_ = 0;
@@ -226,7 +291,8 @@ class PlayerScreen : public wnk::ui::Screen {
     View *overlay_ = nullptr;
     View *bar_ = nullptr;         // the floating control bar
     View *titles_box_ = nullptr;  // the title line's background
-    int bar_opacity_ = 85, bar_margin_ = 56;
+    View *top_row_ = nullptr;     // the title and the format chip
+    int bar_opacity_ = 100, bar_margin_ = 0;
     int bar_hide_s_ = 4;          // idle seconds before the bar hides (set_bar_hide_s)
     bool skip_buttons_ = false;   // the −10 s / +10 s buttons show (set_skip_buttons)
     View *back10_btn_ = nullptr, *fwd10_btn_ = nullptr;
@@ -235,6 +301,8 @@ class PlayerScreen : public wnk::ui::Screen {
     bool look_dirty_ = false;     // changed since stored
     bool bar_preview_ = false;    // the bar shows behind the open panel (set_bar_preview)
     ClockView *clock_view_ = nullptr;
+    wnk::ui::View *teletext_box_ = nullptr;  // the teletext page number, top left, while pages show
+    wnk::ui::Label *teletext_label_ = nullptr;
     ClockLook clock_;
     bool clock_dirty_ = false;    // changed since stored
     PlayerPanel *panel_ = nullptr;
@@ -254,6 +322,7 @@ class PlayerScreen : public wnk::ui::Screen {
     float clock_s_ = 0;
     float speed_settle_s_ = 0;
     float effects_wait_s_ = 0;  // > 0: audio effects to reopen with once it runs out
+    float encoding_wait_s_ = 0;  // > 0: a subtitle encoding to reopen with once it runs out
     float history_s_ = 0;       // since the position was last remembered
     bool ended_ = false;        // this file played to its end
     bool resume_note_ = false;  // start_at_ms_ is a resume point: say so when it applies  // after a speed change, before checking what the engine plays
@@ -264,6 +333,7 @@ class PlayerScreen : public wnk::ui::Screen {
     bool menu_skipped_ = false;  // disc menus off (Settings): the main film was started once
     bool closing_ = false;
     bool applied_ = false;     // apply_session ran for this file
+    bool background_ = false;  // kept by the app while the viewer browses (music)
     // The same file opened again (new audio effects): what the viewer had chosen, restored once the
     // tracks exist.
     struct Reopen {

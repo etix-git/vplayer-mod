@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// VPlayer's look (the approved mockups: claude.ai/artifact/G2ZZQ1qBnYBgtGmEU6NAQ6) as a kit Theme
-// plus the handful of components the screens are built from. Everything is in the kit's logical
+// VPlayer's look (the 10-foot redesign: a side navigation rail, bright bold text, opaque surfaces, focus
+// as a solid white fill) as a kit Theme plus the handful of components the screens are built from. Everything is in the kit's logical
 // 1920x1080 units.
 #pragma once
 
@@ -30,24 +30,24 @@ using wnk::render::Color;
 // The colour theme's (ui/palette.hpp), set once by set_palette before the UI is built: views take
 // them when they are made. The defaults are the default theme's.
 namespace col {
-inline Color background = Color::hex(0x0A0A0CFF);
-inline Color surface = Color::hex(0x16161AFF);      // cards, tab bar, icon buttons
-inline Color raised = Color::hex(0x202026FF);
-inline Color raised_focused = Color::hex(0x2E2E35FF);  // a focused list row
-inline Color text = Color::hex(0xF5F5F7FF);
-inline Color text_soft = Color::hex(0xD4D4D8FF);    // inactive tabs
-inline Color muted = Color::hex(0xA1A1AAFF);        // 8:1 on background
-inline Color text_disabled = Color::hex(0x52525BFF);
+inline Color background = Color::hex(0x0B0B0FFF);
+inline Color surface = Color::hex(0x17171FFF);      // cards, the navigation rail, icon buttons
+inline Color raised = Color::hex(0x22222CFF);
+inline Color raised_focused = Color::hex(0x2B2B37FF);  // the current section in the rail
+inline Color text = Color::hex(0xFFFFFFFF);
+inline Color text_soft = Color::hex(0xECECF2FF);    // idle navigation items
+inline Color muted = Color::hex(0xD4D4DEFF);        // secondary lines, 13:1 on background
+inline Color text_disabled = Color::hex(0x6A6A78FF);
 inline Color accent = Color::hex(0xFF8A00FF);
 inline Color on_accent = Color::hex(0x121212FF);
-inline Color chip = Color::hex(0x0A0A0CC0);         // badges over thumbnails
-inline Color scrim = Color::hex(0x050507B8);        // behind dialogs
-inline Color crumb = Color::hex(0x2A2A31FF);        // the current breadcrumb segment
+inline Color chip = Color::hex(0x0B0B0FFF);         // badges over thumbnails
+inline Color scrim = Color::hex(0x050507FF);        // behind dialogs
+inline Color crumb = Color::hex(0x2B2B37FF);        // the current breadcrumb segment
 inline Color accent_tint = Color::hex(0x3A2410FF);  // a warm tint of the accent (folders, lists)
-inline Color over_thumb = Color::hex(0x101014D0);   // the options button over a thumbnail
-inline Color panel = Color::hex(0x121216D9);        // the player's control bar and titles
-inline Color sheet = Color::hex(0x121216EB);       // the player's panel (tabs and settings)
-inline Color panel_mark = Color::hex(0x121216E6);   // a chapter mark on the seek bar
+inline Color over_thumb = Color::hex(0x0B0B0FFF);   // the options button over a thumbnail
+inline Color panel = Color::hex(0x121216FF);        // the player's control band and titles (opaque)
+inline Color sheet = Color::hex(0x17171FFF);        // the player's panel (tabs and settings, opaque)
+inline Color panel_mark = Color::hex(0x121216FF);   // a chapter mark on the seek bar
 }  // namespace col
 
 // Sets the colours above from the theme with that id (the default for an unknown one). Before the UI
@@ -58,10 +58,12 @@ const Palette &palette();
 
 namespace metric {
 inline constexpr float screen_x = 96, screen_y = 56;  // TV-safe margins
-inline constexpr float top_bar_h = 64;
-inline constexpr float tile_w = 316, tile_h = 262, tile_thumb_h = 186, tile_gap = 28;
-inline constexpr float list_row_h = 96;                       // a row of the list view
-inline constexpr float list_w = 5 * tile_w + 4 * tile_gap;    // as wide as the grid's five columns
+inline constexpr float top_bar_h = 72;               // a page's title row
+inline constexpr float rail_w = 380;                 // the navigation rail
+inline constexpr float tile_w = 316, tile_h = 306, tile_thumb_h = 186, tile_gap = 28;
+inline constexpr float list_row_h = 104;
+inline constexpr int grid_columns = 4;                       // beside the rail                       // a row of the list view
+inline constexpr float list_w = 1920 - rail_w - 64 - screen_x - 24;  // the content area beside the rail
 }  // namespace metric
 
 wnk::ui::Theme make_theme();
@@ -87,8 +89,7 @@ class Chip : public wnk::ui::Label {
 };
 
 // Pill-shaped tabs in a rounded tray. Moving focus onto a tab selects it (as the kit's Tabs do);
-// OK or a click selects it too. When the labels do not fit the width the tray gets (a long
-// translation), the tabs narrow their padding, then their text, instead of running past its edge.
+// OK or a click selects it too.
 class PillTabs : public wnk::ui::Row {
  public:
     using Handler = std::function<void(wnk::ui::Ui &, int)>;
@@ -97,13 +98,26 @@ class PillTabs : public wnk::ui::Row {
     int selected() const { return selected_; }
     View &tab(int index);
 
- protected:
-    wnk::Size measure_content(wnk::ui::Ui &ui, wnk::Size available) override;
-    void layout_content(wnk::ui::Ui &ui, const wnk::Rect &content) override;
+ private:
+    class Tab;
+    void select(wnk::ui::Ui &ui, int index);
+    std::vector<Tab *> tabs_;
+    int selected_ = 0;
+    Handler on_select_;
+};
+
+// Tabs down the side of a panel (the player's): the selected one has a dark fill and an accent bar on
+// its edge, the focused one is solid white. Moving focus onto a tab selects it; OK does too.
+class SideTabs : public wnk::ui::Column {
+ public:
+    using Handler = std::function<void(wnk::ui::Ui &, int)>;
+    SideTabs(std::vector<std::string> titles, Handler on_select);
+    void set_selected(int index);  // no handler call
+    int selected() const { return selected_; }
+    View &tab(int index);
 
  private:
     class Tab;
-    void fit(wnk::ui::Ui &ui, float width);
     void select(wnk::ui::Ui &ui, int index);
     std::vector<Tab *> tabs_;
     int selected_ = 0;
@@ -138,6 +152,7 @@ struct TileSpec {
     std::string corner;        // bottom right, e.g. "4.2 GB"
     std::string meta;          // list view: the right-hand column ("12 Mar 2026 · 4.2 GB"); tiles ignore it
     float progress = -1;       // how far it was watched, 0..1: a bar along the bottom; < 0 for none
+    bool watched = false;      // played to its end: a "Watched" chip (bottom left; beside the badge in a list)
     // Options for this item (edit, delete): a "⋮" button at the top right, for the pointer; on a
     // MenuGrid, holding OK on the tile opens them too.
     wnk::ui::ClickHandler on_menu;
@@ -184,7 +199,7 @@ class Tile : public wnk::ui::Column {
 };
 
 // The list view's row for the same TileSpec: a small thumbnail, the title and the line under it (the
-// badge before it), `meta` (else `corner`) on the right, the options button. Focus rings it.
+// badge before it), `meta` (else `corner`) on the right, the options button. Focus turns it solid white.
 class ListRow : public wnk::ui::Row {
  public:
     explicit ListRow(const TileSpec &spec);
@@ -198,6 +213,8 @@ class ListRow : public wnk::ui::Row {
     View *icon_layer_ = nullptr, *image_slot_ = nullptr;
     std::string image_url_;
     std::string title_, subtitle_, meta_;
+    wnk::ui::Label *title_label_ = nullptr, *sub_label_ = nullptr, *meta_label_ = nullptr;
+    Chip *badge_ = nullptr;
 };
 
 // The picture of a cell an ItemsView or a rail made (a Tile or a ListRow), changed in place: a new
@@ -239,7 +256,7 @@ class ItemsView : public wnk::ui::View {
     Specs specs_;
 };
 
-// A page header's view buttons: grid or list, and the sort order (hidden where the items have no
+// A page header's view controls: the sort order and a List | Grid switch (hidden where the items have no
 // dates). The remote: Green switches the view, Yellow the sort (handle_key, from the page).
 class ViewControls : public wnk::ui::Row {
  public:
@@ -269,7 +286,7 @@ class ViewControls : public wnk::ui::Row {
     std::vector<std::string> names_;
     bool list_ = false, dates_ = true;
     SortMode sort_ = SortMode::Name;
-    IconButton *view_btn_ = nullptr;
+    IconButton *view_btn_ = nullptr;  // shows the other view: the grid icon in the list, the list icon in the grid
     SortButton *sort_btn_ = nullptr;
 };
 
@@ -287,8 +304,57 @@ class HeroCard : public wnk::ui::View {
     wnk::ui::ClickHandler on_click_;
 };
 
-// The time of day in a corner of a screen (UiClock, Settings → Clock): in the band above its top bar
-// or below its page, in the interface's font and its white or orange. Over the whole screen, never
+// A rounded button with an optional icon ("play": btn-play.svg, and btn-play-dark.svg on the white
+// fill) and a label. Focus is a solid white fill with dark text.
+class PillButton : public wnk::ui::Row {
+ public:
+    PillButton(std::string icon, std::string label, wnk::ui::ClickHandler on_click, float height = 80);
+    std::string accessible_text() const override { return text_; }
+    bool on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) override;
+
+ protected:
+    void on_focus_changed(wnk::ui::Ui &ui, bool focused) override;
+
+ private:
+    std::string icon_, text_;
+    wnk::ui::ClickHandler on_click_;
+    wnk::ui::ImageView *img_ = nullptr;
+    wnk::ui::Label *label_ = nullptr;
+    float radius_;
+};
+
+// A card for one way into media (a drive, network shares, a stream): an icon on an accent tint, a
+// title and a line under it. Focus is a solid white fill with dark text.
+class SourceCard : public wnk::ui::Row {
+ public:
+    SourceCard(std::string icon_url, std::string title, std::string detail, wnk::ui::ClickHandler on_click);
+    void set_texts(const std::string &title, const std::string &detail);
+    std::string accessible_text() const override;
+    bool on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) override;
+
+ protected:
+    void on_focus_changed(wnk::ui::Ui &ui, bool focused) override;
+
+ private:
+    wnk::ui::Label *title_ = nullptr, *detail_ = nullptr;
+    wnk::ui::ClickHandler on_click_;
+};
+
+// A page's header: the title row (the crumbs: the way to here, then where you are as a large title) and
+// under it the tools row (the count on the left; the page adds its controls, which go to the right).
+struct PageHeader {
+    wnk::ui::Row *crumbs = nullptr;
+    wnk::ui::Label *count = nullptr;
+    wnk::ui::Row *tools = nullptr;
+};
+PageHeader add_page_header(wnk::ui::View &parent);
+// A crumb: the last is the page's title, the ones before it smaller; and the chevron between them.
+void add_crumb(wnk::ui::Row &crumbs, const std::string &text, bool last);
+void add_crumb_chevron(wnk::ui::Row &crumbs);
+
+// The time of day in a corner of a screen (UiClock, Settings → Clock): top right on the pages' title
+// row (inside the safe margins), or in the band at another corner, in the interface's font and its
+// white or accent colour. Over the whole screen, never
 // focused; it draws nothing when off. A new minute changes what is drawn, and the idle shell presents
 // that frame.
 class ScreenClock : public wnk::ui::View {

@@ -1,0 +1,64 @@
+diff --git a/modules/text_renderer/freetype/platform_fonts.c b/modules/text_renderer/freetype/platform_fonts.c
+index 92bda68..1932d8b 100644
+--- a/modules/text_renderer/freetype/platform_fonts.c
++++ b/modules/text_renderer/freetype/platform_fonts.c
+@@ -588,12 +588,41 @@ char* Dummy_Select( filter_t *p_filter, const char* psz_font,
+                     bool b_bold, bool b_italic,
+                     int *i_idx, uni_char_t codepoint )
+ {
+-    VLC_UNUSED(p_filter);
+     VLC_UNUSED(b_bold);
+     VLC_UNUSED(b_italic);
+-    VLC_UNUSED(codepoint);
+     VLC_UNUSED(i_idx);
+ 
++    /* A code point the earlier faces lack: the Fallback-*.ttf beside --freetype-font that has it,
++     * else none. */
++    if( codepoint )
++    {
++        static const char *const ppsz_scripts[] =
++            { "Arabic", "Hebrew", "Thai", "Devanagari", "Bengali", "Gurmukhi",
++              "Gujarati", "Oriya", "Tamil", "Telugu", "Kannada", "Malayalam",
++              "Armenian", "Sinhala", "Georgian", "Lao", "Khmer", "Myanmar",
++              "Ethiopic", "Thaana", "Tibetan", "CJK", "Korean" };
++        char *psz_default = var_InheritString( p_filter, "freetype-font" );
++        const char *psz_sep = psz_default ? strrchr( psz_default, '/' ) : NULL;
++        char *psz_found = NULL;
++
++        for( size_t i = 0; psz_sep && !psz_found && i < ARRAY_SIZE(ppsz_scripts); ++i )
++        {
++            char *psz_path;
++            if( asprintf( &psz_path, "%.*s/Fallback-%s.ttf",
++                          (int)( psz_sep - psz_default ), psz_default, ppsz_scripts[i] ) < 0 )
++                break;
++
++            FT_Face p_face = LoadFace( p_filter, psz_path, 0,
++                                       p_filter->p_sys->p_default_style );
++            if( p_face && FT_Get_Char_Index( p_face, codepoint ) )
++                psz_found = psz_path;
++            else
++                free( psz_path );
++        }
++        free( psz_default );
++        return psz_found;
++    }
++
+     char *psz_fontname = strdup( psz_font );
+ 
+     return psz_fontname;
+diff --git a/modules/text_renderer/freetype/text_layout.c b/modules/text_renderer/freetype/text_layout.c
+index a11d0be..5a733bb 100644
+--- a/modules/text_renderer/freetype/text_layout.c
++++ b/modules/text_renderer/freetype/text_layout.c
+@@ -89,6 +89,11 @@
+ # define HAVE_FONT_FALLBACK
+ #endif
+ 
++/* Elsewhere: Dummy_Select offers the fallback fonts beside --freetype-font */
++#if !defined(HAVE_FONT_FALLBACK) && !defined(_WIN32)
++# define HAVE_FONT_FALLBACK
++#endif
++
+ #ifndef HAVE_FONT_FALLBACK
+ # warning YOU ARE MISSING FONTS FALLBACK. TEXT WILL BE INCORRECT
+ #endif

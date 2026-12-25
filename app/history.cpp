@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <ctime>
 
 namespace vplayer {
 
@@ -48,6 +49,23 @@ bool history_add_bookmark(std::vector<HistoryEntry> *list, const std::string &pa
     b.insert(std::upper_bound(b.begin(), b.end(), position_ms), position_ms);
     if (list->size() > kHistoryMax) list->resize(kHistoryMax);
     return true;
+}
+
+void history_set_watched(std::vector<HistoryEntry> *list, const std::string &path, const std::string &name,
+                         bool watched, int64_t now_s) {
+    auto it = std::find_if(list->begin(), list->end(), [&](const HistoryEntry &x) { return x.path == path; });
+    if (watched) {
+        HistoryEntry e = it != list->end() ? *it : HistoryEntry{};
+        e.path = path;
+        if (e.name.empty()) e.name = name;
+        e.watched = true;
+        e.played_at_s = now_s;
+        history_record(list, std::move(e));
+        return;
+    }
+    if (it == list->end()) return;
+    it->watched = false;
+    it->position_ms = 0;
 }
 
 int64_t history_resume_ms(const std::vector<HistoryEntry> &list, const std::string &path) {
@@ -134,6 +152,13 @@ void PlayHistory::forget(const std::string &path, wnk::async::WorkerPool &pool) 
 void PlayHistory::restart(const std::string &path, wnk::async::WorkerPool &pool) {
     for (auto &e : list_)
         if (e.path == path) e.position_ms = 0;
+    ++generation_;
+    save(pool);
+}
+
+void PlayHistory::set_watched(const std::string &path, const std::string &name, bool watched,
+                              wnk::async::WorkerPool &pool) {
+    history_set_watched(&list_, path, name, watched, static_cast<int64_t>(std::time(nullptr)));
     ++generation_;
     save(pool);
 }

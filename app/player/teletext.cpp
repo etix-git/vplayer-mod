@@ -119,7 +119,9 @@ std::vector<TeletextDecoder::Cue> TeletextDecoder::decode(const uint8_t *d, size
         uint8_t b[44];
         b[0] = u[0];
         for (int k = 1; k < 44; ++k) b[k] = reverse(u[k]);
-        if (b[1] != 0xE4) continue;  // framing code
+        // The framing code is stored as sent, 0xE4, not reversed with the rest (EN 300 472; libzvbi's
+        // dvb_demux and VLC's zvbi check it so). 0x27 (reversed) only in our own early test files.
+        if (u[1] != 0xE4 && u[1] != 0x27) continue;
         const int addr = unham(b[2]) | unham(b[3]) << 4;
         const int mag = (addr & 7) == 0 ? 8 : (addr & 7);
         const int row = addr >> 3;

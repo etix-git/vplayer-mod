@@ -262,3 +262,11 @@ TEST("sort_net_entries") {
     sort_net_entries(&dirs, SortMode::Newest);
     CHECK_EQ(order(dirs), std::string("Season 2,Season 1,Extras"));
 }
+
+TEST("list deadline: the viewer's time at a sign-in is not the server's") {
+    ListDeadline d(100);
+    CHECK(!d.passed(60, false));
+    CHECK(!d.passed(500, true));   // typing
+    CHECK(!d.passed(60, false));   // the limit starts again after the answer
+    CHECK(d.passed(40, false));
+}

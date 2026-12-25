@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "player/subtitle_text.hpp"
 
+#include "subtitle_encoding.hpp"
+
 #include "wnk/media/subtitles.hpp"
 #include "wnk/media/webvtt.hpp"
 
@@ -66,21 +68,6 @@ void put_utf8(std::string &out, uint32_t cp) {
         out += static_cast<char>(0x80 | (cp >> 6 & 0x3F));
         out += static_cast<char>(0x80 | (cp & 0x3F));
     }
-}
-
-// Windows-1252 (a superset of ISO-8859-1 for printable text) → UTF-8.
-std::string cp1252_to_utf8(const std::string &s) {
-    static const uint16_t high[32] = {0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
-                                      0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0xFFFD, 0x017D, 0xFFFD,
-                                      0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
-                                      0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0xFFFD, 0x017E, 0x0178};
-    std::string out;
-    out.reserve(s.size() + s.size() / 4);
-    for (const char ch : s) {
-        const auto c = static_cast<uint8_t>(ch);
-        put_utf8(out, c >= 0x80 && c < 0xA0 ? high[c - 0x80] : c);
-    }
-    return out;
 }
 
 std::string utf16_to_utf8(const uint8_t *p, size_t n, bool big_endian) {
@@ -174,14 +161,16 @@ media::SubtitleKind subtitle_kind(uint32_t f) {
     }
 }
 
-std::string subtitle_utf8(const std::string &text, const char *encoding) {
+std::string subtitle_utf8(const std::string &text, const char *encoding, const std::string &fallback) {
     if (encoding != nullptr && (strcasecmp(encoding, "UTF-16") == 0 || strcasecmp(encoding, "UTF-16BE") == 0 ||
                                 strcasecmp(encoding, "UTF-16LE") == 0)) {
         const auto *p = reinterpret_cast<const uint8_t *>(text.data());
         return utf16_to_utf8(p, text.size(), strcasecmp(encoding, "UTF-16LE") != 0);
     }
     if (valid_utf8(text)) return text;
-    return cp1252_to_utf8(text);
+    // A declared single-byte or CJK encoding, else the viewer's (Settings), else Windows-1252.
+    if (encoding != nullptr && *encoding != 0 && strcasecmp(encoding, "UTF-8") != 0) return to_utf8(text, encoding);
+    return to_utf8(text, fallback.empty() ? std::string("Windows-1252") : fallback);
 }
 
 std::string subrip_plain_text(const std::string &text) {
@@ -240,7 +229,10 @@ std::string subtitle_ass_header(const SubtitleLook &look, float room) {
            ",&H000000FF," + ass_colour(look.outline_colour, look.outline_opacity()) + "," +
            ass_colour(look.box_colour, box ? look.box_opacity() : 0) + ",-1,0,0,0,100,100,0,0," + (box ? "4," : "1,") +
            outline_text + "," + std::to_string(pad) + "," + std::to_string(align) + "," + std::to_string(ml) + "," +
-           std::to_string(mr) + "," + std::to_string(mv) + ",1\n\n"
+           std::to_string(mr) + "," + std::to_string(mv) +
+           // Encoding -1 (libass): each line's direction from its own text, so Arabic and Hebrew
+           // punctuation goes to the right end.
+           ",-1\n\n"
            // The standard event format: libass maps Matroska-style packets ("ReadOrder, Layer, Style,
            // ...") onto it, skipping its first three names (Layer, Start, End).
            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
@@ -344,7 +336,7 @@ std::string subrip_ass_event(const std::string &text, bool always, int read_orde
 
 std::shared_ptr<const media::SubtitleCue> text_subtitle_cue(uint32_t f, const uint8_t *data, size_t size,
                                                             const char *encoding, int track, int64_t start_us,
-                                                            int64_t length_us) {
+                                                            int64_t length_us, const std::string &fallback) {
     if (subtitle_kind(f) != media::SubtitleKind::Text || start_us == media::kNoTime) return nullptr;
     auto cue = std::make_shared<media::SubtitleCue>();
     cue->track = track;
@@ -355,13 +347,13 @@ std::shared_ptr<const media::SubtitleCue> text_subtitle_cue(uint32_t f, const ui
     const std::string raw(reinterpret_cast<const char *>(data), size);
 
     if (f == kSubt) {
-        const std::string text = subtitle_utf8(raw, encoding);
+        const std::string text = subtitle_utf8(raw, encoding, fallback);
         cue->text = subrip_plain_text(text);
         // libass draws it with subtitle_ass_header(), its tags and placement ({\an8}) kept. It drops a
         // packet whose ReadOrder it has seen: each cue its own (its start in ms).
         if (!cue->text.empty()) cue->ass_events.push_back(subrip_ass_event(text, true, static_cast<int>(start_us / 1000)));
     } else if (f == kSsa) {
-        const std::string event = subtitle_utf8(raw, encoding);
+        const std::string event = subtitle_utf8(raw, encoding, fallback);
         cue->text = tidy_lines(media::ass_event_text(event));
         if (!event.empty()) cue->ass_events.push_back(event);
     } else if (f == kTx3g) {

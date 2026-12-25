@@ -32,12 +32,12 @@ add_library(vplayer_tr STATIC tr.cpp "${VPLAYER_I18N_CPP}")
 target_include_directories(vplayer_tr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(vplayer_tr PUBLIC wnk_i18n wnk_logging)
 
-add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cpp ui/palette.cpp network.cpp network_page.cpp vlc_dialogs.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp playlist.cpp playlists_page.cpp music.cpp music_page.cpp search.cpp thumbnails.cpp opensubtitles.cpp root_usb.cpp default_player.cpp
-        bounded_cache.cpp images.cpp still_encode.cpp vlc_still.cpp image_loader.cpp image_viewer.cpp
+add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cpp ui/nav_rail.cpp ui/settings_screen.cpp ui/palette.cpp network.cpp network_page.cpp vlc_dialogs.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp playlist.cpp playlists_page.cpp music.cpp music_page.cpp search.cpp thumbnails.cpp opensubtitles.cpp root_usb.cpp subtitle_encoding.cpp play_queue.cpp video_library.cpp videos_page.cpp
+        default_player.cpp bounded_cache.cpp images.cpp still_encode.cpp vlc_still.cpp image_loader.cpp image_viewer.cpp toast_place.cpp
         kit_compat/image_kinds.cpp kit_compat/exif.cpp kit_compat/jpeg_prepare.cpp kit_compat/image_fade.cpp
         player/frame_sink.cpp player/vlc_playback.cpp player/vlc_vars.cpp player/demo_playback.cpp player/video_view.cpp
-        player/player_screen.cpp player/vlc_source.cpp player/hw_playback.cpp player/subtitle_text.cpp
-        player/subtitle_bitmap.cpp player/dovi_detect.cpp player/clock_view.cpp
+        player/player_screen.cpp player/vlc_source.cpp player/hw_playback.cpp player/subtitle_text.cpp player/text_subtitles.cpp
+        player/subtitle_bitmap.cpp player/dovi_detect.cpp player/clock_view.cpp player/fallback_fonts.cpp
         player/ebml.cpp player/mkv_attachments.cpp player/teletext.cpp player/cea608.cpp player/cea708.cpp)
 # ../modules: the wnk_bridge contract (wnk_bridge/wnk_bridge.h) shared with our VLC stream output.
 target_include_directories(vplayer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../modules")
@@ -119,8 +119,8 @@ elseif (WNK_WEBOS)
     message(WARNING "vplayer: no CD/DVD programs (missing ${_dvd_missing}: make contribs); building without them")
 endif ()
 
-# Fonts (Inter, OFL: assets/fonts/OFL.txt) and the SVG icons live in fonts/ and icons/ next to the
-# executable, on the host and in the ipk. scripts/ (usb-mount.sh and default-player.sh, run
+# Fonts (Inter and the Fallback-* ones from Noto, OFL: assets/fonts/OFL.txt) and the SVG icons live in
+# fonts/ and icons/ next to the executable, on the host and in the ipk. scripts/ (usb-mount.sh and default-player.sh, run
 # as root through Homebrew Channel: root_usb.hpp, default_player.hpp) goes into the ipk only, as
 # does dvd/ (above).
 set(VPLAYER_FONT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts")
@@ -134,7 +134,7 @@ add_custom_command(TARGET vplayer POST_BUILD
 
 set(VPLAYER_APPID com.sostk.vplayer)
 set(VPLAYER_TITLE "Pylon")
-set(VPLAYER_VERSION 0.1.5)
+set(VPLAYER_VERSION 0.2.1)
 # Named in the package's licenses/SOURCE.txt: where this build's corresponding source is published
 # (-DVPLAYER_SOURCE_URL=... for another release).
 if (NOT VPLAYER_SOURCE_URL)
@@ -229,6 +229,11 @@ wnk_add_app_test(NAME e2e.vplayer.player_up_hides TARGET vplayer PREFIX APP_VPLA
 wnk_add_app_test(NAME e2e.vplayer.panel_player_tab TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
         KEYS "wait@3000" PASS "panel tab player")
+# The Info tab keeps the focus on its row while its numbers are brought up to date every second (it was
+# rebuilt, the focus flickering): Down from Name to the next row, then two of those seconds.
+wnk_add_app_test(NAME e2e.vplayer.info_keeps_focus TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"info\",\"onClose\":\"back\"}"
+        KEYS "wait@3000,Down,wait@2500" PASS "focus player.info.1" FAIL "focus player.info.1[^~]*focus player.info.1")
 # The subtitles' look on that tab: Down past the bar's four rows and Size to Colour, Right picks the next
 # colour (White → Silver), applied to the playing file at once.
 wnk_add_app_test(NAME e2e.vplayer.subtitle_look TARGET vplayer PREFIX APP_VPLAYER
@@ -328,10 +333,26 @@ if (WNK_HOST)
     set_tests_properties(e2e.vplayer.browse_view_sort.reset PROPERTIES FIXTURES_SETUP vplayer_browse_fresh)
     set_tests_properties(e2e.vplayer.browse_view_sort PROPERTIES FIXTURES_REQUIRED vplayer_browse_fresh)
 endif ()
+# Where toasts show: Settings (the rail's last item), Right into Appearance, Down past Language and
+# Theme to Notification position, Right picks Bottom centre; stored, and copied for the next start.
+wnk_add_app_test(NAME e2e.vplayer.toast_place TARGET vplayer PREFIX APP_VPLAYER
+        KEYS "wait@1000,Left,wait@200,Down,Down,Down,Down,Down,Down,wait@200,Return,wait@900,Right,Down,Down,Right,wait@300"
+        PASS "toast place: default[^~]*toast place: bottom-centre from the next start .copied.")
+# From the default: the place a previous run stored (and its copy) is removed first. The copy goes to
+# the test's own folder too (XDG_CACHE_HOME), not the shared one the other runs start from.
+if (WNK_HOST)
+    set_property(TEST e2e.vplayer.toast_place APPEND PROPERTY
+            ENVIRONMENT "XDG_CACHE_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-data/e2e.vplayer.toast_place/cache")
+    add_test(NAME e2e.vplayer.toast_place.reset
+            COMMAND "${CMAKE_COMMAND}" -E rm -rf "${CMAKE_CURRENT_BINARY_DIR}/test-data/e2e.vplayer.toast_place")
+    set_tests_properties(e2e.vplayer.toast_place.reset PROPERTIES FIXTURES_SETUP vplayer_toast_fresh)
+    set_tests_properties(e2e.vplayer.toast_place PROPERTIES FIXTURES_REQUIRED vplayer_toast_fresh)
+endif ()
 
 # Host unit tests (the kit's tiny harness): pure parts of the player.
 if (NOT WNK_WEBOS)
-    add_executable(test_subtitle_text tests/test_subtitle_text.cpp player/subtitle_text.cpp subtitle_look.cpp clock_look.cpp)
+    add_executable(test_subtitle_text tests/test_subtitle_text.cpp player/subtitle_text.cpp subtitle_encoding.cpp subtitle_look.cpp
+                   clock_look.cpp)
     target_link_libraries(test_subtitle_text PRIVATE vplayer_tr)
     target_include_directories(test_subtitle_text PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_subtitle_text PRIVATE wnk_media wnk_media_ui)
@@ -342,6 +363,11 @@ if (NOT WNK_WEBOS)
     target_include_directories(test_subtitle_bitmap PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_subtitle_bitmap PRIVATE wnk_media)
     add_test(NAME unit.vplayer.subtitle_bitmap COMMAND test_subtitle_bitmap)
+    add_executable(test_fallback_fonts tests/test_fallback_fonts.cpp player/fallback_fonts.cpp)
+    target_include_directories(test_fallback_fonts PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
+    target_link_libraries(test_fallback_fonts PRIVATE wnk_media)
+    target_compile_definitions(test_fallback_fonts PRIVATE VPLAYER_TEST_FONT_DIR="${VPLAYER_FONT_DIR}")
+    add_test(NAME unit.vplayer.fallback_fonts COMMAND test_fallback_fonts)
     add_executable(test_dovi_detect tests/test_dovi_detect.cpp player/dovi_detect.cpp player/ebml.cpp)
     target_link_libraries(test_dovi_detect PRIVATE vplayer_tr)
     target_include_directories(test_dovi_detect PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
@@ -370,6 +396,18 @@ if (NOT WNK_WEBOS)
     target_include_directories(test_playlist SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_playlist PRIVATE wnk_media)
     add_test(NAME unit.vplayer.playlist COMMAND test_playlist)
+    add_executable(test_video_library tests/test_video_library.cpp video_library.cpp library.cpp)
+    target_link_libraries(test_video_library PRIVATE vplayer_tr)
+    target_include_directories(test_video_library PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
+    target_link_libraries(test_video_library PRIVATE wnk_platform wnk_media)
+    add_test(NAME unit.vplayer.video_library COMMAND test_video_library)
+    add_executable(test_text_subtitles tests/test_text_subtitles.cpp player/text_subtitles.cpp)
+    target_include_directories(test_text_subtitles PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
+    add_test(NAME unit.vplayer.text_subtitles COMMAND test_text_subtitles)
+    add_executable(test_play_queue tests/test_play_queue.cpp play_queue.cpp)
+    target_include_directories(test_play_queue PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
+    target_link_libraries(test_play_queue PRIVATE wnk_platform)
+    add_test(NAME unit.vplayer.play_queue COMMAND test_play_queue)
     add_executable(test_music tests/test_music.cpp music.cpp)
     target_link_libraries(test_music PRIVATE vplayer_tr)
     target_include_directories(test_music PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
@@ -394,7 +432,7 @@ if (NOT WNK_WEBOS)
     target_include_directories(test_search SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_search PRIVATE wnk_app wnk_media)
     add_test(NAME unit.vplayer.search COMMAND test_search)
-    add_executable(test_settings tests/test_settings.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp)
+    add_executable(test_settings tests/test_settings.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp toast_place.cpp)
     target_link_libraries(test_settings PRIVATE vplayer_tr)
     target_include_directories(test_settings PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_settings SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")

@@ -68,6 +68,6 @@ make -j"$JOBS" -k || make
 make -j"$JOBS" .smb2
 # Not VLC's: Pylon's disc tools (app/dvd/, scripts/usb-mount.sh) read CDs and DVDs through FUSE, as
 # the TV's kernel has no iso9660 or udf. libudfread and libcdio are linked in statically, libfuse
-# only to link against (the TV has its own), fuseiso is a program; recipes in libvlc/patches/vlc/0013.
+# only to link against (the TV has its own), fuseiso is a program; recipes in libvlc/patches/vlc/0020.
 make -j"$JOBS" .udfread .cdio .fuse .fuseiso
 echo "=== contribs done: $CONTRIB_PREFIX ==="

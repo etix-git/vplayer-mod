@@ -26,7 +26,6 @@ namespace {
 
 constexpr const char *kCat = "vplayer";
 constexpr float kInfoSeconds = 4;
-constexpr Color kButton = Color::hex(0xFFFFFF14);  // the player bar's round buttons
 
 bool is_press(const input::ActionEvent &e) { return e.phase == input::Phase::Press; }
 
@@ -81,7 +80,7 @@ ImageViewerScreen::ImageViewerScreen(Services &services, std::shared_ptr<ImageLo
     auto &titles = overlay.add<Column>(2);
     info_ = &titles;
     titles.set_align(Align::Start, Align::Start);
-    titles.set_background(col::panel, 20);
+    titles.set_background(Color{col::panel.r, col::panel.g, col::panel.b, 1.0f}, 20);
     titles.set_padding(Insets::xy(24, 10));
     title_ = &titles.add<Label>("");
     title_->set_font_size(30);
@@ -92,26 +91,33 @@ ImageViewerScreen::ImageViewerScreen(Services &services, std::shared_ptr<ImageLo
     detail_->set_color(col::text_soft);
     detail_->set_max_lines(1);
 
-    // The panel, at the bottom as the player's bar (player_screen.cpp): hidden until Down.
+    // The panel, as the player's bar (PlayerScreen::apply_bar_look): opaque; at the screen's bottom edge
+    // (Distance from the edge 0, the default) a band across the whole screen, further up a rounded bar
+    // 40 further in from the sides. Hidden until Down.
+    const float m = static_cast<float>(std::clamp(s_.settings != nullptr ? s_.settings->bar_margin : 0, 0, 160));
+    const bool band = m <= 0;
+    const float side = band ? 0 : m + 40;
     auto &bottom = add<View>();
-    bottom.set_padding(Insets{metric::screen_x, metric::screen_y, metric::screen_x, 56});
+    bottom.set_padding(Insets{side, metric::screen_y, side, m});
     auto &bar = bottom.add<Row>(20);
     bar_ = &bar;
-    bar.set_align(Align::Center, Align::End);
-    bar.set_padding(Insets{40, 24, 40, 24});
-    // The bar's look from the settings: its opacity is the whole panel's, so its own background is opaque.
-    const Color c{col::panel.r, col::panel.g, col::panel.b, 1.0f};
-    bar.set_background(c, 32);
-    bar.set_opacity(std::clamp(s_.settings != nullptr ? s_.settings->bar_opacity : 85, 40, 100) / 100.0f);
+    bar.set_align(Align::Stretch, Align::End);
+    bar.set_justify(Align::Center);
+    bar.set_padding(band ? Insets{metric::screen_x, 36, metric::screen_x, 48} : Insets{40, 24, 40, 24});
+    bar.set_background(Color{col::panel.r, col::panel.g, col::panel.b, 1.0f}, band ? 0 : 32);
+    // The bar's opacity, as the player's: the whole panel's and the name box's (their backgrounds opaque).
+    const float alpha = static_cast<float>(std::clamp(s_.settings != nullptr ? s_.settings->bar_opacity : 100, 40, 100)) / 100.0f;
+    bar.set_opacity(alpha);
+    titles.set_opacity(alpha);
     auto round = [&bar](const char *icon, const std::string &label, ClickHandler h) {
-        auto &b = bar.add<ui::IconButton>(ui::icon(icon), label, std::move(h), 64);
-        b.set_background(kButton, 32);
+        auto &b = bar.add<ui::IconButton>(ui::icon(icon), label, std::move(h), 88);
+        b.set_background(col::raised, 44);
         b.set_align(Align::Start, Align::Center);
         return &b;
     };
     prev_btn_ = round("prev", tr("Previous picture"), [this](Ui &u) { step(u, -1); });
-    play_btn_ = &bar.add<ui::IconButton>(ui::icon("play-dark"), tr("Play"), [this](Ui &u) { toggle_slideshow(u); }, 92);
-    play_btn_->set_background(render::kWhite, 46);
+    play_btn_ = &bar.add<ui::IconButton>(ui::icon("play-dark"), tr("Play"), [this](Ui &u) { toggle_slideshow(u); }, 120);
+    play_btn_->set_background(render::kWhite, 60);
     play_btn_->set_align(Align::Start, Align::Center);
     play_btn_->name = "viewer.play";
     next_btn_ = round("next", tr("Next picture"), [this](Ui &u) { step(u, +1); });

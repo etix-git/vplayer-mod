@@ -21,14 +21,15 @@ uint8_t odd(uint8_t c) {
     return static_cast<uint8_t>(bits % 2 ? c : c | 0x80);
 }
 
-// One EBU data unit (as in the PES: every byte after the field/line byte reversed).
+// One EBU data unit (as in the PES: the field/line byte and the framing code 0xE4 as they are,
+// every byte after them reversed).
 Bytes unit(int mag, int row, const Bytes &payload40) {
     Bytes b = {0xC0, 0xE4};
     const int addr = (mag & 7) | row << 3;
     b.push_back(kHam[addr & 15]);
     b.push_back(kHam[addr >> 4]);
     b.insert(b.end(), payload40.begin(), payload40.end());
-    for (size_t k = 1; k < b.size(); ++k) b[k] = TeletextDecoder::reverse(b[k]);
+    for (size_t k = 2; k < b.size(); ++k) b[k] = TeletextDecoder::reverse(b[k]);
     Bytes out = {0x03, 0x2C};
     out.insert(out.end(), b.begin(), b.end());
     return out;

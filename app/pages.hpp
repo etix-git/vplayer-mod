@@ -18,11 +18,12 @@
 #include <chrono>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace vplayer {
 
-enum class Tab : int { Video = 0, Music, Browse, Network, Playlists, Count };
+enum class Tab : int { Video = 0, Videos, Music, Browse, Network, Playlists, Count };
 
 // Where a play came from: the app's own screens, or another app's launch ({"play": ...}), after which
 // leaving the player quits Pylon (webOS returns to the app that launched it).
@@ -35,6 +36,8 @@ struct Services {
     wnk::storage::KeyValueStore *store = nullptr;
     PlayHistory *history = nullptr;  // resume points, "Continue watching" (main thread)
     const AppSettings *settings = nullptr;
+    // Where toasts show in this run (toast_place.hpp): the place picked in Settings, from the next start.
+    int toast_place = 0;
     // Changes the settings and stores them (main thread). The change may be kept and run again once
     // the stored settings are read: it must capture by value.
     std::function<void(const std::function<void(AppSettings &)> &)> update_settings;
@@ -46,6 +49,7 @@ struct Services {
     vplayer::opensubs::Account subtitles_account;
     std::shared_ptr<vplayer::opensubs::Client> subtitles;
     std::string subtitles_dir;
+    std::string tags_file;  // the music tags' cache (music.hpp: TagCache); empty: none kept
     std::function<void(const vplayer::opensubs::Account &)> set_subtitles_account;
     class Thumbnails *thumbnails = nullptr;  // video thumbnails, once libVLC runs (thumbnails.hpp)
     libvlc_instance_t *vlc = nullptr;        // once libVLC runs
@@ -54,11 +58,18 @@ struct Services {
     std::function<void(const std::string &folder)> browse_to;  // Browse tab, at that folder
     std::function<void(const wnk::platform::FileEntry &)> play;
     // Opens the player on queue[index], with the queue for previous/next (network folders: the
-    // entries' paths are libVLC addresses).
-    std::function<void(std::vector<wnk::platform::FileEntry> queue, size_t index)> play_queue;
+    // entries' paths are libVLC addresses); `shuffle`: queue[index] first, the rest in a random order
+    // (the Queue tab turns it off again).
+    std::function<void(std::vector<wnk::platform::FileEntry> queue, size_t index, bool shuffle)> play_queue;
     // Opens the picture viewer on queue[index] (image_viewer.hpp); left/right step through the queue.
     std::function<void(std::vector<wnk::platform::FileEntry> queue, size_t index)> view_images;
     std::function<void()> open_stream;  // the Network tab's "Open a network stream" dialog
+    // Music in the background (PlayerScreen): the player hands itself over, and says when it stopped.
+    std::function<void(wnk::ui::Ui &)> player_to_background;
+    std::function<void(wnk::ui::Ui &)> background_closed;
+    // Music plays in the background: files can join its queue, next or at the end.
+    std::function<bool()> has_queue;
+    std::function<void(wnk::ui::Ui &, const wnk::platform::FileEntry &, bool next)> enqueue;
 };
 
 // A screen's remembered view (AppSettings::views), and keeping a change.
@@ -77,15 +88,35 @@ inline void store_view_prefs(Services &s, const std::string &key, bool list, Sor
 // each with the TV's mount line, once per change of the set. Main thread.
 void log_unshared(const std::vector<wnk::platform::RemovableVolume> &unshared);
 
+// A file's tile (a video's thumbnail when `thumbs` has one), for Browse, Home and Videos.
+ui::TileSpec entry_tile(const wnk::platform::FileEntry &e, class Thumbnails *thumbs = nullptr);
+// What the history says of a video on its tile: the Watched chip, or how far it got.
+void mark_played(ui::TileSpec *t, const HistoryEntry *h);
+// `path`'s history entry, or null.
+const HistoryEntry *history_of(const PlayHistory *history, const std::string &path);
+
 class Page : public wnk::ui::View {
  public:
     // The tab became visible.
     virtual void on_shown(wnk::ui::Ui &) {}
     // The settings were read (after the pages were made): the remembered list view and sort.
     virtual void apply_view_prefs(wnk::ui::Ui &) {}
+    // Focus into the page: its items where it has some (not the header's controls above them), else
+    // its first focusable.
+    void focus_main(wnk::ui::Ui &ui) {
+        if (main_items_ != nullptr && main_items_->count() > 0 && main_items_->visible() &&
+            main_items_->focus_index(ui, std::min(main_items_->focused_index(), main_items_->count() - 1)))
+            return;
+        ui.focus_within(this);
+    }
+
+ protected:
+    ui::ItemsView *main_items_ = nullptr;  // set by pages with a header above their items
 };
 
-// Video tab: the USB drive (or how to add media) as a hero card, shortcuts, and the newest videos.
+// Home: the last thing watched as a large feature (Resume, Start over), when there is one; the ways
+// into media (the drive, network shares, a stream); the newest videos; and the rest of what can be
+// continued.
 class HomePage : public Page {
  public:
     explicit HomePage(Services &services);
@@ -94,9 +125,11 @@ class HomePage : public Page {
  private:
     void refresh_volumes(wnk::ui::Ui &ui, bool force);
     void show_recent(wnk::ui::Ui &ui, std::vector<wnk::platform::FileEntry> files);
-    void show_rail(wnk::ui::Ui &ui);  // the selected list: continue watching, or recently added
-    std::string rail_thumbnail(size_t i);  // the thumbnail of the rail's item i, if there is one yet
-    std::string no_drive_text() const;  // the rail's note when no drive can be read
+    void show_continue(wnk::ui::Ui &ui);  // the feature and the "Also in progress" row
+    void show_recent_rail();
+    void show_resume_picture(const ui::TileSpec &t);  // the feature's picture
+    void play_continue(size_t index, bool from_start);
+    std::string no_drive_text() const;  // the row's note when no drive can be read
 
     Services &s_;
     wnk::async::Lifetime lifetime_;
@@ -105,17 +138,25 @@ class HomePage : public Page {
     std::vector<wnk::platform::FileEntry> recent_;
     std::vector<HistoryEntry> continue_;
     uint64_t history_gen_ = ~uint64_t{0};
-    int rail_mode_ = 1;           // 0 continue watching, 1 recently added
-    bool continue_shown_ = false;  // switched to "Continue watching" once it had entries
     bool recent_loaded_ = false;
     uint64_t thumbs_gen_ = 0;
     float poll_ = 0;
     bool first_ = true;
-    ui::PillTabs *rail_tabs_ = nullptr;
-    ui::HeroCard *hero_ = nullptr;
+    // The feature: what to continue, or the drive.
+    wnk::ui::Row *resume_ = nullptr;
+    wnk::ui::View *resume_pic_ = nullptr;
+    wnk::ui::ImageView *resume_img_ = nullptr, *resume_icon_ = nullptr;
+    wnk::ui::Label *resume_title_ = nullptr, *resume_detail_ = nullptr;
+    wnk::ui::View *resume_bar_ = nullptr, *resume_rest_ = nullptr;
+    wnk::ui::View *feature_ = nullptr;
+    bool resume_offered_ = false;  // Resume took the focus once
+    bool thumbs_seen_ = false;     // the rows were rebuilt once the thumbnailer was there
+    ui::SourceCard *usb_ = nullptr;
     wnk::ui::Label *recent_source_ = nullptr;
     wnk::ui::Label *recent_empty_ = nullptr;
     wnk::ui::CollectionView *rail_ = nullptr;
+    wnk::ui::View *more_title_ = nullptr, *more_box_ = nullptr;
+    wnk::ui::CollectionView *more_ = nullptr;
 };
 
 // Browse tab: drives, then folders and files in a grid. Back goes up a folder.
@@ -140,6 +181,12 @@ class BrowsePage : public Page {
     void set_crumbs(const std::string &folder);
     const wnk::platform::RemovableVolume *volume_of(const std::string &path) const;
     void activate(wnk::ui::Ui &ui, size_t index);
+    // Holding OK (or the tile's ⋮): a folder's "Play all" and "Shuffle", a file's "Play" and
+    // "Shuffle this folder" (and a music file's "Play next" and "Add to the queue" while music plays
+    // in the background, a video's "Mark as watched" or "Mark as not watched").
+    bool has_menu(size_t index) const;
+    void item_menu(wnk::ui::Ui &ui, size_t index);
+    void play_files(wnk::ui::Ui &ui, std::vector<wnk::platform::FileEntry> files, size_t index, bool shuffle);
 
     Services &s_;
     wnk::async::Lifetime lifetime_;
@@ -152,6 +199,9 @@ class BrowsePage : public Page {
     bool started_ = false;
     bool want_focus_ = false;  // move focus into the grid when the listing arrives (browse_to)
     uint64_t thumbs_gen_ = 0;
+    bool thumbs_seen_ = false;  // the items were rebuilt once the thumbnailer was there
+    std::unordered_map<std::string, HistoryEntry> played_;  // the history's entries for this folder's files
+    uint64_t played_gen_ = ~uint64_t{0};
     SortMode sorted_ = SortMode::Name;  // the order entries_ is in
     bool view_touched_ = false;         // the viewer changed the view here (the stored one no longer applies)
     wnk::ui::Row *crumbs_ = nullptr;

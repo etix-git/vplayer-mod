@@ -1,0 +1,27 @@
+avcodec: video: a late WMV decoder skips only frames nothing refers to, never whole blocks
+
+More than 11 late frames dropped the next blocks whatever they held, references included,
+so the picture broke into blocks until the next keyframe. The software decoder starts every
+seek about 1.5 s late, so on the TV each seek in a WMV gave seconds of blocks. Limited to the
+WMV family (WMV1/2/3, VC-1); other codecs keep VLC's handling.
+
+diff --git a/modules/codec/avcodec/video.c b/modules/codec/avcodec/video.c
+--- a/modules/codec/avcodec/video.c
++++ b/modules/codec/avcodec/video.c
+@@ -920,7 +920,15 @@
+         return false;
+ 
+     *b_need_output_picture = false;
+-    if( p_sys->i_late_frames < 12 )
++    /* WMV: still decode the frames others refer to, skip only the rest and show nothing until
++     * caught up. A dropped block broke the picture until the next keyframe, often 10 s away, after
++     * the few late frames that follow every seek. Too late for good: check_block_being_late. Other
++     * codecs as before (a stream too heavy to decode its references in time still moves). */
++    const bool keep_references = p_context->codec_id == AV_CODEC_ID_WMV1 ||
++                                 p_context->codec_id == AV_CODEC_ID_WMV2 ||
++                                 p_context->codec_id == AV_CODEC_ID_WMV3 ||
++                                 p_context->codec_id == AV_CODEC_ID_VC1;
++    if( p_sys->i_late_frames < 12 || keep_references )
+     {
+         p_context->skip_frame =
+                 (p_sys->i_skip_frame <= AVDISCARD_NONREF) ?

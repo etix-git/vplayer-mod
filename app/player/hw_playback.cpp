@@ -75,7 +75,14 @@ class HwPlayback final : public Playback {
             WNK_LOGI(kCat, "%s -> %s%s%s", media::play_state_name(from), media::play_state_name(to),
                      snap.error.empty() ? "" : ": ", snap.error.c_str());
             if (to == media::PlayState::Ready) apply_area();
-            if (to == media::PlayState::Playing) played_ = true;
+            if (to == media::PlayState::Playing) {
+                played_ = true;
+                if (pause_when_playing_) {  // asked while it was opening (Home): now it can pause
+                    pause_when_playing_ = false;
+                    WNK_LOGI(kCat, "paused once playing");
+                    controller_->pause();
+                }
+            }
         });
         controller_->set_video_area({0, 0, 1920, 1080});
         controller_->open(path);
@@ -110,6 +117,11 @@ class HwPlayback final : public Playback {
     void set_pause(bool pause) override {
         if (!controller_) return;
         paused_ = pause;
+        const media::PlayState s = controller_->state();
+        // The controller pauses only what plays (or seeks); one still opening would start playing
+        // anyway (autoplay): the pause waits for it.
+        pause_when_playing_ = pause && s != media::PlayState::Playing && s != media::PlayState::Seeking &&
+                              s != media::PlayState::Paused;
         if (pause) {
             controller_->pause();
         } else {
@@ -181,6 +193,7 @@ class HwPlayback final : public Playback {
     void set_audio_track(int id) override {
         if (controller_) controller_->set_audio_track(id);
     }
+    bool has_teletext() const override { return controller_ && source_->has_teletext(); }
     std::vector<TrackOption> subtitle_tracks() const override {
         std::vector<TrackOption> out;
         if (!controller_) return out;
@@ -405,6 +418,7 @@ class HwPlayback final : public Playback {
     }
     bool paused_ = false;
     bool played_ = false;  // set on the main thread by the state callback
+    bool pause_when_playing_ = false;  // a pause asked for before it played (main thread)
 };
 
 }  // namespace

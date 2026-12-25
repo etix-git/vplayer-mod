@@ -442,7 +442,7 @@ bool list_network_folder(libvlc_instance_t *vlc_, const std::string &mrl, std::v
         *error = tr("libVLC cannot open this address");
         return false;
     }
-    // Network access, and dialogs (sign-in) allowed; 30 s at most, cancellable.
+    // Network access, and dialogs (sign-in) allowed; cancellable.
     // Every file: VLC's list without its subtitle and picture types (an empty value would mean its
     // default), and subtitle files listed rather than attached to the videos they match.
     if (show_all) {
@@ -451,7 +451,10 @@ bool list_network_folder(libvlc_instance_t *vlc_, const std::string &mrl, std::v
     }
     const auto flags = static_cast<libvlc_media_parse_flag_t>(libvlc_media_parse_network |
                                                               (interact ? libvlc_media_do_interact : 0));
-    libvlc_media_parse_with_options(m, flags, 30000);
+    // No limit from libVLC (0): its clock would run while the viewer types a password.
+    libvlc_media_parse_with_options(m, flags, 0);
+    ListDeadline deadline(30000);
+    auto checked = std::chrono::steady_clock::now();
     libvlc_media_parsed_status_t st = static_cast<libvlc_media_parsed_status_t>(0);
     for (;;) {
         st = libvlc_media_get_parsed_status(m);
@@ -463,6 +466,14 @@ bool list_network_folder(libvlc_instance_t *vlc_, const std::string &mrl, std::v
             return false;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        const auto now = std::chrono::steady_clock::now();
+        const auto step = std::chrono::duration_cast<std::chrono::milliseconds>(now - checked).count();
+        checked = now;
+        if (deadline.passed(static_cast<int>(step), questions_open > 0)) {
+            libvlc_media_parse_stop(m);
+            st = libvlc_media_parsed_status_timeout;
+            break;
+        }
     }
     libvlc_media_list_t *subs = libvlc_media_subitems(m);
     const int n = subs ? libvlc_media_list_count(subs) : 0;

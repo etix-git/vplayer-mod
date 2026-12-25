@@ -17,5 +17,5 @@ Licence texts: the GPL 3 in licenses/LICENSE, the GPL 2 and the LGPL 2.1 in vlc-
 
 Where to get the source: licenses/SOURCE.txt. Pylon's own program is in app/dvd/ there; the
 libraries' and fuseiso's source tarballs are in third_party/vlc-3.0.24/contrib/tarballs/, built by
-the recipes in libvlc/patches/vlc/0013-contrib-disc-tools.patch; the GNU C Library is the webOS
+the recipes in libvlc/patches/vlc/0020-contrib-disc-tools.patch; the GNU C Library is the webOS
 NDK's (docs/SOURCES.md).

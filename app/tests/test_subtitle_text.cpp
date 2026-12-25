@@ -4,6 +4,7 @@
 #include "wnk_test.hpp"
 
 #include "player/subtitle_text.hpp"
+#include "subtitle_encoding.hpp"
 
 #include "wnk/media/ass_renderer.hpp"
 
@@ -94,7 +95,7 @@ TEST("look_colours") {
 // the text.
 TEST("look_style_line") {
     CHECK(subtitle_ass_header().find("Style: Default,Inter,59,&H00FFFFFF,&H000000FF,&H00000000,&HFF000000,"
-                                     "-1,0,0,0,100,100,0,0,1,3,0,2,96,96,80,1\n") != std::string::npos);
+                                     "-1,0,0,0,100,100,0,0,1,3,0,2,96,96,80,-1\n") != std::string::npos);
     SubtitleLook l;
     l.transparency = 50;
     l.outline_transparency = 50;  // 0.5 * 0.5: 75 % transparent, 191
@@ -103,7 +104,7 @@ TEST("look_style_line") {
     l.size = 2;                   // 76 px
     l.outline = 4;                // 0.11 * 76 = 8.4
     CHECK(subtitle_ass_header(l).find("Style: Default,Inter,76,&H80FFFFFF,&H000000FF,&HBF000000,&H4D800000,"
-                                      "-1,0,0,0,100,100,0,0,4,8.4,19,2,96,96,80,1\n") != std::string::npos);
+                                      "-1,0,0,0,100,100,0,0,4,8.4,19,2,96,96,80,-1\n") != std::string::npos);
     SubtitleLook none;
     none.outline = 0;
     CHECK(subtitle_ass_header(none).find(",0,0,1,0,0,2,") != std::string::npos);  // no outline at all
@@ -129,16 +130,16 @@ TEST("clock_style_line") {
 // Bottom and top centre, the middle of either side (wrapping in that half); the controls' room.
 TEST("look_positions") {
     SubtitleLook l;
-    CHECK(subtitle_ass_header(l).find(",2,96,96,80,1\n") != std::string::npos);
-    CHECK(subtitle_ass_header(l, 0.28f).find(",2,96,96,302,1\n") != std::string::npos);  // above the bar
+    CHECK(subtitle_ass_header(l).find(",2,96,96,80,-1\n") != std::string::npos);
+    CHECK(subtitle_ass_header(l, 0.28f).find(",2,96,96,302,-1\n") != std::string::npos);  // above the bar
     l.position = SubtitleLook::Top;
     l.margin = 40;
-    CHECK(subtitle_ass_header(l).find(",8,96,96,40,1\n") != std::string::npos);
-    CHECK(subtitle_ass_header(l, 0.14f).find(",8,96,96,151,1\n") != std::string::npos);  // under the title line
+    CHECK(subtitle_ass_header(l).find(",8,96,96,40,-1\n") != std::string::npos);
+    CHECK(subtitle_ass_header(l, 0.14f).find(",8,96,96,151,-1\n") != std::string::npos);  // under the title line
     l.position = SubtitleLook::Left;
-    CHECK(subtitle_ass_header(l, 0.28f).find(",4,40,1056,0,1\n") != std::string::npos);
+    CHECK(subtitle_ass_header(l, 0.28f).find(",4,40,1056,0,-1\n") != std::string::npos);
     l.position = SubtitleLook::Right;
-    CHECK(subtitle_ass_header(l).find(",6,1056,40,0,1\n") != std::string::npos);
+    CHECK(subtitle_ass_header(l).find(",6,1056,40,0,-1\n") != std::string::npos);
 }
 
 // Plain text (teletext, captions, MP4 text, WebVTT) as an ASS event: braces escaped, a backslash that
@@ -185,6 +186,49 @@ TEST("windows_1252_fallback") {
     CHECK_EQ(subtitle_utf8("caf\xC3\xA9", nullptr), std::string("caf\xC3\xA9"));
     // A truncated sequence is not UTF-8.
     CHECK_EQ(subtitle_utf8("a\xC3", nullptr), std::string("a\xC3\x83"));
+}
+
+TEST("chosen_encoding") {
+    // "Привет" in Windows-1251 and in KOI8-R.
+    const std::string cp1251 = "\xCF\xF0\xE8\xE2\xE5\xF2", koi8 = "\xF0\xD2\xC9\xD7\xC5\xD4";
+    const std::string privet = "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82";
+    CHECK_EQ(subtitle_utf8(cp1251, nullptr, "Windows-1251"), privet);
+    CHECK_EQ(subtitle_utf8(koi8, nullptr, "KOI8-R"), privet);
+    // A cue takes the viewer's encoding; UTF-8 text stays UTF-8 whatever is chosen.
+    auto c = text_subtitle_cue(fourcc("subt"), reinterpret_cast<const uint8_t *>(cp1251.data()), cp1251.size(), nullptr,
+                               1, 0, 1'000'000, "Windows-1251");
+    REQUIRE(c != nullptr);
+    CHECK_EQ(c->text, privet);
+    CHECK_EQ(subtitle_utf8(privet, nullptr, "Windows-1251"), privet);
+    // A declared encoding wins over the viewer's.
+    CHECK_EQ(subtitle_utf8(koi8, "KOI8-R", "Windows-1251"), privet);
+    // "Ελλάδα" (Windows-1253), "Łódź" (Windows-1250).
+    CHECK_EQ(subtitle_utf8("\xC5\xEB\xEB\xDC\xE4\xE1", nullptr, "Windows-1253"),
+             std::string("\xCE\x95\xCE\xBB\xCE\xBB\xCE\xAC\xCE\xB4\xCE\xB1"));
+    CHECK_EQ(subtitle_utf8("\xA3\xF3\x64\x9F", nullptr, "Windows-1250"), std::string("\xC5\x81\xC3\xB3\x64\xC5\xBA"));
+    // Through iconv: "中文" in GB18030, "日本" in Shift_JIS.
+    CHECK_EQ(subtitle_utf8("\xD6\xD0\xCE\xC4", nullptr, "GB18030"), std::string("\xE4\xB8\xAD\xE6\x96\x87"));
+    CHECK_EQ(subtitle_utf8("\x93\xFA\x96\x7B", nullptr, "Shift_JIS"), std::string("\xE6\x97\xA5\xE6\x9C\xAC"));
+    // An encoding nobody knows: Windows-1252.
+    CHECK_EQ(to_utf8("caf\xE9", "no-such-encoding"), std::string("caf\xC3\xA9"));
+}
+
+TEST("encoding_choices") {
+    CHECK_EQ(std::string(subtitle_encodings()[0].name), std::string());
+    CHECK_EQ(subtitle_encoding_index("windows-1251"), 5);
+    CHECK_EQ(subtitle_encoding_index("nonsense"), 0);
+    // Every choice converts (tables or iconv on this machine).
+    for (const auto &e : subtitle_encodings()) {
+        if (*e.name == 0) continue;
+        CHECK_EQ(to_utf8("abc", e.name), std::string("abc"));
+    }
+    // Automatic: the subtitle language's code page, else the UI language's.
+    CHECK_EQ(resolve_subtitle_encoding("", "ru", "en"), std::string("Windows-1251"));
+    CHECK_EQ(resolve_subtitle_encoding("", "any", "uk"), std::string("Windows-1251"));
+    CHECK_EQ(resolve_subtitle_encoding("", "", "sr"), std::string("Windows-1250"));
+    CHECK_EQ(resolve_subtitle_encoding("", "", "de"), std::string("Windows-1252"));
+    CHECK_EQ(resolve_subtitle_encoding("", "zh", "en"), std::string("GB18030"));
+    CHECK_EQ(resolve_subtitle_encoding("KOI8-U", "ru", "en"), std::string("KOI8-U"));
 }
 
 TEST("ssa_event") {
@@ -343,4 +387,9 @@ TEST("look_box_rendered") {
     CHECK(blue > white);  // the box is larger than the letters on it
     CHECK(white > 0);
     CHECK(top > 900);     // at the bottom
+}
+
+TEST("subtitle header: each line takes its direction from its text") {
+    const std::string header = subtitle_ass_header(SubtitleLook{}, 0);
+    CHECK(header.find(",-1\n\n[Events]") != std::string::npos);
 }

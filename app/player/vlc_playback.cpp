@@ -111,6 +111,7 @@ class VlcPlayback final : public Playback {
             if (!set_player_audio_filters(mp_, filters)) WNK_LOGW(kCat, "vlc: audio filters %s not set", filters.c_str());
             if (effects.pitch != 0 && !set_player_option(mp_, "pitch-shift", static_cast<float>(effects.pitch)))
                 WNK_LOGW(kCat, "vlc: pitch not set");
+            if (!set_stereo_options(mp_, effects)) WNK_LOGW(kCat, "vlc: stereo mode not set");
         }
         if (libvlc_media_player_play(mp_) != 0) error_ = tr("libVLC refused to play it");
         WNK_LOGI(kCat, "vlc: play %s", loggable(mrl).c_str());
@@ -174,6 +175,11 @@ class VlcPlayback final : public Playback {
         if (s == libvlc_Playing || s == libvlc_Paused) started_ = true;
         if (started_ && describe_.empty()) describe_tracks();
         const auto now = std::chrono::steady_clock::now();
+        if (teletext_resend_ > 0 && teletext_page_ > 0 && now >= teletext_at_) {
+            libvlc_video_set_teletext(mp_, teletext_page_);
+            teletext_at_ = now + std::chrono::milliseconds(1200);
+            --teletext_resend_;
+        }
         if (s == libvlc_Playing && now >= next_report_) {
             if (next_report_.time_since_epoch().count() != 0) report();
             next_report_ = now + std::chrono::seconds(5);
@@ -204,6 +210,38 @@ class VlcPlayback final : public Playback {
         if (!mp_) return false;
         const std::string uri = file_uri(path);
         return libvlc_media_player_add_slave(mp_, libvlc_media_slave_type_subtitle, uri.c_str(), true) == 0;
+    }
+    bool has_teletext() const override { return player_has_teletext(mp_); }
+    bool shows_teletext_pages() const override { return true; }
+    int teletext_page() const override { return teletext_page_; }
+    void set_teletext_page(int page) override {
+        if (!mp_) return;
+        if (page == 0) {
+            if (teletext_page_ == 0) return;
+            libvlc_video_set_teletext(mp_, 0);  // the teletext stream deselected
+            teletext_page_ = teletext_resend_ = 0;
+            // Teletext subtitles chosen before: their own page again (zvbi maps 100 to it), see-through.
+            set_player_int(mp_, "vbi-page", 100);
+            set_player_bool(mp_, "vbi-opaque", false);
+            if (spu_before_ >= 0) libvlc_video_set_spu(mp_, spu_before_);
+            WNK_LOGI(kCat, "teletext: closed, subtitle track %d", spu_before_);
+            return;
+        }
+        if (teletext_page_ == 0) {  // opening: the pages on black, the subtitle track kept for later
+            spu_before_ = libvlc_video_get_spu(mp_);
+            set_player_bool(mp_, "vbi-opaque", true);
+            teletext_resend_ = 2;
+            teletext_at_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(800);
+        }
+        if (page < 1000) teletext_page_ = page;
+        else if (teletext_page_ == 0) teletext_page_ = 100;
+        libvlc_video_set_teletext(mp_, page);
+        WNK_LOGI(kCat, "teletext: %s %d", page < 1000 ? "page" : "key", page < 1000 ? page : page >> 16);
+    }
+    bool add_audio_file(const std::string &path) override {
+        if (!mp_) return false;
+        const std::string uri = file_uri(path);
+        return libvlc_media_player_add_slave(mp_, libvlc_media_slave_type_audio, uri.c_str(), true) == 0;
     }
     std::vector<TrackOption> video_tracks() const override {
         auto v = mp_ ? to_options(libvlc_video_get_track_description(mp_)) : std::vector<TrackOption>{};
@@ -327,7 +365,8 @@ class VlcPlayback final : public Playback {
     // Equalizer and volume change live; the other effects are filters chosen at open, and with any
     // on, libVLC's equalizer call would drop them: the equalizer then changes by reopening.
     bool apply_audio_effects(const AudioEffects &fx) override {
-        if (fx.filter_chain() != opened_.filter_chain() || fx.pitch != opened_.pitch) return false;
+        if (fx.filter_chain() != opened_.filter_chain() || fx.pitch != opened_.pitch || fx.stereo != opened_.stereo)
+            return false;
         if (!fx.filter_chain().empty() && !fx.same_equalizer(opened_)) return false;
         if (fx.visual != opened_.visual) set_visualisation(fx.visual);  // live
         // Only what changed (an unchanged equalizer set again would drop the other filters). The
@@ -558,6 +597,10 @@ class VlcPlayback final : public Playback {
     bool has_look_ = false;
     std::atomic<int> video_h_{0};  // the picture's height (setup_cb, VLC's thread)
     int placed_h_ = -1;            // the height the subtitles were placed for
+    // Teletext pages: the page asked for (0: none), the subtitle track before them, and when to ask
+    // again (zvbi turns a first "100" into the stream's subtitle page as it starts).
+    int teletext_page_ = 0, spu_before_ = -1, teletext_resend_ = 0;
+    std::chrono::steady_clock::time_point teletext_at_{};
 };
 
 }  // namespace

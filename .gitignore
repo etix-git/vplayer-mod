@@ -3,3 +3,4 @@ build/
 third_party/
 *.ipk
 /dist/
+__pycache__/

@@ -255,7 +255,7 @@ commands). Log: `not shared with the app by the TV: /tmp/usb/sda/sda1 (/dev/sda1
 
 ## 11. CD/DVD drives ([USB-DRIVES.md](USB-DRIVES.md#cddvd-drives))
 
-A USB CD/DVD drive on the TV, Settings → ROOT → Share USB drives with root on. Check with
+A USB CD/DVD drive on the TV, Settings → Root → Share USB drives with root on. Check with
 `grep sr0 /proc/mounts` as root: `/dev/sr0:<disc id> /tmp/usb/sr0/sr0 fuse.<kind> ro,…` and its
 copy in `/var/palm/jail/com.sostk.vplayer/…`.
 

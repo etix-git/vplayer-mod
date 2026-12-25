@@ -10,17 +10,22 @@
 #include "app_settings.hpp"
 #include "library.hpp"
 #include "music_page.hpp"
+#include "videos_page.hpp"
 #include "network_page.hpp"
 #include "playlists_page.hpp"
 #include "default_player.hpp"
 #include "image_viewer.hpp"
 #include "root_usb.hpp"
 #include "search.hpp"
+#include "subtitle_encoding.hpp"
 #include "thumbnails.hpp"
+#include "toast_place.hpp"
 #include "tr.hpp"
 #include "pages.hpp"
 #include "player/hw_playback.hpp"
 #include "player/player_screen.hpp"
+#include "ui/nav_rail.hpp"
+#include "ui/settings_screen.hpp"
 #include "ui/theme.hpp"
 #include "vlc_dialogs.hpp"
 #include "vlc_engine.hpp"
@@ -193,66 +198,80 @@ struct EngineResult {
 constexpr const char *kSecretsKey = "com.sostk.vplayer.secrets.v1";
 constexpr const char *kSubtitlesAccount = "opensubtitles.account";
 
-// The top bar: Left and Right move along `order` (the tabs, search, settings) instead of falling back
-// to geometry, which from the search button went down into the page.
-class TopBar : public Row {
+// The rail's items: Search, then the sections in Tab order, then Settings at the bottom.
+constexpr int kRailSearch = 0;
+constexpr int rail_index(Tab t) { return static_cast<int>(t) + 1; }
+
+// The pages' side of the main screen. Left goes to the rail when nothing focusable lies to the left of
+// the focused view on its row: the focus manager would otherwise slide diagonally to something on
+// another row (from Home's Resume button down to a source card).
+class PageStack : public View {
  public:
-    using Row::Row;
-    std::vector<View *> order;
-    bool on_action(Ui &ui, const wnk::input::ActionEvent &e) override {
-        const bool left = e.action == wnk::input::Action::Left, right = e.action == wnk::input::Action::Right;
-        if (!left && !right) return Row::on_action(ui, e);
-        const auto it = std::find(order.begin(), order.end(), ui.focused());
-        if (it == order.end()) return Row::on_action(ui, e);
-        const auto at = static_cast<size_t>(it - order.begin());
-        if ((left && at == 0) || (right && at + 1 == order.size())) return true;  // the ends stay put
-        if (e.phase == wnk::input::Phase::Release) return true;
-        ui.focus(order[left ? at - 1 : at + 1]);
+    std::function<void(Ui &)> to_rail;
+
+    bool on_action(Ui &ui, const input::ActionEvent &e) override {
+        if (e.action != input::Action::Left || e.phase == input::Phase::Release || !to_rail) return View::on_action(ui, e);
+        View *f = ui.focused();
+        if (f == nullptr || !ui.has_focus_within(this) || has_left_of(*this, f->screen_rect())) return View::on_action(ui, e);
+        to_rail(ui);
         return true;
+    }
+
+ private:
+    static bool has_left_of(View &v, const wnk::Rect &r) {
+        for (const auto &c : v.children()) {
+            if (!c->visible()) continue;
+            if (c->focusable() && c->enabled()) {
+                const wnk::Rect o = c->screen_rect();
+                if (o.x + o.w <= r.x + 1 && o.y < r.y + r.h && o.y + o.h > r.y) return true;
+            }
+            if (has_left_of(*c, r)) return true;
+        }
+        return false;
     }
 };
 
 class MainScreen : public Screen {
  public:
     MainScreen(vplayer::Services &services, std::function<void(Ui &)> on_settings, std::function<void(Ui &)> on_search)
-        : Screen("main"), s_(services), open_search_(std::move(on_search)) {
-        auto &col = add<Column>(40);
-        col_ = &col;
-        col.set_padding(Insets{vui::metric::screen_x, vui::metric::screen_y, vui::metric::screen_x, vui::metric::screen_y});
+        : Screen("main"), s_(services), open_search_(std::move(on_search)), open_settings_(std::move(on_settings)) {
+        auto &row = add<Row>(0);
+        col_ = &row;
+        row.set_width(Dim::fill());
+        row.set_height(Dim::fill());
 
-        // ---- top bar ----
-        auto &bar = col.add<TopBar>(40);
-        bar.set_height(Dim::fixed(vui::metric::top_bar_h));
-        auto &brand = bar.add<Row>(14);
-        brand.set_align(Align::Start, Align::Center);
-        auto &mark = brand.add<ImageView>(vui::icon("logo-pylon"));  // the app icon's mark
-        mark.set_size(44, 44);
-        mark.set_fit(ImageFit::Contain);
-        mark.set_align(Align::Start, Align::Center);
-        auto &word = brand.add<Label>("Pylon");
-        word.set_font_size(28);
-        word.set_bold(true);
-        word.set_align(Align::Start, Align::Center);
+        // ---- the navigation rail ----
+        std::vector<vui::NavRail::Item> items = {
+            {"search", tr("Search"), "nav.search"},     {"home", tr("Home"), "nav.home"},
+            {"videos", tr("Videos"), "nav.videos"},     {"music", tr("Music"), "nav.music"},
+            {"browse", tr("Browse"), "nav.browse"},
+            {"network", tr("Network"), "nav.network"},  {"playlists", tr("Playlists"), "nav.playlists"},
+        };
+        rail_ = &row.add<vui::NavRail>(
+            std::move(items), vui::NavRail::Item{"settings", tr("Settings"), "nav.settings"},
+            [this](Ui &ui, int i) {
+                if (i == kRailSearch) {
+                    open_search_(ui);
+                } else if (i == rail_->count() - 1) {
+                    open_settings_(ui);
+                } else {
+                    go(ui, static_cast<Tab>(i - 1));
+                }
+            },
+            [this](Ui &ui) { pages_[static_cast<size_t>(current_)]->focus_main(ui); });
 
-        tabs_ = &bar.add<vui::PillTabs>(std::vector<std::string>{tr("Video"), tr("Music"), tr("Browse"), tr("Network"), tr("Playlists")},
-                                        [this](Ui &ui, int i) { show(ui, static_cast<Tab>(i)); });
-        tabs_->set_align(Align::Start, Align::Center);
-        bar.add<View>().set_width(Dim::fill());
-        auto &actions = bar.add<Row>(16);
-        actions.set_align(Align::End, Align::Center);
-        actions.add<vui::IconButton>(vui::icon("search"), tr("Search"),
-                                     [this](Ui &ui) { open_search_(ui); }).name = "top.search";
-        auto &settings_btn = actions.add<vui::IconButton>(vui::icon("settings"), tr("Settings"), std::move(on_settings));
-        settings_btn.name = "top.settings";
-        // Left and Right go along the bar (tabs, then search and settings), not down into the page.
-        for (int i = 0; i < 5; ++i) bar.order.push_back(&tabs_->tab(i));
-        bar.order.push_back(actions.children()[0].get());
-        bar.order.push_back(&settings_btn);
-
-        // ---- pages ----
-        auto &stack = col.add<View>();
+        // ---- pages, beside it ----
+        auto &stack = row.add<PageStack>();
+        stack.to_rail = [this](Ui &ui) { ui.focus(&rail_->item(rail_index(current_))); };
+        stack_ = &stack;
+        // Arrows stay in the page (Down past its last row never drops into the rail); Left at its left
+        // edge goes to the rail (on_unhandled).
+        stack.set_focus_scope(true, true);
+        stack.set_width(Dim::fill());
         stack.set_height(Dim::fill());
+        stack.set_padding(Insets{64, vui::metric::screen_y, vui::metric::screen_x, 0});
         pages_[static_cast<size_t>(Tab::Video)] = &stack.add<vplayer::HomePage>(s_);
+        pages_[static_cast<size_t>(Tab::Videos)] = &stack.add<vplayer::VideosPage>(s_);
         pages_[static_cast<size_t>(Tab::Music)] = &stack.add<vplayer::MusicPage>(s_);
         browse_ = &stack.add<vplayer::BrowsePage>(s_);
         pages_[static_cast<size_t>(Tab::Browse)] = browse_;
@@ -261,6 +280,7 @@ class MainScreen : public Screen {
         playlists_ = &stack.add<vplayer::PlaylistsPage>(s_);
         pages_[static_cast<size_t>(Tab::Playlists)] = playlists_;
         for (size_t i = 0; i < pages_.size(); ++i) pages_[i]->set_visible(i == 0);
+        rail_->set_current(rail_index(Tab::Video));
 
         // The clock, in a corner: above the top bar or below the page (Settings → Clock; off until
         // the settings say).
@@ -272,6 +292,11 @@ class MainScreen : public Screen {
     }
 
     vplayer::NetworkPage &network() { return *network_; }
+    vui::NavRail &rail() { return *rail_; }
+    // The music card left the rail while it had the focus: the section shown takes it.
+    void now_playing_gone(Ui &ui) {
+        if (ui.focused() == rail_->now_playing()) ui.focus(&rail_->item(rail_index(current_)));
+    }
 
     // A {"play": ...} launch: a black screen instead of the home screen until the player opens (this is
     // the first screen, so it shows from the first frame, when the TV's splash goes). Back on it runs
@@ -317,19 +342,26 @@ class MainScreen : public Screen {
     void show(Ui &ui, Tab tab) {
         const auto index = static_cast<size_t>(tab);
         if (index >= pages_.size()) return;
-        tabs_->set_selected(static_cast<int>(tab));
+        rail_->set_current(rail_index(tab));
         for (size_t i = 0; i < pages_.size(); ++i) pages_[i]->set_visible(i == index);
         current_ = tab;
         pages_[index]->on_shown(ui);
     }
 
-    // Focus inside the current page (its first focusable, or what it focused last). The tab is
-    // focused first for an instant: the tab bar is a focus scope that returns to the tab it last
-    // held, and that has to be the selected one, or Up from the page would land on another tab
-    // (and moving onto a tab selects it).
+    // Focus inside the current page (its first focusable, or what it focused last). The rail's
+    // current item is focused first for an instant: the rail is a focus scope that returns to the item
+    // it last held, so Left from the page comes back to the section shown.
     void focus_page(Ui &ui) {
-        ui.focus(&tabs_->tab(static_cast<int>(current_)));
-        ui.focus_within(pages_[static_cast<size_t>(current_)]);
+        ui.focus(&rail_->item(rail_index(current_)));
+        pages_[static_cast<size_t>(current_)]->focus_main(ui);
+    }
+
+    // An action nothing took (the app's on_action): Left at the page's left edge moves to the rail's
+    // current section.
+    bool on_unhandled(Ui &ui, const input::ActionEvent &e) {
+        if (e.action != input::Action::Left || !ui.has_focus_within(stack_)) return false;
+        if (e.phase != input::Phase::Release) ui.focus(&rail_->item(rail_index(current_)));
+        return true;
     }
 
     // Shows a tab and moves focus into its page.
@@ -340,7 +372,7 @@ class MainScreen : public Screen {
 
     void browse_to(Ui &ui, const std::string &folder) {
         show(ui, Tab::Browse);
-        ui.focus(&tabs_->tab(static_cast<int>(Tab::Browse)));  // until the listing arrives and takes it
+        ui.focus(&rail_->item(rail_index(Tab::Browse)));  // until the listing arrives and takes it
         browse_->open(ui, folder, {}, true);
     }
 
@@ -351,7 +383,7 @@ class MainScreen : public Screen {
         if (e.action == input::Action::Back && current_ != Tab::Video) {
             if (e.phase == input::Phase::Press) {
                 show(ui, Tab::Video);
-                ui.focus(&tabs_->tab(0));
+                ui.focus(&rail_->item(rail_index(Tab::Video)));
             }
             return true;
         }
@@ -373,22 +405,42 @@ class MainScreen : public Screen {
 
  private:
     vplayer::Services &s_;
-    Column *col_ = nullptr;
+    Row *col_ = nullptr;
     vui::SplashCover *cover_ = nullptr;
     vui::ScreenClock *clock_ = nullptr;
     bool refocus_ = false;
-    vui::PillTabs *tabs_ = nullptr;
+    vui::NavRail *rail_ = nullptr;
+    View *stack_ = nullptr;
     std::array<vplayer::Page *, static_cast<size_t>(Tab::Count)> pages_{};
     vplayer::BrowsePage *browse_ = nullptr;
     vplayer::NetworkPage *network_ = nullptr;
     vplayer::PlaylistsPage *playlists_ = nullptr;
     std::function<void(Ui &)> open_search_;
+    std::function<void(Ui &)> open_settings_;
     Tab current_ = Tab::Video;
     uint32_t last_back_ = 0;  // the first Back at the root (the second within kDoubleBackMs quits)
 };
 
 class App : public wnk::app::Delegate {
  public:
+    // `toast_place`: where toasts show in this run, as main() put them in the theme (toast_place.hpp).
+    explicit App(int toast_place) { services_.toast_place = toast_place; }
+
+    bool on_action(wnk::app::Context &ctx, const input::ActionEvent &e) override {
+        // The remote's play keys pause and resume the music in the background, from any screen.
+        if (background_ && (e.action == input::Action::PlayPause || e.action == input::Action::Play ||
+                             e.action == input::Action::Pause || e.action == input::Action::Stop)) {
+            if (e.phase != input::Phase::Press) return true;
+            if (e.action == input::Action::Stop) {
+                background_->close(ctx.ui());
+            } else if (e.action == input::Action::PlayPause || background_->paused() == (e.action == input::Action::Play)) {
+                background_->toggle_pause(ctx.ui());
+            }
+            return true;
+        }
+        return main_ != nullptr && main_->on_unhandled(ctx.ui(), e);
+    }
+
     void on_start(wnk::app::Context &ctx) override {
         vui::set_icon_dir(themed_icon_dir(ctx.launch().app_dir, ctx.launch().app_id));
         auto &ui = ctx.ui();
@@ -413,10 +465,24 @@ class App : public wnk::app::Delegate {
             const bool ok = vui::write_theme_cache(theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id), id);
             WNK_LOGI(kCat, "theme %s stored: %s for the next start", id.c_str(), ok ? "copied" : "not copied");
         }
+        // Toasts: their height came with the theme, their side is set here (toast_place.hpp). The stored
+        // place wins from the next start, as the theme.
+        WNK_LOGI(kCat, "toast place: %s", vplayer::toast_place_id(services_.toast_place));
+        {
+            const auto span = vplayer::toast_span_for(services_.toast_place, ui.canvas().w);
+            ui.set_toast_span(span.left, span.right);
+        }
+        if (stored && stored->toast_place != services_.toast_place) {
+            const bool ok = vplayer::write_toast_place_cache(theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id),
+                                                             stored->toast_place);
+            WNK_LOGI(kCat, "toast place %s stored: %s for the next start", vplayer::toast_place_id(stored->toast_place),
+                     ok ? "copied" : "not copied");
+        }
 
         services_.ctx = &ctx;
         services_.store = store_;
         services_.history = &history_;
+        if (const std::string d = app_dir_for(ctx, "tags"); !d.empty()) services_.tags_file = d + "/tags.json";
         services_.settings = &settings_;
         services_.update_settings = [this](const std::function<void(vplayer::AppSettings &)> &change) {
             change(settings_);
@@ -455,20 +521,53 @@ class App : public wnk::app::Delegate {
         services_.show_tab = [this, &ctx](Tab t) { main_->go(ctx.ui(), t); };
         services_.browse_to = [this, &ctx](const std::string &folder) { main_->browse_to(ctx.ui(), folder); };
         services_.play = [this, &ctx](const wnk::platform::FileEntry &e) { play(ctx.ui(), e); };
-        services_.play_queue = [this, &ctx](std::vector<wnk::platform::FileEntry> queue, size_t index) {
-            open_player(ctx.ui(), std::move(queue), index);
+        // Music in the background: the player screen, kept here while the viewer browses.
+        services_.player_to_background = [this](Ui &u) {
+            std::unique_ptr<Screen> s = nav_->take_top(u);
+            if (dynamic_cast<vplayer::PlayerScreen *>(s.get()) == nullptr) {
+                if (s) nav_->push(u, std::move(s));
+                return;
+            }
+            background_.reset(static_cast<vplayer::PlayerScreen *>(s.release()));
+            show_now_playing(u);
+        };
+        services_.background_closed = [this](Ui &u) {
+            // Called from the screen's own update: retired, destroyed after the frame.
+            if (background_) u.retire(std::move(background_));
+            show_now_playing(u);
+        };
+        services_.has_queue = [this] { return background_ != nullptr; };
+        services_.enqueue = [this](Ui &u, const wnk::platform::FileEntry &e, bool next) {
+            if (!background_) return;
+            if (next) {
+                background_->queue().insert_next(e);
+            } else {
+                background_->queue().append(e);
+            }
+            background_->queue_changed();
+            u.toast(next ? tr("Plays next") : tr("Added to the queue"));
+        };
+        services_.play_queue = [this, &ctx](std::vector<wnk::platform::FileEntry> queue, size_t index, bool shuffle) {
+            open_player(ctx.ui(), std::move(queue), index, vplayer::PlayOrigin::Ui, shuffle);
         };
         services_.view_images = [this, &ctx](std::vector<wnk::platform::FileEntry> queue, size_t index) {
             open_viewer(ctx.ui(), std::move(queue), index);
         };
 
         nav_ = &ui.root().add<Navigator>();
+        // The music card in the rail: back into the player.
+        auto open_background = [this](Ui &u) {
+            if (!background_ || nav_->top() != main_) return;
+            nav_->push(u, std::move(background_));
+            show_now_playing(u);
+        };
         auto main = std::make_unique<MainScreen>(
             services_, [this](Ui &u) { show_settings(u); },
             [this](Ui &u) { nav_->push(u, std::make_unique<vplayer::SearchScreen>(services_)); });
         main_ = main.get();
+        main_->rail().on_open_now_playing = open_background;
         nav_->push(ui, std::move(main));
-        main_->focus_page(ui);  // start on the hero card, not the first thing in the top bar
+        main_->focus_page(ui);  // start in the page (Resume, or the first source), not in the rail
         apply_launch_params(ctx, ctx.launch().params_json);
 
         const std::string app_dir = ctx.launch().app_dir;
@@ -551,6 +650,15 @@ class App : public wnk::app::Delegate {
         WNK_LOGI(kCat, "started");
     }
 
+    // Home, or another app in front: the playing video or music pauses (webOS would let it play on,
+    // unseen). It stays paused on return.
+    void on_lifecycle(wnk::app::Context &, const wnk::app::Lifecycle::Transition &t) override {
+        if (t.to != wnk::app::State::Suspended) return;
+        if (nav_ != nullptr)
+            if (auto *p = dynamic_cast<vplayer::PlayerScreen *>(nav_->top())) p->pause_for_background();
+        if (background_) background_->pause_for_background();
+    }
+
     void on_relaunch(wnk::app::Context &ctx, const std::string &params_json) override {
         apply_launch_params(ctx, params_json);
     }
@@ -606,10 +714,27 @@ class App : public wnk::app::Delegate {
     // Settings → "Share USB drives with root": drives the TV did not share, on any screen.
     void on_frame(wnk::app::Context &ctx, float dt) override {
         root_usb_.poll(ctx, settings_loaded_ && settings_.root_usb_share, dt);
+        if (background_) {
+            background_->update(ctx.ui(), dt);  // may stop it (background_closed)
+            show_now_playing(ctx.ui());
+        }
+    }
+
+    // The rail's music card, from the player kept in the background (or gone).
+    void show_now_playing(Ui &ui) {
+        if (main_ == nullptr) return;
+        if (!background_) {
+            main_->rail().set_now_playing("", "", false);
+            main_->now_playing_gone(ui);
+            return;
+        }
+        main_->rail().set_now_playing(vplayer::display_name(background_->current().name),
+                                      background_->now_playing_detail(), background_->paused());
     }
 
     void on_stop(wnk::app::Context &) override {
         cancel_.cancel();
+        background_.reset();  // music in the background: its libVLC player before the engine
         services_.thumbnails = nullptr;
         services_.vlc = nullptr;
         thumbnails_.reset();  // its thread uses libVLC: before the engine
@@ -640,6 +765,11 @@ class App : public wnk::app::Delegate {
         // and the audio track on the software path; the TV decoder path is told below.
         if (!settings_.subtitle_language.empty()) base.push_back(":sub-language=" + settings_.subtitle_language);
         if (!settings_.audio_language.empty()) base.push_back(":audio-language=" + settings_.audio_language);
+        // Text subtitles that are not UTF-8: VLC's subsdec reads them in this encoding on the software
+        // path, VlcSource on the TV decoder path (it reads the option back).
+        base.push_back(":subsdec-encoding=" + vplayer::resolve_subtitle_encoding(settings_.subtitle_encoding,
+                                                                                 settings_.subtitle_language,
+                                                                                 vplayer::catalog().locale().language));
         if (hw) {
             WNK_LOGI(kCat, "engine: hardware (TV decoder) for %s", e.name.c_str());
             auto hw = hw_;
@@ -711,7 +841,7 @@ class App : public wnk::app::Delegate {
         }
         WNK_LOGI(kCat, "play: %s (%zu of a list of %zu)", vplayer::loggable(l.queue[l.index].path).c_str(), l.index + 1,
                  l.queue.size());
-        open_player(ui, std::move(l.queue), l.index, vplayer::PlayOrigin::Launch, l.group);
+        open_player(ui, std::move(l.queue), l.index, vplayer::PlayOrigin::Launch, false, l.group);
     }
 
     // A launch that plays something ("play", "payload"). Another app started it (Lampa's plugin, the
@@ -739,7 +869,8 @@ class App : public wnk::app::Delegate {
     }
 
     void open_player(Ui &ui, std::vector<wnk::platform::FileEntry> queue, size_t index,
-                     vplayer::PlayOrigin origin = vplayer::PlayOrigin::Ui, const std::string &group = {}) {
+                     vplayer::PlayOrigin origin = vplayer::PlayOrigin::Ui, bool shuffle = false,
+                     const std::string &group = {}) {
         if (queue.empty()) return;
         if (!engine_ && !vlc_info_) {
             ui.toast(tr("The player is still starting. Try again in a moment."));
@@ -747,6 +878,7 @@ class App : public wnk::app::Delegate {
         }
         // A player already open (a relaunch with "play", or a file opened from elsewhere) is replaced:
         // closed as a plain player, so one another app started does not quit the app on its way out.
+        if (background_) background_->close(ui);  // the music stops for the new file
         if (auto *open_player = dynamic_cast<vplayer::PlayerScreen *>(nav_->top())) {
             open_player->set_on_leave(nullptr);
             open_player->close(ui);
@@ -756,6 +888,7 @@ class App : public wnk::app::Delegate {
                 return open_playback(f, sw, fx);
             }, std::move(queue),
             index);
+        if (shuffle) player->shuffle_queue();
         // Started by another app ({"play": ...}): leaving the player quits, and webOS shows that app
         // again ("onClose": "back" keeps Pylon open instead).
         if (origin == vplayer::PlayOrigin::Launch && launch_exit_) {
@@ -877,13 +1010,13 @@ class App : public wnk::app::Delegate {
         }
         // {"settings": true}: open Settings (for checking it on a TV without a remote).
         if (auto it = j.find("settings"); it != j.end() && it->is_boolean() && it->get<bool>()) show_settings(ctx.ui());
-        // {"panel": "audio" | "subtitles" | "video" | "playback" | "info" | "player"}: open the player's
+        // {"panel": "audio" | "subtitles" | "video" | "playback" | "queue" | "info" | "player"}: open the player's
         // panel on that tab once the file plays (with "play"; for checking the panel on a TV without a
         // remote).
         if (auto it = j.find("panel"); it != j.end() && it->is_string()) {
             const std::string t = it->get<std::string>();
-            const char *tabs[] = {"audio", "subtitles", "video", "playback", "info", "player"};
-            for (int i = 0; i < 6; ++i)
+            const char *tabs[] = {"audio", "subtitles", "video", "playback", "queue", "info", "player"};
+            for (int i = 0; i < 7; ++i)
                 if (t == tabs[i]) pending_panel_ = i;
         }
         if (auto it = j.find("play"); it != j.end() && it->is_string()) {
@@ -974,26 +1107,16 @@ class App : public wnk::app::Delegate {
     }
 
     void show_settings(Ui &ui) {
-        auto d = std::make_unique<Dialog>(tr("Settings"));
-        // Grouped, in a list that scrolls with the focus (more rows than fit on the screen).
-        auto &scroll = d->body().add<wnk::ui::ScrollView>();
-        scroll.set_width(Dim::fill());
-        scroll.set_height(Dim::fixed(700));
-        auto &body = scroll.add<Column>(12);
-        body.set_width(Dim::fill());
-        auto section = [&body](const char *title) {
-            auto &l = body.add<Label>(tr(title));
-            l.set_font_size(18);
-            l.set_bold(true);
-            l.set_color(vui::col::accent);
-            l.set_padding(Insets{6, 14, 0, 2});
-        };
-        section(N_("LANGUAGE"));
+        auto screen = std::make_unique<vui::SettingsScreen>();
+        vui::SettingsScreen &settings_screen = *screen;
+        auto &body = settings_screen.body();
+        auto section = [&settings_screen](const char *title) { settings_screen.section(tr(title)); };
+        section(N_("Appearance"));
         // The UI language: the TV's, or one of the embedded catalogs' (their own names). Applied at the
         // next start: the screens are built in the language once.
         {
             const auto &ui_langs = vplayer::ui_languages();
-            std::vector<std::string> names{tr("As on the TV")};
+            std::vector<std::string> names{tr("System language")};
             int at = 0;
             for (size_t i = 0; i < ui_langs.size(); ++i) {
                 names.push_back(ui_langs[i].native_name);
@@ -1008,7 +1131,6 @@ class App : public wnk::app::Delegate {
                 u.toast(tr("The new language shows the next time Pylon starts."));
             });
         }
-        section(N_("APPEARANCE"));
         // The colour theme: built-in, all dark. Applied at the next start, as the language: the kit
         // takes its theme once and the screens take their colours when they are built.
         {
@@ -1026,7 +1148,27 @@ class App : public wnk::app::Delegate {
                                                 : tr("The new theme shows the next time Pylon starts."));
             }).set_description(tr("The colours of the screens and the player's panel"));
         }
-        section(N_("PLAYBACK"));
+        // Where toasts show (toast_place.hpp): from the next start, as the theme. A note only when none
+        // shows, so going through the places does not queue them.
+        body.add<wnk::ui::Choice>(tr("Notification position"),
+                                  std::vector<std::string>{tr("Default"), tr("Bottom centre"), tr("Bottom left"),
+                                                           tr("Bottom right"), tr("Top centre"), tr("Top left"),
+                                                           tr("Top right")},
+                                  settings_.toast_place, [this](Ui &u, int i) {
+                                      if (i == settings_.toast_place) return;
+                                      settings_.toast_place = i;
+                                      vplayer::save_settings(store_, settings_, services_.ctx->pool());
+                                      const auto &launch = services_.ctx->launch();
+                                      const bool copied = vplayer::write_toast_place_cache(
+                                          theme_cache_dir(launch.app_dir, launch.app_id), i);
+                                      WNK_LOGI(kCat, "toast place: %s from the next start (%s)", vplayer::toast_place_id(i),
+                                               copied ? "copied" : "copy not written");
+                                      if (u.toast_visible()) return;
+                                      u.toast(i == services_.toast_place ? tr("Notifications show here.")
+                                                                         : tr("The new position shows the next time Pylon starts."));
+                                  })
+            .set_description(tr("Default: above the player's controls"));
+        section(N_("Playback"));
         const std::vector<std::string> decoders = {tr("Automatic (the TV's decoder when it can)"), tr("Software (VLC) only")};
         body.add<wnk::ui::Choice>(tr("Decoder"), decoders, settings_.software_only ? 1 : 0, [this](Ui &, int i) {
             settings_.software_only = i == 1;
@@ -1050,7 +1192,7 @@ class App : public wnk::app::Delegate {
                                       settings_.slideshow_s = vplayer::slideshow_intervals()[static_cast<size_t>(i)];
                                       vplayer::save_settings(store_, settings_, services_.ctx->pool());
                                   });
-        section(N_("SUBTITLES"));
+        section(N_("Subtitles"));
         // Subtitle downloads: the viewer's own OpenSubtitles account and API key. How subtitles look
         // is set in the player, where the change shows on the picture.
         body.add<wnk::ui::ValueRow>(tr("Subtitle downloads"),
@@ -1058,7 +1200,18 @@ class App : public wnk::app::Delegate {
                                                                                    : tr("Not set up"),
                                          [this](Ui &u) { set_up_subtitles(u); })
             .set_description(tr("Size, colour, outline and position: in the player, its panel's Player tab"));
-        section(N_("AUDIO AND LANGUAGES"));
+        {
+            std::vector<std::string> names;
+            for (const auto &e : vplayer::subtitle_encodings()) names.push_back(tr(e.label));
+            body.add<wnk::ui::Choice>(tr("Subtitle text encoding"), names,
+                                      vplayer::subtitle_encoding_index(settings_.subtitle_encoding), [this](Ui &, int i) {
+                                          settings_.subtitle_encoding =
+                                              vplayer::subtitle_encodings()[static_cast<size_t>(i)].name;
+                                          vplayer::save_settings(store_, settings_, services_.ctx->pool());
+                                      })
+                .set_description(tr("For subtitle files that show the wrong letters. Automatic: from the subtitle language"));
+        }
+        section(N_("Audio and languages"));
         body.add<wnk::ui::Choice>(tr("Audio to the TV"),
                                        std::vector<std::string>{tr("Automatic (as it is, or AC-3)"), tr("Always decoded (PCM)")},
                                        settings_.audio_pcm ? 1 : 0, [this](Ui &, int i) {
@@ -1086,7 +1239,7 @@ class App : public wnk::app::Delegate {
                                                    : vplayer::languages()[static_cast<size_t>(i - 2)].code;
             vplayer::save_settings(store_, settings_, services_.ctx->pool());
         });
-        section(N_("CLOCK"));
+        section(N_("Clock"));
         // The clock on the main screen and in Search (not the player's: that is set in the player).
         // It stays in the band above the top bar or below the page whatever the size and distances.
         auto clock_changed = [this](const std::function<void(vplayer::UiClock &)> &change) {
@@ -1141,7 +1294,7 @@ class App : public wnk::app::Delegate {
                                       });
                                   })
             .set_description(tr("Kept clear of the top bar and the page at any size"));
-        section(N_("ROOT"));
+        section(N_("Root"));
         body.add<wnk::ui::Toggle>(tr("Share USB drives with root"), settings_.root_usb_share, [this](Ui &, bool on) {
                 settings_.root_usb_share = on;
                 vplayer::save_settings(store_, settings_, services_.ctx->pool());
@@ -1153,9 +1306,8 @@ class App : public wnk::app::Delegate {
                                       run_tv_player_script(*services_.ctx, on);
                                   })
             .set_description(tr("Runs scripts/default-player.sh"));
-        d->add_button(tr("About Pylon"), [this](Ui &u) { show_about(u); });
-        d->add_button(tr("Close"));
-        ui.show_dialog(std::move(d));
+        settings_screen.add_link(tr("About Pylon"), [this](Ui &u) { show_about(u); });
+        nav_->push(ui, std::move(screen));
     }
 
     void show_about(Ui &ui) {
@@ -1182,6 +1334,7 @@ class App : public wnk::app::Delegate {
     vplayer::Services services_;
     Navigator *nav_ = nullptr;
     MainScreen *main_ = nullptr;
+    std::unique_ptr<vplayer::PlayerScreen> background_;  // music playing while the viewer browses
     std::shared_ptr<vplayer::VlcEngine> engine_;
     std::unique_ptr<vplayer::VlcDialogs> dialogs_;
     std::unique_ptr<vplayer::Thumbnails> thumbnails_;
@@ -1214,15 +1367,20 @@ int main(int argc, char **argv) {
     config.script_env_prefix = "APP_VPLAYER";  // APP_VPLAYER_KEYS=Return,Escape drives the host smoke test
     // The colour theme, before the UI exists: the kit takes its Theme once, before the stored settings
     // can be read (DB8 needs the app registered on the bus first), so from the copy in a file.
+    // Where toasts show: the same, the theme takes their height (toast_place.hpp).
+    int toast_place = vplayer::kToastDefault;
     {
         const auto launch = wnk::platform::read_launch_info(argc, argv, config.fallback_app_id);
-        vplayer::ui::set_palette(vplayer::ui::read_theme_cache(theme_cache_dir(launch.app_dir, launch.app_id)));
+        const std::string prefs = theme_cache_dir(launch.app_dir, launch.app_id);
+        vplayer::ui::set_palette(vplayer::ui::read_theme_cache(prefs));
+        toast_place = vplayer::read_toast_place_cache(prefs);
     }
     config.theme = vplayer::ui::make_theme();
+    config.theme.toast_bottom = vplayer::toast_bottom_for(toast_place, config.theme.toast_bottom, 1080);  // the kit's canvas
     config.storage = true;
     config.http = true;     // IPTV and playlist addresses, channel logos  // saved servers and addresses, resume points (DB8 on the TV)
-    config.font_regular = "fonts/Inter-Regular.ttf";
-    config.font_bold = "fonts/Inter-SemiBold.ttf";
+    config.font_regular = "fonts/Inter-SemiBold.ttf";
+    config.font_bold = "fonts/Inter-ExtraBold.ttf";
     config.double_back_exit = false;  // MainScreen asks for the second Back itself, in the app's language
-    return wnk::app::run(argc, argv, config, [] { return std::make_unique<App>(); });
+    return wnk::app::run(argc, argv, config, [toast_place] { return std::make_unique<App>(toast_place); });
 }

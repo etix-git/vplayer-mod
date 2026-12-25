@@ -1,0 +1,71 @@
+diff --git a/modules/audio_filter/channel_mixer/mono.c b/modules/audio_filter/channel_mixer/mono.c
+index 45b64b7..2b5e694 100644
+--- a/modules/audio_filter/channel_mixer/mono.c
++++ b/modules/audio_filter/channel_mixer/mono.c
+@@ -400,6 +400,7 @@ static int OpenFilter( vlc_object_t *p_this )
+     aout_FormatPrepare(&p_filter->fmt_in.audio);
+     p_filter->fmt_out.audio.i_format = VLC_CODEC_S16N;
+     aout_FormatPrepare(&p_filter->fmt_out.audio);
++    p_sys->i_bitspersample = 16; /* S16N both ways (read above before the format was set) */
+ 
+     return VLC_SUCCESS;
+ }
+@@ -442,9 +443,12 @@ static block_t *Convert( filter_t *p_filter, block_t *p_block )
+         block_Release( p_block );
+         return NULL;
+     }
+-    p_out->i_nb_samples =
+-                  (p_block->i_nb_samples / p_filter->p_sys->i_nb_channels) *
+-                       aout_FormatNbChannels( &(p_filter->fmt_out.audio) );
++    /* The same frames, at the same time (i_nb_samples counts frames). */
++    p_out->i_nb_samples = p_block->i_nb_samples;
++    p_out->i_dts = p_block->i_dts;
++    p_out->i_pts = p_block->i_pts;
++    p_out->i_length = p_block->i_length;
++    p_out->i_flags = p_block->i_flags;
+ 
+ #if 0
+     unsigned int i_in_size = in_buf.i_nb_samples  * (p_filter->p_sys->i_bitspersample/8) *
+@@ -603,24 +607,22 @@ static unsigned int stereo_to_mono( filter_t *p_filter,
+                                     block_t *p_output, block_t *p_input )
+ {
+     filter_sys_t *p_sys = (filter_sys_t *)p_filter->p_sys;
+-    int16_t *p_in, *p_out;
+-    unsigned int n;
+-
+-    p_in = (int16_t *) p_input->p_buffer;
+-    p_out = (int16_t *) p_output->p_buffer;
+-
+-    for( n = 0; n < (p_input->i_nb_samples * p_sys->i_nb_channels); n++ )
+-    {
+-        /* Fake real mono. */
+-        if( p_sys->i_channel_selected == -1)
+-        {
+-            p_out[n] = p_out[n+1] = (p_in[n] + p_in[n+1]) >> 1;
+-            n++;
+-        }
+-        else if( (n % p_sys->i_nb_channels) == (unsigned int) p_sys->i_channel_selected )
+-        {
+-            p_out[n] = p_out[n+1] = p_in[n];
+-        }
+-    }
+-    return n;
++    const int16_t *p_in = (const int16_t *) p_input->p_buffer;
++    int16_t *p_out = (int16_t *) p_output->p_buffer;
++    const unsigned in_nb = p_sys->i_nb_channels; /* 2 or more (OpenFilter) */
++    const unsigned out_nb = aout_FormatNbChannels( &p_filter->fmt_out.audio );
++    const int sel = p_sys->i_channel_selected;
++    unsigned f;
++
++    /* Each frame: the front sides mixed (-1), or the selected channel, on every output channel
++     * (the original indexed the output by input sample and wrote past its end). */
++    for( f = 0; f < p_input->i_nb_samples; f++ )
++    {
++        const int16_t *in = p_in + f * in_nb;
++        const int16_t v = ( sel < 0 || (unsigned) sel >= in_nb )
++                        ? (int16_t)( ( in[0] + in[1] ) >> 1 ) : in[sel];
++        for( unsigned c = 0; c < out_nb; c++ )
++            p_out[f * out_nb + c] = v;
++    }
++    return f;
+ }

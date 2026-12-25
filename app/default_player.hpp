@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Settings → ROOT → "Open Pylon instead of the TV's Media Player", on a rooted TV with Homebrew
+// Settings → Root → "Open Pylon instead of the TV's Media Player", on a rooted TV with Homebrew
 // Channel: the package's scripts/default-player.sh, run as root (root_usb.hpp root_exec).
 // "on" also leaves a link to it in Homebrew Channel's init.d, so the TV's start turns it on again; "off"
 // removes it. The script restarts SAM, which closes every app, Pylon too. So

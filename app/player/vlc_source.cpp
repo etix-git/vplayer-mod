@@ -170,6 +170,9 @@ VlcSource::VlcSource(libvlc_instance_t *vlc, std::vector<std::string> options)
     sink_->del = &VlcSource::on_del;
     sink_->send = &VlcSource::on_send;
     sink_->flush = &VlcSource::on_flush;
+    static const std::string kEncoding = ":subsdec-encoding=";
+    for (const auto &o : options_)
+        if (o.compare(0, kEncoding.size(), kEncoding) == 0) subtitle_encoding_ = o.substr(kEncoding.size());
 }
 
 VlcSource::~VlcSource() {
@@ -567,6 +570,7 @@ bool VlcSource::start_player(std::string *error) {
         WNK_LOGW(kCat, "gain not set");
     if (mp != nullptr && effects_.pitch != 0 && !set_player_option(mp, "pitch-shift", static_cast<float>(effects_.pitch)))
         WNK_LOGW(kCat, "pitch not set");
+    if (mp != nullptr && !set_stereo_options(mp, effects_)) WNK_LOGW(kCat, "stereo mode not set");
     {
         std::lock_guard<std::mutex> lock(player_mu_);
         mp_ = mp;
@@ -760,7 +764,7 @@ int VlcSource::on_send(void *opaque, void *id, const uint8_t *data, size_t size,
                 s->bitmap->set_video_size(static_cast<int>(self->video_->width), static_cast<int>(self->video_->height));
             cues = s->bitmap->decode(data, size, s->es_id, t - self->base_us_);
         } else if (auto cue = text_subtitle_cue(s->codec, data, size, s->encoding.empty() ? nullptr : s->encoding.c_str(),
-                                                s->es_id, t - self->base_us_, length)) {
+                                                s->es_id, t - self->base_us_, length, self->subtitle_encoding_)) {
             cues.push_back(std::move(cue));
         }
         for (auto &cue : cues) {
@@ -1226,6 +1230,14 @@ std::string VlcSource::ass_header(int id) const {
     return it == seen_subtitles_.end() ? std::string() : it->second.ass_header;
 }
 
+bool VlcSource::has_teletext() const {
+    libvlc_media_player_t *mp = hold_player();
+    if (mp == nullptr) return false;
+    const bool yes = player_has_teletext(mp);
+    libvlc_media_player_release(mp);
+    return yes;
+}
+
 std::string VlcSource::subtitle_codec(int id) const {
     std::lock_guard<std::mutex> lock(mu_);
     const auto it = seen_subtitles_.find(id);
@@ -1279,6 +1291,7 @@ bool VlcSource::add_subtitle_file(const std::string &) { return false; }
 std::string VlcSource::ass_header(int) const { return {}; }
 std::vector<VlcSource::ChapterMark> VlcSource::chapters() const { return {}; }
 std::string VlcSource::subtitle_codec(int) const { return {}; }
+bool VlcSource::has_teletext() const { return false; }
 
 #endif
 
