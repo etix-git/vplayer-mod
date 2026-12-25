@@ -81,9 +81,10 @@ void set_palette(const std::string &id) {
     col::text_disabled = rgba(kTextDisabled);
     col::accent = rgba(p.accent);
     col::on_accent = rgba(p.on_accent);
-    // Everything opaque: no see-through panels over video or pictures.
+    // Everything opaque: no see-through panels over video or pictures. The dialogs' scrim is the one
+    // exception (mod; upstream 0.2.1 has it solid): the video or picture shows dimmed behind a dialog.
     col::chip = rgba(p.background);
-    col::scrim = rgba(mix_rgb(p.background, 0x000000, 0.5f));  // behind dialogs: solid, not dimmed see-through
+    col::scrim = rgba(mix_rgb(p.background, 0x000000, 0.5f), 0xB8);
     col::crumb = rgba(p.raised_focused);
     col::accent_tint = rgba(mix_rgb(p.accent, p.background, 0.2f));
     col::over_thumb = rgba(p.background);
