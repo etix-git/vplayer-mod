@@ -69,6 +69,8 @@ SETTINGS='{"clock":{"show":true,"corner":0,"margin_x":20,"margin_y":20,"size":2}
 # rows, then (Down past the bar's 4 and the subtitles' 10) the clock's 5, down to Size.
 panel='{"play":"/demo/Mountain Trip (2025) 2160p.mkv","panel":"player"}'
 shot 23-player-panel-bar "wait@3000,wait@10" "$panel"
+# The subtitles' Colour list (Down past the bar's 4 and Size, then OK): the video shows behind it.
+shot 28-player-dialog-scrim "wait@3000,$(printf 'Down,%.0s' {1..5})wait@300,Return,wait@700,wait@10" "$panel"
 SETTINGS='{"clock":{"show":true,"corner":0,"margin_x":20,"margin_y":20,"size":2}}' \
     shot 24-player-panel-clock "wait@3000,$(printf 'Down,%.0s' {1..18})wait@700,wait@10" "$panel"
 # The picture viewer's panel (Down shows it), as the player's bar: a band at the screen's edge.

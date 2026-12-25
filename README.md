@@ -34,6 +34,8 @@
 > - where notifications show (Settings → Appearance → "Notification position"): above the player's
 >   controls as before, or 24 px from the screen's edges at the bottom or top, centred, left or right;
 >   from the next start
+> - dialogs over a see-through scrim, as in 0.1.x: the video or picture shows dimmed behind a list
+>   opened from the player's panel
 >
 > `make full-sources` fetches the whole source into `third_party/`: the kit from
 > [our fork](https://github.com/etix-git/webos-native-app-kit), VLC and its contribs from VideoLAN
