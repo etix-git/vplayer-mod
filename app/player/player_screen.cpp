@@ -411,8 +411,8 @@ class PlayerPanel : public View {
     int tab() const { return tab_; }
     void refresh_rows(Ui &ui) { refresh(ui); }  // the tab again (something it shows changed), focus kept
 
-    // The Info tab's numbers (frames, bitrate) change while it is open: rebuild it every second. The
-    // track tabs follow the engine, which switches tracks on its own threads.
+    // The Info tab's numbers (frames, bitrate) change while it is open: brought up to date every second,
+    // in place (update_info). The track tabs follow the engine, which switches tracks on its own threads.
     void update(Ui &ui, float dt) override {
         View::update(ui, dt);
         follow_tracks(ui, dt);
@@ -426,7 +426,7 @@ class PlayerPanel : public View {
         info_s_ += dt;
         if (info_s_ >= 1) {
             info_s_ = 0;
-            refresh(ui);
+            update_info(ui);
         }
     }
 
@@ -509,6 +509,8 @@ class PlayerPanel : public View {
 
     void rebuild(Ui &ui) {
         bar_rows_.clear();  // destroyed with the rows
+        info_rows_.clear();
+        info_labels_.clear();
         rows_->clear_children();
         if (tab_ == TabPlayer) {  // the player's own look: no playback needed
             build_player();
@@ -1238,13 +1240,43 @@ class PlayerPanel : public View {
     static std::string percent(float v) { return std::to_string(std::lround(v)) + " %"; }
     static std::string pixels(float v) { return std::to_string(std::lround(v)) + " px"; }
 
+    // The Info tab's rows, label and value: the file's, then the streams' (translated by the engine).
+    using Lines = std::vector<std::pair<std::string, std::string>>;
+    std::pair<Lines, Lines> info_lines(Playback &p) const {
+        Lines file{{tr("Name"), screen_.current().name}};
+        if (screen_.current().size > 0) file.emplace_back(tr("Size"), format_bytes(screen_.current().size));
+        file.emplace_back(tr("Length"), clock_text(p.length_ms()));
+        return {std::move(file), p.info()};
+    }
+
     void build_info(Playback &p) {
+        const auto [file, streams] = info_lines(p);
+        auto add = [this](const std::pair<std::string, std::string> &line) {
+            auto &row = rows_->add<ValueRow>(line.first, line.second);
+            row.name = "player.info." + std::to_string(info_rows_.size());
+            info_rows_.push_back(&row);
+            info_labels_.push_back(line.first);
+        };
         section(tr("FILE"));
-        rows_->add<ValueRow>(tr("Name"), screen_.current().name);
-        if (screen_.current().size > 0) rows_->add<ValueRow>(tr("Size"), format_bytes(screen_.current().size));
-        rows_->add<ValueRow>(tr("Length"), clock_text(p.length_ms()));
+        for (const auto &line : file) add(line);
         section(tr("STREAMS"));
-        for (const auto &[k, v] : p.info()) rows_->add<ValueRow>(k, v);  // translated by the engine
+        for (const auto &line : streams) add(line);
+    }
+
+    // The numbers of the rows shown, changed in place: a rebuild would take the focus from the row it
+    // is on and give it back, a flicker every second. The same rows or none: another stream, a length
+    // now known, no playback any more.
+    void update_info(Ui &ui) {
+        Playback *p = screen_.playback();
+        if (p == nullptr) return refresh(ui);
+        auto [file, streams] = info_lines(*p);
+        Lines lines = std::move(file);
+        lines.insert(lines.end(), streams.begin(), streams.end());
+        bool same = lines.size() == info_rows_.size();
+        for (size_t i = 0; same && i < lines.size(); ++i) same = lines[i].first == info_labels_[i];
+        if (!same) return refresh(ui);
+        for (size_t i = 0; i < lines.size(); ++i)
+            if (info_rows_[i]->value() != lines[i].second) info_rows_[i]->set_value(lines[i].second);
     }
 
     PlayerScreen &screen_;
@@ -1252,6 +1284,8 @@ class PlayerPanel : public View {
     ScrollView *scroll_ = nullptr;
     Column *rows_ = nullptr;
     std::vector<View *> bar_rows_;  // the Player tab's control bar rows
+    std::vector<ValueRow *> info_rows_;      // the Info tab's rows (update_info), and their labels
+    std::vector<std::string> info_labels_;
     int tab_ = 0;
     int moving_ = -1;        // the Queue tab's file being moved
     int queue_focus_ = -1;   // the Queue tab's row to focus once its dialog has gone
