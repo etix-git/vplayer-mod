@@ -13,8 +13,16 @@
 namespace vplayer {
 
 // The removable volumes to browse. On a desktop, VPLAYER_EXTRA_ROOT=/some/folder adds that folder as
-// one more volume (for host runs and screenshots); the TV never sets it.
+// one more volume (for host runs and screenshots); the TV never sets it. On the TV they are named
+// for people: "USB drive sda1", "CD/DVD drive sr0" (a disc scripts/usb-mount.sh mounted).
 std::vector<wnk::platform::RemovableVolume> media_volumes();
+// A CD/DVD drive's disc: /tmp/usb/sr0/sr0 (the kernel's names for such drives: sr0, sr1, ...).
+bool is_disc_volume(const wnk::platform::RemovableVolume &v);
+// The CD/DVD drives plugged in ("sr0", "sr1"), from /proc/diskstats (`text`), which lists a drive
+// with or without a disc in it (/proc/partitions only shows one whose size the kernel knows).
+std::vector<std::string> parse_optical_drives(const std::string &diskstats);
+// The same from the TV's /proc/diskstats (the jail's /proc is the TV's); empty off the TV.
+std::vector<std::string> optical_drives();
 
 // The same mount points in the same order (to notice drives coming and going).
 bool same_volumes(const std::vector<wnk::platform::RemovableVolume> &a,
@@ -78,7 +86,8 @@ bool has_dates(const std::vector<wnk::platform::FileEntry> &entries);
 // A date for people: "Today", "Yesterday", else "12 Mar 2026" (local time); empty for 0.
 std::string date_text(int64_t seconds, int64_t now_seconds);
 
-// The file name without its extension, for titles ("Film (2025)" for "Film (2025).mkv").
+// The file name without its extension, for titles ("Film (2025)" for "Film (2025).mkv"); a name
+// whose last dot starts no extension ("Mr. Robot") as it is.
 std::string display_name(const std::string &name);
 // A position for people: "4:05", "1:02:03".
 std::string clock_text(int64_t ms);

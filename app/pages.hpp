@@ -32,6 +32,8 @@ enum class PlayOrigin : uint8_t { Ui, Launch };
 // What pages need from the app: the shell's services and the main screen's navigation.
 struct Services {
     wnk::app::Context *ctx = nullptr;
+    // The key/value store: Pylon's own, also under Media Player's ID (default_player.hpp); not ctx->store().
+    wnk::storage::KeyValueStore *store = nullptr;
     PlayHistory *history = nullptr;  // resume points, "Continue watching" (main thread)
     const AppSettings *settings = nullptr;
     // Changes the settings and stores them (main thread). The change may be kept and run again once
@@ -57,6 +59,8 @@ struct Services {
     // entries' paths are libVLC addresses); `shuffle`: queue[index] first, the rest in a random order
     // (the Queue tab turns it off again).
     std::function<void(std::vector<wnk::platform::FileEntry> queue, size_t index, bool shuffle)> play_queue;
+    // Opens the picture viewer on queue[index] (image_viewer.hpp); left/right step through the queue.
+    std::function<void(std::vector<wnk::platform::FileEntry> queue, size_t index)> view_images;
     std::function<void()> open_stream;  // the Network tab's "Open a network stream" dialog
     // Music in the background (PlayerScreen): the player hands itself over, and says when it stopped.
     std::function<void(wnk::ui::Ui &)> player_to_background;
@@ -121,6 +125,7 @@ class HomePage : public Page {
     void show_recent(wnk::ui::Ui &ui, std::vector<wnk::platform::FileEntry> files);
     void show_continue(wnk::ui::Ui &ui);  // the feature and the "Also in progress" row
     void show_recent_rail();
+    void show_resume_picture(const ui::TileSpec &t);  // the feature's picture
     void play_continue(size_t index, bool from_start);
     std::string no_drive_text() const;  // the row's note when no drive can be read
 

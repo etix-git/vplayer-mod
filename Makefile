@@ -37,8 +37,9 @@ JOBS        ?= $(shell nproc)
 UID_GID     := $(shell id -u):$(shell id -g)
 TTY         := $(shell [ -t 0 ] && echo -it)
 
-# The webOS native app kit, pinned. KIT=/abs/path mounts a local checkout instead.
-KIT_REPO    ?= https://github.com/Native-Webos/webos-native-app-kit.git
+# The webOS native app kit, pinned. KIT=/abs/path mounts a local checkout instead. Our fork keeps the
+# pinned commit; the original is https://github.com/Native-Webos/webos-native-app-kit.git.
+KIT_REPO    ?= https://github.com/etix-git/webos-native-app-kit.git
 KIT_REF     ?= c99eafc64fba34e4bf7640a422edf10542fbd4ed
 VLC_VERSION ?= 3.0.24
 # Where VLC comes from (github.com/videolan/vlc.git is VideoLAN's own copy). The contribs' tarballs
@@ -63,8 +64,9 @@ VOL_HOME      := vplayer-home
 # build/ as a symlink: its target, mounted at its own path so the link resolves in the containers.
 BUILD_REAL := $(if $(shell test -L $(ROOT)/build && test -d $(ROOT)/build && echo y),$(realpath $(ROOT)/build))
 VOLUMES  := $(if $(BUILD_REAL),-v $(BUILD_REAL):$(BUILD_REAL)) -v $(VOL_APP_BUILD):$(ROOT)/app/build
-# In build/: libvlc/build.sh's steps finished (it has no marker of its own).
-CONTRIBS_DONE := build/libvlc/.contribs-done
+# In build/: libvlc/build.sh's steps finished (it has no marker of its own). -2: the disc tools'
+# contribs (0.1.5) were added, -3: libfuse static; contribs.sh skips what is already built.
+CONTRIBS_DONE := build/libvlc/.contribs-done-3
 RUNTIME_DONE  := build/libvlc/.runtime-done
 DIST_IN  := app/build/webos-release/dist
 DIST     := dist
@@ -91,7 +93,7 @@ LIBVLC = IMAGE=$(IMAGE) JOBS=$(JOBS) VLC_VERSION=$(VLC_VERSION) VLC_REPO=$(VLC_R
 	CONTRIB_MIRROR=$(CONTRIB_MIRROR) libvlc/build.sh
 
 # The repository whose releases the manifest points at (app/tools/make-manifest.py).
-REPO        ?= https://github.com/Native-Webos/vplayer
+REPO        ?= https://github.com/etix-git/vplayer-mod
 
 ipk_latest = $(shell ls -t $(DIST)/$(APP_ID)_*_arm.ipk 2>/dev/null | head -n 1)
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "videos_page.hpp"
 
+#include "kit_compat/cell_refresh.hpp"
 #include "library.hpp"
 #include "thumbnails.hpp"
 #include "tr.hpp"
@@ -113,11 +114,21 @@ void VideosPage::on_shown(Ui &ui) {
 
 void VideosPage::update(Ui &ui, float dt) {
     Page::update(ui, dt);
-    // Back from the player, a mark changed, or new thumbnails: the tiles follow.
+    // Back from the player or a mark changed: the tiles follow. Only while the viewer is here (the
+    // player covers the page meanwhile; on_shown catches up).
     const bool played = s_.history != nullptr && s_.history->generation() != history_gen_;
-    const bool thumbs = s_.thumbnails != nullptr && s_.thumbnails->generation() != thumbs_gen_;
-    // Only while the viewer is here (the player covers the page meanwhile; on_shown catches up).
-    if ((played || thumbs) && ui.has_focus_within(this) && !items_all_.empty()) refresh(ui);
+    if (played && ui.has_focus_within(this) && !items_all_.empty()) {
+        refresh(ui);
+    } else if (s_.thumbnails != nullptr && s_.thumbnails->generation() != thumbs_gen_) {
+        // New thumbnails: into the tiles on screen, in place, as on Home (KIT-GAP(cell-refresh)): made
+        // again, every tile would blink. Tiles made later take theirs from the factory.
+        thumbs_gen_ = s_.thumbnails->generation();
+        compat::for_each_live_cell(items_->collection(), [this](size_t i, View &cell) {
+            const platform::FileEntry *f = tile_file(i);
+            if (f == nullptr) return;
+            if (const std::string url = s_.thumbnails->get(*f); !url.empty()) ui::set_thumbnail(&cell, url);
+        });
+    }
     poll_ += dt;
     if (poll_ < kPollSeconds || !scanned_) return;
     poll_ = 0;
@@ -165,6 +176,19 @@ size_t VideosPage::next_episode(const VideoItem &show) const {
         if (h == nullptr || !h->watched) return k;
     }
     return 0;
+}
+
+// The file whose picture tile i shows, as show_all and show_show make them: a video, or a show's next
+// episode; in a show, its next episode ("Play ...") first, then the episodes. Null past the end.
+const platform::FileEntry *VideosPage::tile_file(size_t i) const {
+    if (show_ < 0) {
+        if (i >= listed_.size()) return nullptr;
+        const VideoItem &v = items_all_[listed_[i]];
+        return v.show ? &v.files[next_episode(v)] : &v.files.front();
+    }
+    const VideoItem &sh = items_all_[static_cast<size_t>(show_)];
+    if (i == 0) return &sh.files[next_episode(sh)];
+    return i - 1 < sh.files.size() ? &sh.files[i - 1] : nullptr;
 }
 
 void VideosPage::show_all(Ui &ui, size_t focus) {

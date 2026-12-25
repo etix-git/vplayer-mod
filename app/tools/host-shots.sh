@@ -9,8 +9,25 @@ out="${1:?usage: tools/host-shots.sh OUT_DIR [SAMPLE_FOLDER]}"
 mkdir -p "$out"
 [[ -n "${2:-}" ]] && export VPLAYER_EXTRA_ROOT="$2"
 
+# SETTINGS='{...}' before shot: those stored settings (the rest default), in a home of the shot's own
+# (the kit's file store: a header line, then the JSON).
+seed_home() {  # settings-json → prints the new HOME
+    local home; home=$(mktemp -d)
+    python3 -I - "$home" "$1" <<'PY'
+import os, sys, zlib
+home, v = sys.argv[1], sys.argv[2].encode()
+d = os.path.join(home, ".local/share/com.sostk.vplayer/kv")
+os.makedirs(d, exist_ok=True)
+with open(os.path.join(d, "settings.kv"), "wb") as f:
+    f.write(b"WNKKV1 1 %d %08x\n" % (len(v), zlib.crc32(v)) + v)
+PY
+    echo "$home"
+}
+
 shot() {  # name keys [launch-params-json]
-    SDL_VIDEODRIVER=offscreen APP_VPLAYER_KEYS="$2" APP_VPLAYER_SHOT="$out/$1.bmp" \
+    local home="$HOME"
+    [[ -n "${SETTINGS:-}" ]] && home=$(seed_home "$SETTINGS")
+    HOME="$home" SDL_VIDEODRIVER=offscreen APP_VPLAYER_KEYS="$2" APP_VPLAYER_SHOT="$out/$1.bmp" \
         timeout 60 build/host-debug/vplayer ${3:+"$3"} >"$out/$1.log" 2>&1 || echo "$1: exit $?"
     python3 -I -c "import sys; from PIL import Image; Image.open(sys.argv[1]).convert('RGB').save(sys.argv[2])" \
         "$out/$1.bmp" "$out/$1.png" && rm -f "$out/$1.bmp"
@@ -31,3 +48,37 @@ shot 7-about       "wait@1000,Left,wait@200,Down,Down,Down,Down,Down,Down,wait@2
 shot 8-player      "wait@1500,wait@10" '{"play":"/demo/Mountain Trip (2025) 2160p.mkv"}'
 shot 9-player-seek "wait@1200,Up,wait@300,Right,wait@500,wait@10" '{"play":"/demo/Mountain Trip (2025) 2160p.mkv"}'
 shot 10-player-bare "wait@5500,wait@10" '{"play":"/demo/Mountain Trip (2025) 2160p.mkv"}'
+
+# The clocks and the control bar's look (Settings → Clock; the player panel's Player tab), measured from
+# the screen's edges, not the pages' safe margins.
+demo='{"play":"/demo/Mountain Trip (2025) 2160p.mkv"}'
+SETTINGS='{"ui_clock":{"mode":1,"right":true,"bottom":false,"margin_x":16,"margin_y":8,"size":2}}' \
+    shot 20-home-clock "wait@1500,wait@10"
+SETTINGS='{"clock":{"show":true,"corner":1,"margin_x":20,"margin_y":20,"size":2}}' \
+    shot 21-player-clock "wait@5500,wait@10" "$demo"
+SETTINGS='{"clock":{"show":true,"corner":0,"margin_x":20,"margin_y":20,"size":2},"bar_opacity":70,"bar_margin":48}' \
+    shot 22-player-bar-float "wait@1500,wait@10" "$demo"
+# The panel's Player tab (opened by launch parameter, focus on its first row, Opacity): the control bar
+# rows, then (Down past the bar's 4 and the subtitles' 10) the clock's 5, down to Size.
+panel='{"play":"/demo/Mountain Trip (2025) 2160p.mkv","panel":"player"}'
+shot 23-player-panel-bar "wait@3000,wait@10" "$panel"
+SETTINGS='{"clock":{"show":true,"corner":0,"margin_x":20,"margin_y":20,"size":2}}' \
+    shot 24-player-panel-clock "wait@3000,$(printf 'Down,%.0s' {1..18})wait@700,wait@10" "$panel"
+# The picture viewer's panel (Down shows it), as the player's bar: a band at the screen's edge.
+pics="$out/pictures"
+mkdir -p "$pics"
+python3 -I - "$pics" <<'PY'
+import sys
+from PIL import Image
+for name, a, b in (("forest", (20, 70, 40), (40, 200, 60)), ("sea", (20, 60, 200), (30, 200, 210)),
+                   ("sunset", (250, 120, 30), (255, 220, 40))):
+    img = Image.new("RGB", (960, 540))
+    px = img.load()
+    for y in range(540):
+        c = tuple(a[i] + (b[i] - a[i]) * y // 539 for i in range(3))
+        for x in range(960):
+            px[x, y] = c
+    img.save(f"{sys.argv[1]}/{name}.png")
+PY
+VPLAYER_EXTRA_ROOT="$pics" shot 25-viewer-panel "wait@1800,Return,wait@1200,Down,wait@800,wait@10" "{\"browse\":\"$pics\"}"
+

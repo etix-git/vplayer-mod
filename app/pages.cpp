@@ -3,6 +3,9 @@
 
 #include <sys/stat.h>
 
+#include "images.hpp"
+#include "kit_compat/cell_refresh.hpp"
+#include "kit_compat/image_kinds.hpp"
 #include "library.hpp"
 #include "thumbnails.hpp"
 #include "tr.hpp"
@@ -61,6 +64,9 @@ std::string parent_of(const std::string &path) {
     const size_t slash = path.rfind('/');
     return slash == std::string::npos || slash == 0 ? std::string("/") : path.substr(0, slash);
 }
+
+// A picture larger than this shows its icon on its tile, not itself.
+constexpr uint64_t kTilePictureMaxBytes = 8u << 20;
 
 }  // namespace
 
@@ -137,7 +143,12 @@ TileSpec entry_tile(const platform::FileEntry &e, Thumbnails *thumbs) {
             t.subtitle = tr("Playlist · {format}", {{"format", extension_upper(e.name)}});
             break;
         case platform::FileKind::Image:
+            // The picture itself where the kit reads it as it is (it decodes at the tile's size); the
+            // icon for the formats libVLC makes and for files too big to decode for a tile.
+            if (!vlc_image(e.name) && e.size > 0 && e.size <= kTilePictureMaxBytes) t.image_url = "file://" + e.path;
             t.icon_url = ui::icon("image");
+            t.tint = ui::tint_for(e.name);
+            t.badge = extension_upper(e.name);
             t.subtitle = tr("Picture · {size}", {{"size", size}});
             break;
         default:
@@ -366,13 +377,18 @@ void HomePage::update(Ui &ui, float dt) {
     if (s_.thumbnails != nullptr && (s_.thumbnails->generation() != thumbs_gen_ || !thumbs_seen_)) {
         thumbs_seen_ = true;
         thumbs_gen_ = s_.thumbnails->generation();
-        if (!recent_.empty()) {
-            const bool had = ui.has_focus_within(rail_);
-            const size_t at = rail_->focused_index();
-            show_recent_rail();
-            if (had && !ui.pointer_active()) rail_->focus_index(ui, at);  // the pointer: where the wheel left it
-        }
-        if (!continue_.empty()) show_continue(ui);
+        // Into the tiles on screen, in place (KIT-GAP(cell-refresh)): rebuilding the rows would make
+        // every tile again, and each would blink. Tiles made later take theirs from the factory.
+        compat::for_each_live_cell(*rail_, [this](size_t i, View &cell) {
+            if (i >= recent_.size()) return;
+            if (const std::string url = s_.thumbnails->get(recent_[i]); !url.empty()) ui::set_thumbnail(&cell, url);
+        });
+        compat::for_each_live_cell(*more_, [this](size_t i, View &cell) {
+            if (i + 1 >= continue_.size()) return;
+            const std::string url = continue_tile(continue_[i + 1], s_.thumbnails).image_url;
+            if (!url.empty()) ui::set_thumbnail(&cell, url);
+        });
+        if (!continue_.empty()) show_resume_picture(continue_tile(continue_.front(), s_.thumbnails));
     }
     // Resume points changed (a file was played): the feature and the row follow.
     if (s_.history != nullptr && s_.history->loaded() && s_.history->generation() != history_gen_) {
@@ -406,10 +422,8 @@ void HomePage::show_continue(Ui &ui) {
         resume_title_->set_text(t.title);
         resume_detail_->set_text(t.corner.empty() ? t.subtitle : t.subtitle + " · " + t.corner);
         resume_pic_->set_background(t.tint, 32);
-        resume_img_->set_url(t.image_url);
-        resume_img_->set_visible(!t.image_url.empty());
         resume_icon_->set_url(t.icon_url);
-        resume_icon_->set_visible(t.image_url.empty());
+        show_resume_picture(t);
         const float p = std::clamp(t.progress < 0 ? 0.0f : t.progress, 0.001f, 0.999f);
         resume_bar_->set_width(Dim::fill(p));
         resume_rest_->set_width(Dim::fill(1 - p));
@@ -434,6 +448,14 @@ void HomePage::show_continue(Ui &ui) {
             ui.focus_within(resume_);
         }
     }
+}
+
+// The feature's picture, or its icon until there is one. The same picture again changes nothing (new
+// thumbnails come while it shows).
+void HomePage::show_resume_picture(const TileSpec &t) {
+    if (resume_img_->url() != t.image_url) resume_img_->set_url(t.image_url);
+    resume_img_->set_visible(!t.image_url.empty());
+    resume_icon_->set_visible(t.image_url.empty());
 }
 
 void HomePage::refresh_volumes(Ui &ui, bool force) {
@@ -548,7 +570,7 @@ void BrowsePage::show_items() {
             TileSpec t;
             t.title = v.name;
             t.subtitle = volume_detail(v);
-            t.icon_url = ui::icon("usb");
+            t.icon_url = ui::icon(is_disc_volume(v) ? "disc" : "usb");
             return t;
         });
         return;
@@ -602,21 +624,27 @@ void BrowsePage::on_shown(Ui &ui) {
 
 void BrowsePage::update(Ui &ui, float dt) {
     Page::update(ui, dt);
-    // New thumbnails, or the thumbnailer just started (libVLC comes up after the page was built: the
-    // tiles made before it asked for none).
-    // ... or a file played (back from the player) or marked: its watched mark or progress.
-    const bool played = s_.history != nullptr && s_.history->generation() != played_gen_;
-    if (played || (s_.thumbnails != nullptr && (s_.thumbnails->generation() != thumbs_gen_ || !thumbs_seen_))) {
-        if (s_.thumbnails != nullptr) {
-            thumbs_seen_ = true;
-            thumbs_gen_ = s_.thumbnails->generation();
-        }
-        if (s_.history != nullptr) played_gen_ = s_.history->generation();
+    // A file played (back from the player) or marked: its watched mark or progress.
+    if (s_.history != nullptr && s_.history->generation() != played_gen_) {
+        played_gen_ = s_.history->generation();
         if (!folder_.empty() && !entries_.empty()) {
             const bool had = ui.has_focus_within(items_);
             const size_t at = items_->focused_index();
             show_items();
             if (had && !ui.pointer_active()) items_->focus_index(ui, at);  // the pointer: where the wheel left it
+        }
+    }
+    // New thumbnails, or the thumbnailer just started (libVLC comes up after the page was built: the
+    // tiles made before it asked for none): in place, as on Home (KIT-GAP(cell-refresh)). The drives'
+    // list has none.
+    if (s_.thumbnails != nullptr && (s_.thumbnails->generation() != thumbs_gen_ || !thumbs_seen_)) {
+        thumbs_seen_ = true;
+        thumbs_gen_ = s_.thumbnails->generation();
+        if (!folder_.empty()) {
+            compat::for_each_live_cell(items_->collection(), [this](size_t i, View &cell) {
+                if (i >= entries_.size()) return;
+                if (const std::string url = s_.thumbnails->get(entries_[i]); !url.empty()) ui::set_thumbnail(&cell, url);
+            });
         }
     }
     poll_ += dt;
@@ -694,6 +722,7 @@ void BrowsePage::open(Ui &ui, const std::string &folder, const std::string &focu
         [folder](const wnk::async::CancellationToken &) {
             std::pair<std::vector<platform::FileEntry>, std::string> r;
             platform::list_folder(folder, &r.first, &r.second);
+            for (auto &e : r.first) compat::fix_kind(e);  // KIT-GAP(image-ext): TIFF, PSD... as pictures
             return r;
         },
         [this, focus_path](std::pair<std::vector<platform::FileEntry>, std::string> r) {
@@ -785,6 +814,18 @@ void BrowsePage::activate(Ui &ui, size_t i) {
         case platform::FileKind::Subtitle:
             ui.toast(tr("Subtitle files are used automatically when the video next to them plays."));
             break;
+        case platform::FileKind::Image: {
+            // The folder's pictures, in the order shown, for left/right.
+            std::vector<platform::FileEntry> pictures;
+            size_t at = 0;
+            for (const auto &x : entries_) {
+                if (x.kind != platform::FileKind::Image) continue;
+                if (x.path == e.path) at = pictures.size();
+                pictures.push_back(x);
+            }
+            if (s_.view_images) s_.view_images(std::move(pictures), at);
+            break;
+        }
         default:
             if (is_disc(e)) {
                 s_.play(e);

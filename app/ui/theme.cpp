@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/theme.hpp"
 
+#include "kit_compat/image_fade.hpp"
 #include "tr.hpp"
 
 #include "wnk/log.hpp"
@@ -26,6 +27,45 @@ const Palette *g_palette = nullptr;
 Color rgba(uint32_t rgb, uint32_t alpha = 0xFF) { return Color::hex((rgb << 8) | (alpha & 0xFF)); }
 // Text and marks on a solid white focus.
 const Color kInk = Color::hex(0x0B0B0FFF), kInkSoft = Color::hex(0x3A3A46FF);
+
+// A thumbnail's bottom layer: its icon, or a channel logo, centred, at that size. The icon shows once
+// loaded, with no grey placeholder before it (KIT-GAP(image-fade)).
+View &icon_layer(View &thumb, const TileSpec &spec, Size icon, Size logo) {
+    auto &layer = thumb.add<View>();
+    layer.set_width(Dim::fill());
+    layer.set_height(Dim::fill());
+    const bool is_logo = !spec.logo_url.empty();
+    if (is_logo || !spec.icon_url.empty()) {
+        auto &img = layer.add<compat::FadeInImage>(is_logo ? spec.logo_url : spec.icon_url, 0.1f);
+        img.set_fit(ImageFit::Contain);
+        img.set_size(is_logo ? logo.w : icon.w, is_logo ? logo.h : icon.h);
+        img.set_align(Align::Center, Align::Center);
+    }
+    return layer;
+}
+
+// The slot over it that holds the picture filling the thumbnail (empty until there is one).
+View &image_slot(View &thumb) {
+    auto &slot = thumb.add<View>();
+    slot.set_width(Dim::fill());
+    slot.set_height(Dim::fill());
+    return slot;
+}
+
+// Puts the picture at `url` in the slot (in place of the one there), to fade in over the icon layer
+// once loaded (KIT-GAP(image-fade)). The same URL again changes nothing.
+void put_image(View &slot, View &icons, std::string &current, const std::string &url) {
+    if (url == current) return;
+    current = url;
+    slot.clear_children();
+    icons.set_opacity(1);  // until the new picture is in
+    if (url.empty()) return;
+    auto &img = slot.add<compat::FadeInImage>(url);
+    img.set_fit(ImageFit::Cover);
+    img.set_width(Dim::fill());
+    img.set_height(Dim::fill());
+    img.set_covers(&icons);
+}
 }  // namespace
 
 void set_palette(const std::string &id) {
@@ -299,35 +339,19 @@ Tile::Tile(const TileSpec &spec) : Column(12), title_(spec.title), subtitle_(spe
     set_focusable(true);
     set_focus_ring(true, 22);
 
+    // The thumbnail, bottom up: the tint with the icon (or logo) in the middle, the picture filling it
+    // (set_image), then the badges, inset by their layer's padding.
     auto &thumb = add<View>();
     thumb_ = &thumb;
     thumb.set_height(Dim::fixed(metric::tile_thumb_h));
     thumb.set_background(spec.tint, 22);
-    View *chips = &thumb;
-    if (!spec.image_url.empty()) {
-        // The picture fills the thumbnail; the badges sit on it, inset by an overlay's padding.
-        auto &img = thumb.add<ImageView>(spec.image_url);
-        img.set_fit(ImageFit::Cover);
-        img.set_width(Dim::fill());
-        img.set_height(Dim::fill());
-        chips = &thumb.add<View>();
-        chips->set_width(Dim::fill());
-        chips->set_height(Dim::fill());
-        chips->set_padding(Insets::all(12));
-    } else {
-        thumb.set_padding(Insets::all(12));
-        if (!spec.logo_url.empty()) {
-            auto &img = thumb.add<ImageView>(spec.logo_url);
-            img.set_fit(ImageFit::Contain);
-            img.set_size(220, 120);
-            img.set_align(Align::Center, Align::Center);
-        } else if (!spec.icon_url.empty()) {
-            auto &img = thumb.add<ImageView>(spec.icon_url);
-            img.set_fit(ImageFit::Contain);
-            img.set_size(64, 64);
-            img.set_align(Align::Center, Align::Center);
-        }
-    }
+    icon_layer_ = &icon_layer(thumb, spec, Size{64, 64}, Size{220, 120});
+    image_slot_ = &image_slot(thumb);
+    View *chips = &thumb.add<View>();
+    chips->set_width(Dim::fill());
+    chips->set_height(Dim::fill());
+    chips->set_padding(Insets::all(12));
+    set_image(spec.image_url);
     if (!spec.badge.empty()) chips->add<Chip>(spec.badge).set_align(Align::Start, Align::Start);
     if (spec.on_menu) {
         auto &more = chips->add<IconButton>(icon("more"), tr("Options"), spec.on_menu, 44);
@@ -367,6 +391,8 @@ Tile::Tile(const TileSpec &spec) : Column(12), title_(spec.title), subtitle_(spe
 }
 
 Rect Tile::focus_bounds() const { return thumb_->frame(); }
+
+void Tile::set_image(const std::string &url) { put_image(*image_slot_, *icon_layer_, image_url_, url); }
 
 void Tile::on_focus_changed(Ui &, bool focused) { set_translation({0, focused ? -6.0f : 0.0f}); }
 
@@ -564,22 +590,10 @@ ListRow::ListRow(const TileSpec &spec)
     const Color c = spec.tint;
     const bool plain = c.r == col::surface.r && c.g == col::surface.g && c.b == col::surface.b;
     thumb.set_background(plain ? col::raised : c, 12);
-    if (!spec.image_url.empty()) {
-        auto &img = thumb.add<ImageView>(spec.image_url);
-        img.set_fit(ImageFit::Cover);
-        img.set_width(Dim::fill());
-        img.set_height(Dim::fill());
-    } else if (!spec.logo_url.empty()) {
-        auto &img = thumb.add<ImageView>(spec.logo_url);
-        img.set_fit(ImageFit::Contain);
-        img.set_size(120, 64);
-        img.set_align(Align::Center, Align::Center);
-    } else if (!spec.icon_url.empty()) {
-        auto &img = thumb.add<ImageView>(spec.icon_url);
-        img.set_fit(ImageFit::Contain);
-        img.set_size(40, 40);
-        img.set_align(Align::Center, Align::Center);
-    }
+    // Bottom up, as a Tile's: the icon (or logo), the picture (set_image), the progress bar.
+    icon_layer_ = &icon_layer(thumb, spec, Size{40, 40}, Size{120, 64});
+    image_slot_ = &image_slot(thumb);
+    set_image(spec.image_url);
     if (spec.progress >= 0) {  // watched so far, along the thumbnail's bottom
         const float p = std::clamp(spec.progress, 0.0f, 1.0f);
         auto &track = thumb.add<Row>(0);
@@ -640,6 +654,16 @@ void ListRow::on_focus_changed(Ui &, bool focused) {
     if (badge_ != nullptr) {
         badge_->set_background(focused ? ink : col::raised, 17 * 0.5f);
         badge_->set_color(col::text);
+    }
+}
+
+void ListRow::set_image(const std::string &url) { put_image(*image_slot_, *icon_layer_, image_url_, url); }
+
+void set_thumbnail(View *cell, const std::string &url) {
+    if (auto *t = dynamic_cast<Tile *>(cell)) {
+        t->set_image(url);
+    } else if (auto *r = dynamic_cast<ListRow *>(cell)) {
+        r->set_image(url);
     }
 }
 
@@ -982,17 +1006,11 @@ void ScreenClock::draw(Ui &ui) {
     const float cap_h = ts.size * 0.727f;
     // From the screen's corner, whatever padding the screen holding it has.
     const Rect a = ui.root().frame();
-    float baseline = a.y + ui_clock_baseline(look_.bottom, look_.margin_y, cap_h, a.h);
+    // Every corner the same way, the default top right too: the distances from the screen's edges, not
+    // from the safe margins the pages keep.
+    const float baseline = a.y + ui_clock_baseline(look_.bottom, look_.margin_y, cap_h, a.h);
     const float mx = static_cast<float>(std::clamp(look_.margin_x, kUiClockMinMargin, 200));
-    float x = look_.right ? a.x + a.w - mx - r.measure_text(ts, text_) : a.x + mx;
-    if (look_.right && !look_.bottom) {
-        // Top right (the default): on the pages' title row, inside the safe margins; the distances
-        // chosen in Settings move it further in from there.
-        const float extra_x = mx - kUiClockMinMargin;
-        const float extra_y = static_cast<float>(std::clamp(look_.margin_y, kUiClockMinMargin, 200) - kUiClockMinMargin);
-        baseline = a.y + metric::screen_y + (metric::top_bar_h + cap_h) / 2 + extra_y;
-        x = a.x + a.w - metric::screen_x - extra_x - r.measure_text(ts, text_);
-    }
+    const float x = look_.right ? a.x + a.w - mx - r.measure_text(ts, text_) : a.x + mx;
     r.draw_text(ts, {x, baseline}, text_);
 }
 

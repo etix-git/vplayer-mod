@@ -34,6 +34,7 @@ class VideosPage : public Page {
     bool has_menu(size_t i) const;
     void item_menu(wnk::ui::Ui &ui, size_t i);
     size_t next_episode(const VideoItem &show) const;  // the first one not watched (0 when all are)
+    const wnk::platform::FileEntry *tile_file(size_t i) const;  // the file whose picture tile i shows
     std::string empty_text() const;
 
     Services &s_;

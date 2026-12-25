@@ -1,3 +1,46 @@
+> **This is a fork.** [etix-git/vplayer-mod](https://github.com/etix-git/vplayer-mod) is a modified
+> version of [Native-Webos/vplayer](https://github.com/Native-Webos/vplayer) (Pylon), kept on the
+> `mod/etix` branch. It is not made, endorsed or supported by the original authors.
+>
+> It keeps the app id `com.sostk.vplayer`: it installs over the original Pylon and keeps its settings,
+> history and saved shares; installing or updating the original (also from the Homebrew Channel)
+> replaces it again. Packages: [Releases](https://github.com/etix-git/vplayer-mod/releases).
+>
+> What it adds:
+>
+> - the picture viewer: Down shows a panel with previous, play/pause and next; play starts a
+>   slideshow, a picture every 2 to 60 s (Settings → Playback → "Slideshow interval"), round and round
+> - another app can start the player with a list: `{"play": url, "queue": [{"url": …, "title": …}, …],
+>   "group": "…"}` (Lampa's [Vplayer plugin](https://github.com/etix-git/lampa-plugins) passes a
+>   series' episodes on TorrServer), so previous/next work and the next episode plays on by itself
+> - on a rooted TV, Settings → Root → "Open Pylon instead of the TV's Media Player" runs the
+>   package's `scripts/default-player.sh` as root: the installed Pylon answers to Media
+>   Player's ID (a read-only overlay with only `appinfo.json` on top), and Homebrew Channel turns it
+>   on again at every TV start (a link in its `init.d`, to the same script).
+>   It then plays what the TV's player gets, `{"payload": [{"fullPath": …, "lastPlayPosition": …}]}`:
+>   Lampa's "WebOS" player, DLNA casting to the TV, the TV's USB files. Under that ID it keeps
+>   Pylon's own settings, history and playlists (the script lets the ID into Pylon's DB8 kind), and
+>   "Share USB drives with root" works there too.
+>   Switching it off removes the link and the overlay. Either way the TV's app manager (SAM)
+>   restarts and closes every open app, Pylon too: a toast says so first, and Pylon does not open
+>   again by itself
+> - core dumps are off (a crash left hundreds of MB in the app's folder); `{"coreDump": true}`
+>   turns them on for one run
+> - a USB CD/DVD drive on a rooted TV, which itself reads no disc: "Share USB drives with root"
+>   mounts data discs (UDF, ISO 9660), DVD-Video (CSS decrypted) and audio CDs (a WAV file per
+>   track) through the TV's FUSE ([docs/USB-DRIVES.md](docs/USB-DRIVES.md#cddvd-drives))
+> - the control bar's opacity (40 to 100 %, the player panel → Player → "Opacity"), which the picture
+>   viewer's panel follows too
+>
+> `make full-sources` fetches the whole source into `third_party/`: the kit from
+> [our fork](https://github.com/etix-git/webos-native-app-kit), VLC and its contribs from VideoLAN
+> ([docs/SOURCES.md](docs/SOURCES.md)). `make manifest TAG=vX.Y.Z` writes the Homebrew Channel
+> manifest.
+>
+> Below is the original project's README, unchanged.
+
+---
+
 # Pylon: libVLC for LG webOS
 
 Pylon (code name VPlayer, app id `com.sostk.vplayer`) is a native LG webOS app that brings VLC's playback engine (libVLC 3.0.24) to the TV: a remote-driven

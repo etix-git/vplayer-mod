@@ -56,7 +56,7 @@ if [[ -n "${CONTRIB_MIRROR:-}" ]]; then
 fi
 make -j"$JOBS" fetch
 if [[ "${FETCH_ONLY:-}" == 1 ]]; then
-    make .sum-smb2    # built below, not in the default set
+    make .sum-smb2 .sum-udfread .sum-cdio .sum-fuse .sum-fuseiso    # built below, not in the default set
     echo "=== contrib tarballs: $VLC_SRC/contrib/tarballs ==="
     exit 0
 fi
@@ -66,4 +66,8 @@ make -j"$JOBS" -k || make
 # discovery) is left out: it does not build against glibc 2.12's headers (struct timespec defined
 # twice), and SMB1 is off by default on current Windows and NAS systems.
 make -j"$JOBS" .smb2
+# Not VLC's: Pylon's disc tools (app/dvd/, scripts/usb-mount.sh) read CDs and DVDs through FUSE, as
+# the TV's kernel has no iso9660 or udf. libudfread and libcdio are linked in statically, libfuse
+# only to link against (the TV has its own), fuseiso is a program; recipes in libvlc/patches/vlc/0020.
+make -j"$JOBS" .udfread .cdio .fuse .fuseiso
 echo "=== contribs done: $CONTRIB_PREFIX ==="

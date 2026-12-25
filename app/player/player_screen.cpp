@@ -1124,6 +1124,11 @@ class PlayerPanel : public View {
     // subtitles look. Each change shows at once.
     void build_player() {
         section(tr("CONTROL BAR"));
+        auto &opacity = rows_->add<Slider>(tr("Opacity"), 40, 100, 5, static_cast<float>(screen_.bar_opacity()),
+                                           [this](Ui &, float v) {
+                                               screen_.set_bar_look(static_cast<int>(std::lround(v)), screen_.bar_margin());
+                                           });
+        opacity.set_format(percent);
         auto &margin = rows_->add<Slider>(tr("Distance from the edge"), 0, 160, 8, static_cast<float>(screen_.bar_margin()),
                                           [this](Ui &, float v) {
                                               screen_.set_bar_look(screen_.bar_opacity(), static_cast<int>(std::lround(v)));
@@ -1136,7 +1141,7 @@ class PlayerPanel : public View {
         auto &skips = rows_->add<Toggle>(tr("Skip buttons"), screen_.skip_buttons(),
                                          [this](Ui &, bool on) { screen_.set_skip_buttons(on); });
         skips.set_description(tr("−10 s and +10 s beside play"));
-        bar_rows_ = {&margin, &hide, &skips};
+        bar_rows_ = {&opacity, &margin, &hide, &skips};
 
         const SubtitleLook &l = screen_.subtitle_look();
         section(tr("SUBTITLES"));
@@ -1434,10 +1439,14 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
 }
 
 void PlayerScreen::apply_bar_look() {
-    // Solid, always (the stored opacity is no longer used: nothing in the player is see-through).
+    // The opacity (the panel's Player tab; 100, solid, by default) is the whole bar's, the title box's
+    // and the format chip's: background, buttons, icons and text. A view's opacity applies to its own
+    // background too, so that is opaque here.
     const Color c{kPanel.r, kPanel.g, kPanel.b, 1.0f};
     titles_box_->set_background(c, 22);
     format_->set_background(c, 11);  // the chip's own radius (size 22)
+    const float a = static_cast<float>(std::clamp(bar_opacity_, 40, 100)) / 100.0f;
+    for (View *v : {static_cast<View *>(bar_), titles_box_, static_cast<View *>(format_)}) v->set_opacity(a);
     // At the bottom edge (0, the default) the bar is a band across the whole screen, its content in the
     // safe margins; further up it floats, rounded, its sides 40 further in than its distance.
     const float m = static_cast<float>(std::clamp(bar_margin_, 0, 160));
@@ -1725,6 +1734,11 @@ void PlayerScreen::apply_session() {
     // What carries over from the previous file, once this one plays (track lists exist by then).
     applied_ = true;
     if (!queue_.empty()) find_sidecars(queue_.current().path);  // playing: any sign-in has happened
+    for (const auto &[path, sub] : given_subtitles_) {
+        if (queue_.empty() || path != queue_.current().path) continue;
+        const bool ok = playback_->add_subtitle_file(sub);
+        WNK_LOGI(kCat, "subtitle file given with it: %s%s", loggable(sub).c_str(), ok ? "" : " (not added)");
+    }
     apply_speed();
     playback_->apply_audio_effects(settings_.effects());  // live parts (the rest came with the open)
     if (settings_.deinterlace > 0) playback_->set_deinterlace(kDeinterlace[settings_.deinterlace]);
@@ -2242,6 +2256,10 @@ void PlayerScreen::play_at(Ui &ui, size_t index) {
     reopen_.reset();
     effects_wait_s_ = 0;  // the next file opens with the effects as they are
     encoding_wait_s_ = 0;
+    // Another file: its own resume point, not the one this file had yet to reach (the launch
+    // parameter "at", a resume point, when it failed or was skipped before its first frame).
+    start_at_ms_ = -1;
+    resume_note_ = false;
     queue_.go_to(index);
     software_ = false;
     start(ui);
@@ -2255,7 +2273,8 @@ void PlayerScreen::queue_changed() {
     if (queue_.empty()) return;
     const std::string &path = queue_.current().path;
     const std::string folder = path.substr(0, path.rfind('/'));
-    std::string sub = folder.substr(folder.rfind('/') + 1);
+    // The list's name when another app gave one (set_group), else the folder's.
+    std::string sub = group_.empty() ? folder.substr(folder.rfind('/') + 1) : group_;
     if (queue_.size() > 1)
         sub = tr("{folder} · {index} of {count}",
                  {{"folder", sub}, {"index", std::to_string(queue_.index() + 1)}, {"count", std::to_string(queue_.size())}});
@@ -2713,6 +2732,13 @@ void PlayerScreen::update(Ui &ui, float dt) {
     // Something on screen: a frame drawn by the app, or (video plane) the TV playing.
     const bool shown = playback_->video_plane() ? state == PlayState::Playing || state == PlayState::Paused
                                                 : video_->has_frame();
+    // A start point past the end (a caller's position in other units than ours): from the start.
+    if (start_at_ms_ >= 0 && shown && playback_->length_ms() > 0 && start_at_ms_ >= playback_->length_ms()) {
+        WNK_LOGI(kCat, "start point past the end (%lld ms of %lld): ignored", static_cast<long long>(start_at_ms_),
+                 static_cast<long long>(playback_->length_ms()));
+        resume_note_ = false;
+        start_at_ms_ = -1;
+    }
     if (start_at_ms_ >= 0 && shown && playback_->seekable()) {
         WNK_LOGI(kCat, "starting at %lld ms", static_cast<long long>(start_at_ms_));
         playback_->seek_ms(start_at_ms_);

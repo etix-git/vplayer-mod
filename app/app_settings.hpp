@@ -7,9 +7,13 @@
 //   views           each screen's list or grid view and sort order ("browse", "network", ...)
 //   bar_opacity, bar_margin, bar_hide_s, skip_buttons   the player's control bar (the same tab)
 //   clock           the clock over the playing video (the same tab)
+//   slideshow_s     the picture viewer's slideshow: seconds per picture ("Slideshow interval" in
+//                   Settings; one of slideshow_intervals())
 //   ui_clock        the clock in the app's own screens, in a corner ("Clock" in Settings)
 //   root_usb_share  share USB drives the TV kept from the app, through Homebrew Channel's root
 //                   service ("Share USB drives with root" in Settings; root_usb.hpp)
+//   replace_tv_player  Pylon opens instead of the TV's Media Player ("Open Pylon instead of the TV's
+//                   Media Player" in Settings; default_player.hpp)
 //   ui_language     the UI language picked in Settings ("ru"); empty: the TV's (tr.hpp)
 //   theme           the colour theme picked in Settings ("midnight"); empty: the default (ui/palette.hpp).
 //                   Applied at the next start, from its copy in a file (read_theme_cache)
@@ -48,16 +52,21 @@ struct AppSettings {
     // empty: Automatic, from the subtitle or UI language (subtitle_encoding.hpp)
     std::string subtitle_encoding;
     std::map<std::string, ViewPrefs> views;  // by screen
-    int bar_opacity = 100;  // no longer used: the control bar is always opaque (kept for stored settings)
+    int bar_opacity = 100;  // the control bar's (and the picture viewer's panel's) opacity, 40..100
     int bar_margin = 0;    // its distance from the screen's bottom edge (0..160; 0: a band across the screen)
     int bar_hide_s = 4;    // it hides after this many idle seconds of playing video (1..10)
     bool skip_buttons = false;  // its −10 s / +10 s buttons beside play
+    int slideshow_s = 5;        // the picture viewer's slideshow, seconds per picture (slideshow_intervals())
     ClockLook clock;
     UiClock ui_clock;
     bool root_usb_share = false;  // run scripts/usb-mount.sh as root for unshared drives (root_usb.hpp)
+    bool replace_tv_player = false;  // scripts/default-player.sh on (default_player.hpp)
     std::string ui_language;  // the UI language picked in Settings ("ru"); empty: the TV's (tr.hpp)
     std::string theme;        // the colour theme's id ("midnight"); empty: the default (ui/palette.hpp)
 };
+
+// The slideshow intervals offered in Settings, in seconds: 2, 5, 10, 20, 30, 60.
+const std::vector<int> &slideshow_intervals();
 
 // The languages offered in Settings (name, ISO 639-1 code), in the order shown.
 struct Language {
@@ -75,5 +84,7 @@ AppSettings read_settings(wnk::storage::KeyValueStore *store);
 // The same, but nothing when there is no store or reading failed (the defaults: none were stored).
 std::optional<AppSettings> read_settings_checked(wnk::storage::KeyValueStore *store);
 void save_settings(wnk::storage::KeyValueStore *store, const AppSettings &s, wnk::async::WorkerPool &pool);
+// The same, blocking (a worker): false when it was not stored.
+bool store_settings(wnk::storage::KeyValueStore *store, const AppSettings &s);
 
 }  // namespace vplayer

@@ -30,6 +30,21 @@ TEST("clock_text") {
     CHECK_EQ(clock_text(-5), std::string("0:00"));
 }
 
+TEST("display_name") {
+    CHECK_EQ(display_name("Film (2025).mkv"), std::string("Film (2025)"));
+    CHECK_EQ(display_name("Show.S01E03.1080p.mkv"), std::string("Show.S01E03.1080p"));
+    CHECK_EQ(display_name("Disc.iso"), std::string("Disc"));
+    CHECK_EQ(display_name("Film"), std::string("Film"));
+    CHECK_EQ(display_name(".hidden"), std::string(".hidden"));
+    CHECK_EQ(display_name("Film."), std::string("Film."));
+    // Titles with a dot that starts no extension (Lampa's episode names, DLNA titles): as they are.
+    CHECK_EQ(display_name("Mr. Robot"), std::string("Mr. Robot"));
+    CHECK_EQ(display_name("1. Pilot"), std::string("1. Pilot"));
+    CHECK_EQ(display_name("Show.S01E03"), std::string("Show.S01E03"));
+    CHECK_EQ(display_name("\xD0\xA1\xD0\xB5\xD1\x80\xD0\xB8\xD1\x8F 3. \xD0\x9F\xD0\xB8\xD0\xBB\xD0\xBE\xD1\x82"),
+             std::string("\xD0\xA1\xD0\xB5\xD1\x80\xD0\xB8\xD1\x8F 3. \xD0\x9F\xD0\xB8\xD0\xBB\xD0\xBE\xD1\x82"));
+}
+
 TEST("disc folders and images") {
     using wnk::platform::FileEntry;
     using wnk::platform::FileKind;
