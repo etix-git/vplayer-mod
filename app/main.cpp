@@ -760,29 +760,53 @@ class App : public wnk::app::Delegate {
                      dropped_released_, dropped_frame_);
             dropped_released_ = dropped_frame_ = 0;
         }
-        if (e.down) last_key_ = std::chrono::steady_clock::now();
+        if (e.down) last_input_ = std::chrono::steady_clock::now();
         if (e.down && !e.repeat) {
-            press_at_ = last_key_;
+            press_at_ = last_input_;
             press_frames_ = 0;
         }
         return wnk::app::Delegate::on_key(ctx, e);
     }
 
+    // The pointer (Magic Remote, mouse) and game controllers count as input for pace_frame, like keys.
+    // The kit handles them as before.
+    bool on_pointer(wnk::app::Context &, const wnk::input::PointerEvent &e) override {
+        using T = wnk::input::PointerEvent::Type;
+        if (e.type == T::Move || e.type == T::Press || e.type == T::Release || e.type == T::Wheel)
+            last_input_ = std::chrono::steady_clock::now();
+        return false;
+    }
+    bool on_gamepad(wnk::app::Context &ctx, const wnk::input::GamepadEvent &e) override {
+        last_input_ = std::chrono::steady_clock::now();
+        return wnk::app::Delegate::on_gamepad(ctx, e);
+    }
+
     // Every frame is presented (main(): redraw_on_change), but at rest only every second one at 60 Hz,
-    // to spare the CPU: frames at least kRestFrame apart. Every frame for a second after a key (the
-    // focus ring and the lists move), while the pointer is shown, and on the player's screen (video).
-    // A key ends the wait at once.
-    static constexpr std::chrono::milliseconds kRestFrame{30}, kQuickAfterKey{1000};
-    void pace_frame(wnk::app::Context &ctx) {
+    // to spare the CPU: frames at least kRestFrame apart. Every frame for a second after input (the
+    // focus ring and the lists move) and on the player's screen (video). Input ends the wait at once.
+    // (Not while the kit counts the pointer as shown: after any use of it that could last the whole run.)
+    // Once a minute the log says how the frames went.
+    static constexpr std::chrono::milliseconds kRestFrame{30}, kQuickAfterInput{1000};
+    void pace_frame(wnk::app::Context &) {
         using clock = std::chrono::steady_clock;
         const auto now = clock::now();
-        const bool quick = now - last_key_ < kQuickAfterKey || ctx.ui().pointer_active() ||
-                           (nav_ != nullptr && dynamic_cast<vplayer::PlayerScreen *>(nav_->top()) != nullptr);
-        if (!quick && now - last_frame_ < kRestFrame) {
+        const bool player = nav_ != nullptr && dynamic_cast<vplayer::PlayerScreen *>(nav_->top()) != nullptr;
+        const bool after_input = now - last_input_ < kQuickAfterInput;
+        ++(player ? frames_player_ : after_input ? frames_input_ : frames_rest_);
+        if (!player && !after_input && now - last_frame_ < kRestFrame) {
             const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(last_frame_ + kRestFrame - now);
             SDL_WaitEventTimeout(nullptr, static_cast<int>(left.count()) + 1);  // leaves the event queued
         }
         last_frame_ = clock::now();
+        if (frames_since_ == clock::time_point{}) frames_since_ = now;
+        if (now - frames_since_ >= std::chrono::minutes(1)) log_frames();
+    }
+    void log_frames() {
+        if (frames_rest_ + frames_input_ + frames_player_ == 0) return;
+        WNK_LOGI(kCat, "frames in the last minute: %d at rest, %d after input, %d in the player", frames_rest_,
+                 frames_input_, frames_player_);
+        frames_rest_ = frames_input_ = frames_player_ = 0;
+        frames_since_ = std::chrono::steady_clock::now();
     }
 
     void on_frame(wnk::app::Context &ctx, float dt) override {
@@ -833,6 +857,7 @@ class App : public wnk::app::Delegate {
     }
 
     void on_stop(wnk::app::Context &) override {
+        log_frames();
         cancel_.cancel();
         background_.reset();  // music in the background: its libVLC player before the engine
         services_.thumbnails = nullptr;
@@ -1482,7 +1507,9 @@ class App : public wnk::app::Delegate {
     int dropped_released_ = 0, dropped_frame_ = 0;  // on_key: repeats dropped since the last key-up
     std::chrono::steady_clock::time_point press_at_;  // on_key: the last press, for on_frame's log
     int press_frames_ = -1;                           // frame hooks since it; -1: logged
-    std::chrono::steady_clock::time_point last_key_, last_frame_;  // pace_frame
+    std::chrono::steady_clock::time_point last_input_, last_frame_;  // pace_frame
+    std::chrono::steady_clock::time_point frames_since_;            // pace_frame: the minute's start
+    int frames_rest_ = 0, frames_input_ = 0, frames_player_ = 0;     // frames this minute, by mode
     float quicken_s_ = 1;        // on_frame: since the screens' scrolling was last quickened
     std::vector<std::function<void(vplayer::AppSettings &)>> early_changes_;  // made before they were read
     std::vector<vplayer::MyPlaylist> my_playlists_;
