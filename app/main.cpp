@@ -42,6 +42,7 @@
 #include "wnk/ui/navigation.hpp"
 #include "wnk/ui/widgets.hpp"
 
+#include <SDL.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -755,14 +756,33 @@ class App : public wnk::app::Delegate {
                      dropped_released_, dropped_frame_);
             dropped_released_ = dropped_frame_ = 0;
         }
+        if (e.down) last_key_ = std::chrono::steady_clock::now();
         if (e.down && !e.repeat) {
-            press_at_ = std::chrono::steady_clock::now();
+            press_at_ = last_key_;
             press_frames_ = 0;
         }
         return wnk::app::Delegate::on_key(ctx, e);
     }
 
+    // Every frame is presented (main(): redraw_on_change), but at rest only every second one at 60 Hz,
+    // to spare the CPU: frames at least kRestFrame apart. Every frame for a second after a key (the
+    // focus ring and the lists move), while the pointer is shown, and on the player's screen (video).
+    // A key ends the wait at once.
+    static constexpr std::chrono::milliseconds kRestFrame{30}, kQuickAfterKey{1000};
+    void pace_frame(wnk::app::Context &ctx) {
+        using clock = std::chrono::steady_clock;
+        const auto now = clock::now();
+        const bool quick = now - last_key_ < kQuickAfterKey || ctx.ui().pointer_active() ||
+                           (nav_ != nullptr && dynamic_cast<vplayer::PlayerScreen *>(nav_->top()) != nullptr);
+        if (!quick && now - last_frame_ < kRestFrame) {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(last_frame_ + kRestFrame - now);
+            SDL_WaitEventTimeout(nullptr, static_cast<int>(left.count()) + 1);  // leaves the event queued
+        }
+        last_frame_ = clock::now();
+    }
+
     void on_frame(wnk::app::Context &ctx, float dt) override {
+        pace_frame(ctx);
         key_filter_.new_frame();
         // The press came before this iteration's frame hook; by the next one its frame was swapped.
         if (press_frames_ >= 0 && ++press_frames_ == 2) {
@@ -1454,6 +1474,7 @@ class App : public wnk::app::Delegate {
     int dropped_released_ = 0, dropped_frame_ = 0;  // on_key: repeats dropped since the last key-up
     std::chrono::steady_clock::time_point press_at_;  // on_key: the last press, for on_frame's log
     int press_frames_ = -1;                           // frame hooks since it; -1: logged
+    std::chrono::steady_clock::time_point last_key_, last_frame_;  // pace_frame
     float quicken_s_ = 1;        // on_frame: since the screens' scrolling was last quickened
     std::vector<std::function<void(vplayer::AppSettings &)>> early_changes_;  // made before they were read
     std::vector<vplayer::MyPlaylist> my_playlists_;
@@ -1501,7 +1522,8 @@ int main(int argc, char **argv) {
     config.double_back_exit = false;  // MainScreen asks for the second Back itself, in the app's language
     // Every frame presented, not only changed ones. On the webOS Hub (.98) a still menu made the next
     // frames block in the swap for 0.2-0.6 s (and the TV handed keys over late), while the player,
-    // presenting every frame as video plays, swapped in 15-50 ms.
+    // presenting every frame as video plays, swapped in 15-50 ms. At rest about 30 a second
+    // (App::pace_frame).
     config.redraw_on_change = false;
     return wnk::app::run(argc, argv, config, [toast_place] { return std::make_unique<App>(toast_place); });
 }
