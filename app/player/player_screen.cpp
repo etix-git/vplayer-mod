@@ -190,18 +190,20 @@ class SeekBar : public View {
     static constexpr float kFadeMs = 300;
 
     // A rounded balloon in the theme's accent with the time at `frac`, its tail pointing down at `x`,
-    // its bottom above `top`. The body stays within the bar.
+    // its bottom above `top`. The body stays within the bar, and its size follows the bar's like the
+    // rest of it: a small bar kept the full-size balloon, which rose past the bar's top edge.
     void draw_balloon(Ui &ui, float x, float top, float frac, float alpha) {
         if (length_ms <= 0 || alpha <= 0) return;
         render::Renderer &r = ui.renderer();
         const Rect f = frame();
+        const float k = scale;
         render::TextStyle ts;
         ts.font = ui.theme().bold != render::kNoFont ? ui.theme().bold : ui.theme().regular;
-        ts.size = 28;
+        ts.size = 28 * k;
         const std::string text = clock_text(static_cast<int64_t>(frac * static_cast<float>(length_ms)));
         const float tw = r.measure_text(ts, text);
-        const float w = tw + 28, h = r.line_height(ts) + 12, radius = 12, tail = 8;
-        const float bottom = top - 6 - tail;
+        const float w = tw + 28 * k, h = r.line_height(ts) + 12 * k, radius = 12 * k, tail = 8 * k;
+        const float bottom = top - 6 * k - tail;
         const float bx = std::clamp(x - w / 2, f.x, std::max(f.x, f.x + f.w - w));
         const Rect body{bx, bottom - h, w, h};
         // The theme's colours, read each frame (Settings → Appearance → Theme).
@@ -211,11 +213,11 @@ class SeekBar : public View {
         // The tail: narrowing strips (the renderer has no triangles), kept off the rounded corners.
         const float tx = std::clamp(x, body.x + radius, body.x + body.w - radius);
         for (int i = 0; i < 4; ++i) {
-            const float sw = 12.0f - 3.0f * static_cast<float>(i);
-            r.fill_rect({tx - sw / 2, bottom + 2.0f * static_cast<float>(i), sw, 2}, tone(col::accent));
+            const float sw = (12.0f - 3.0f * static_cast<float>(i)) * k;
+            r.fill_rect({tx - sw / 2, bottom + 2.0f * k * static_cast<float>(i), sw, 2 * k}, tone(col::accent));
         }
         ts.color = tone(col::on_accent);
-        r.draw_text(ts, {body.x + (w - tw) / 2, body.y + 6 + r.ascent(ts)}, text);
+        r.draw_text(ts, {body.x + (w - tw) / 2, body.y + 6 * k + r.ascent(ts)}, text);
     }
 
     PlayerScreen &screen_;
