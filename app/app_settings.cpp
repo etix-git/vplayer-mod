@@ -3,6 +3,7 @@
 
 #include "toast_place.hpp"
 #include "tr.hpp"
+#include "ui/palette.hpp"
 
 #include <cctype>
 
@@ -231,7 +232,7 @@ AppSettings settings_from_json(const std::string &text) {
     if (auto it = j.find("theme"); it != j.end() && it->is_string()) s.theme = it->get<std::string>();
     if (auto it = j.find("focus_colour"); it != j.end() && it->is_string()) s.focus_colour = it->get<std::string>();
     if (auto it = j.find("focus_transparency"); it != j.end() && it->is_number_integer())
-        s.focus_transparency = std::clamp((it->get<int>() + 5) / 10 * 10, 0, 90);
+        s.focus_transparency = ui::clamp_focus_transparency(it->get<int>());
     if (auto it = j.find("toast_place"); it != j.end() && it->is_number_integer())
         s.toast_place = clamp_toast_place(it->get<int>());
     return s;

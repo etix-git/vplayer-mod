@@ -46,8 +46,6 @@ class ImageViewerScreen : public wnk::ui::Screen {
     void set_on_leave(LeaveHook hook) { on_leave_ = std::move(hook); }
     void close(wnk::ui::Ui &ui);
 
-    const wnk::platform::FileEntry &current() const { return queue_[index_]; }
-
  private:
     // `quiet`: the slideshow's step, without the name and details popping up.
     void open(wnk::ui::Ui &ui, size_t index, bool quiet = false);

@@ -98,7 +98,7 @@ REPO        ?= https://github.com/etix-git/vplayer-mod
 ipk_latest = $(shell ls -t $(DIST)/$(APP_ID)_*_arm.ipk 2>/dev/null | head -n 1)
 
 .PHONY: help image volumes kit sources full-sources test host asan run shots libvlc contribs libvlc-rebuild modules \
-	ipk webos install launch close deploy tv-add tv-key tv-list tv-remove manifest source-tarball shell doctor \
+	ipk webos install launch close deploy tv-add tv-default tv-key tv-list tv-remove manifest source-tarball shell doctor \
 	clean distclean purge
 
 help: ## this list

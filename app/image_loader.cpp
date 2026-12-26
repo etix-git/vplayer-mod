@@ -58,10 +58,7 @@ ImageLoader::ImageLoader(std::string cache_dir, CacheLimits limits, wnk::async::
     thread_ = std::thread([this] { run(); });
 }
 
-ImageLoader::~ImageLoader() {
-    shutdown();
-    alive_.reset();
-}
+ImageLoader::~ImageLoader() { shutdown(); }
 
 void ImageLoader::shutdown() {
     {
@@ -142,9 +139,9 @@ void ImageLoader::run() {
                      static_cast<long long>(
                          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()));
         if (job.ticket == 0 || !job.done) continue;
-        main_.post([this, alive = std::weak_ptr<bool>(alive_), ticket = job.ticket, cancel = job.cancel,
+        main_.post([this, alive = lifetime_.weak(), ticket = job.ticket, cancel = job.cancel,
                     done = std::move(job.done), r = std::move(r)] {
-            if (!alive.lock() || cancel->cancelled()) return;
+            if (!alive.alive() || cancel->cancelled()) return;
             live_.erase(ticket);
             done(r);
         });
@@ -240,10 +237,10 @@ ImageLoader::Result ImageLoader::make(const wnk::platform::FileEntry &e, VlcCanc
         }
         const uint64_t size = static_cast<uint64_t>(st.st_size);
         const std::string head = read_head(loc, kHeadBytes);
-        const ImageInfo info = probe_image(head);
+        ImageInfo info;
+        r.route = route_local(e.name, size, head, &info);
         r.width = info.width;
         r.height = info.height;
-        r.route = route_local(e.name, size, head);
         const std::string name = still_name(loc, size, static_cast<int64_t>(st.st_mtime));
         switch (r.route) {
             case ImageRoute::Direct: r.url = "file://" + loc; return r;
@@ -274,10 +271,10 @@ ImageLoader::Result ImageLoader::make(const wnk::platform::FileEntry &e, VlcCanc
             rr.problem = f == FetchResult::TooLarge ? Problem::TooLarge : Problem::Failed;
             return false;
         }
-        const ImageInfo info = probe_image(data);
+        ImageInfo info;
+        rr.route = route_fetched(e.name, data, file_max, &info);
         rr.width = info.width;
         rr.height = info.height;
-        rr.route = route_fetched(e.name, data, file_max);
         switch (rr.route) {
             case ImageRoute::Copy: *bytes = std::move(data); return true;
             case ImageRoute::PrepareJpeg: return prepare(&data, bytes, rr);

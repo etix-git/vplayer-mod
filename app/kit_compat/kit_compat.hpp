@@ -32,6 +32,12 @@
 //   late-release   key_filter.*         compat::RepeatFilter: drops the repeat  a key mapper that drops
 //                                       SDL-webOS adds before a late key-up,    a repeat whose key-up
 //                                       and a held key's past one a frame       is already queued
+//   choice-measure choice_measure.hpp   compat::CachedChoice: a Choice that     a Choice that keeps its
+//                                       measures its options once, not each     value's width
+//                                       time it is drawn
+//   dialog-buttons dialog_buttons.*     compat::fit_dialog_buttons: a dialog's  a Dialog that breaks its
+//                                       buttons in rows or one under another    buttons into rows
+//                                       when one row is wider than its panel
 //
 // Where the rest of the app touches this layer:
 //   - image-ext: compat::fix_kind on Browse's listing (pages.cpp), compat::file_kind in network.cpp
@@ -41,14 +47,19 @@
 //     image_loader.cpp (compat::prepare_jpeg). Without them: a JPEG takes the other kit formats' way;
 //   - image-fade: ui/theme.cpp, the icon layer and the picture slot of Tile and ListRow (icon_layer,
 //     put_image). Without it: ImageView in their place;
-//   - cell-refresh: HomePage::update and BrowsePage::update (pages.cpp) put a new thumbnail into the
-//     tiles on screen (ui::set_thumbnail, ItemsView::collection). Without it: show_rail/show_items;
+//   - cell-refresh: HomePage::update, BrowsePage::update (pages.cpp) and VideosPage::update
+//     (videos_page.cpp) put a new thumbnail into the tiles on screen (ui::set_thumbnail,
+//     ItemsView::collection). Without it: show_rail/show_items;
 //   - focus-speed: App::on_start (quicken_focus_ring) and App::on_frame (quicken_scrolling: the top
 //     dialog each frame, the screens once a second) in main.cpp. Without it: the kit's speed;
 //   - live-theme: ui::apply_focus (ui/theme.cpp), from App::set_focus and App::on_start (main.cpp).
 //     Without it: the focus colour from the next start, from its copy (read_focus_cache);
 //   - late-release: App::on_key and App::on_frame (new_frame) in main.cpp. Without it: the kit's
 //     on_key, every repeat a move;
+//   - choice-measure: ui::CachedChoice (ui/theme.hpp) names it for Settings and the player's panel.
+//     Without it: using CachedChoice = wnk::ui::Choice;
+//   - dialog-buttons: ui::show_dialog (ui/dialogs.cpp), which the app calls instead of
+//     Ui::show_dialog. Without it: show_dialog only shows the dialog;
 //   - CMakeLists.txt: the block marked KIT-GAP(decode-limits) that links libjpeg, and these sources.
 //
 // Removing a gap: delete its files and the lines above that use them (grep KIT-GAP), then the canary.
@@ -57,5 +68,5 @@
 #include "kit_compat/exif.hpp"
 #include "kit_compat/image_kinds.hpp"
 #include "kit_compat/jpeg_prepare.hpp"
-// image_fade.hpp, cell_refresh.hpp, ui_private.hpp and key_filter.hpp are included where they are used: they need the kit's UI or SDL, which
+// image_fade.hpp, cell_refresh.hpp, ui_private.hpp, key_filter.hpp, choice_measure.hpp and dialog_buttons.hpp are included where they are used: they need the kit's UI or SDL, which
 // the code including this header (images.cpp, image_loader.cpp) does not link.

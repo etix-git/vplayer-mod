@@ -85,7 +85,7 @@ class ImageLoader {
     std::unique_ptr<BoundedFileCache> cache_;
     std::atomic<libvlc_instance_t *> vlc_{nullptr};
     wnk::async::MainDispatcher &main_;
-    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
+    wnk::async::Lifetime lifetime_;  // checked by the results posted to the main thread
 
     std::mutex mu_;
     std::condition_variable cv_;

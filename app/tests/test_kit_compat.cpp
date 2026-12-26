@@ -6,6 +6,8 @@
 #include "wnk_test.hpp"
 
 #include "kit_compat/cell_refresh.hpp"
+#include "kit_compat/choice_measure.hpp"
+#include "kit_compat/dialog_buttons.hpp"
 #include "kit_compat/image_fade.hpp"
 #include "kit_compat/key_filter.hpp"
 #include "kit_compat/kit_compat.hpp"
@@ -16,6 +18,8 @@
 #include "wnk/input/input.hpp"
 #include "wnk/platform/files.hpp"
 #include "wnk/ui/collection.hpp"
+#include "wnk/ui/forms.hpp"
+#include "wnk/ui/navigation.hpp"
 #include "wnk/ui/ui.hpp"
 #include "wnk/ui/widgets.hpp"
 
@@ -263,7 +267,8 @@ namespace kui = wnk::ui;
 using wnk::Rect;
 using wnk::Size;
 
-// Records the boxes filled and the pictures drawn (with their opacity); text is half its size wide.
+// Records the boxes filled and the pictures drawn (with their opacity), and counts the text measured;
+// text is half its size wide.
 class Recorder : public wnk::render::Renderer {
  public:
     struct Drawn {
@@ -276,6 +281,7 @@ class Recorder : public wnk::render::Renderer {
         wnk::render::Color colour;
     };
     std::vector<Stroke> strokes;  // the focus ring
+    mutable int measured = 0;     // measure_text calls, draw_text's included
 
     bool filled(const Rect &r) const {
         return std::any_of(fills.begin(), fills.end(), [&r](const Drawn &d) { return d.rect == r; });
@@ -307,6 +313,7 @@ class Recorder : public wnk::render::Renderer {
     }
     float draw_text(const wnk::render::TextStyle &s, wnk::Point, std::string_view t) override { return measure_text(s, t); }
     float measure_text(const wnk::render::TextStyle &s, std::string_view t) const override {
+        ++measured;
         return static_cast<float>(t.size()) * s.size * 0.5f;
     }
     float line_height(const wnk::render::TextStyle &s) const override { return s.size * 1.25f; }
@@ -537,6 +544,70 @@ TEST("live-theme: the ring is drawn in the colour put into live_theme") {
 TEST("canary live-theme: the kit's Ui has no theme setter (else delete live_theme in kit_compat/ui_private.*)") {
     CHECK(!HasSetTheme<kui::Ui>::value);
     CHECK(std::is_const_v<std::remove_reference_t<decltype(std::declval<kui::Ui &>().theme())>>);
+}
+
+// --- choice-measure, dialog-buttons ---
+
+namespace {
+
+// The text measured in one frame with a Choice of 40 options on the screen.
+template <typename C>
+int measured_per_frame() {
+    Screen s;
+    s.ui.root().add<C>("Language", std::vector<std::string>(40, "an option"), 0).set_size(800, 80).set_align(
+        kui::Align::Start, kui::Align::Start);
+    s.frame();
+    const int before = s.r.measured;
+    s.frame();
+    return s.r.measured - before;
+}
+
+// A dialog with five buttons of 20 characters (about 340 wide each here, 1800 in a row) in the kit's
+// panel (920 wide), shown after `prepare` and laid out.
+struct WideButtons {
+    Screen s;
+    std::vector<kui::Button *> buttons;
+    kui::View *panel = nullptr;
+    explicit WideButtons(const std::function<void(kui::Ui &, kui::Dialog &)> &prepare = {}) {
+        auto d = std::make_unique<kui::Dialog>("Title");
+        for (int i = 0; i < 5; ++i) buttons.push_back(&d->add_button(std::string(20, 'x')));
+        panel = d->body().parent();
+        if (prepare) prepare(s.ui, *d);
+        s.ui.show_dialog(std::move(d));
+        for (int i = 0; i < 30; ++i) s.frame();
+    }
+    bool one_row() const {
+        return std::all_of(buttons.begin(), buttons.end(),
+                           [this](const kui::Button *b) { return b->frame().y == buttons.front()->frame().y; });
+    }
+    bool inside() const {
+        const Rect p = panel->frame();
+        return std::all_of(buttons.begin(), buttons.end(), [&p](const kui::Button *b) {
+            return b->frame().x >= p.x - 0.5f && b->frame().right() <= p.right() + 0.5f;
+        });
+    }
+};
+
+}  // namespace
+
+TEST("choice-measure: CachedChoice measures its options once, not each frame") {
+    CHECK(measured_per_frame<compat::CachedChoice>() < 40);
+}
+
+TEST("canary choice-measure: the kit's Choice measures every option each frame (else delete kit_compat/choice_measure.hpp)") {
+    CHECK(measured_per_frame<kui::Choice>() >= 40);
+}
+
+TEST("dialog-buttons: fit_dialog_buttons puts buttons too wide for one row in rows inside the panel") {
+    WideButtons w([](kui::Ui &ui, kui::Dialog &d) { compat::fit_dialog_buttons(ui, d); });
+    CHECK(!w.one_row());
+    CHECK(w.inside());
+}
+
+TEST("canary dialog-buttons: the kit's Dialog runs a wide row of buttons off its panel (else delete kit_compat/dialog_buttons.*)") {
+    WideButtons w;
+    CHECK(w.one_row());
+    CHECK(!w.inside());
 }
 
 namespace {

@@ -40,17 +40,18 @@ VPLAYER_REACH(CollectionSpring, CollectionView, Smoothed, scroll_)
 
 }  // namespace
 
-void quicken_focus_ring(Ui &ui, float rate) {
-    for (Smoothed Ui::*m : {member(UiRingX{}), member(UiRingY{}), member(UiRingW{}), member(UiRingH{})}) (ui.*m).rate = rate;
+void quicken_focus_ring(Ui &ui) {
+    for (Smoothed Ui::*m : {member(UiRingX{}), member(UiRingY{}), member(UiRingW{}), member(UiRingH{})})
+        (ui.*m).rate = kQuickRingRate;
 }
 
-void quicken_scrolling(wnk::ui::View &root, float rate) {
+void quicken_scrolling(wnk::ui::View &root) {
     if (auto *s = dynamic_cast<ScrollView *>(&root)) {
-        (s->*member(ScrollSpring{})).rate = rate;
+        (s->*member(ScrollSpring{})).rate = kQuickScrollRate;
     } else if (auto *c = dynamic_cast<CollectionView *>(&root)) {
-        (c->*member(CollectionSpring{})).rate = rate;
+        (c->*member(CollectionSpring{})).rate = kQuickScrollRate;
     }
-    for (const auto &child : root.children()) quicken_scrolling(*child, rate);
+    for (const auto &child : root.children()) quicken_scrolling(*child);
 }
 
 Theme &live_theme(Ui &ui) { return ui.*member(UiTheme{}); }

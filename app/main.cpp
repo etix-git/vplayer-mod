@@ -475,15 +475,16 @@ class App : public wnk::app::Delegate {
             const bool ok = vui::write_theme_cache(theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id), id);
             WNK_LOGI(kCat, "theme %s stored: %s for the next start", id.c_str(), ok ? "copied" : "not copied");
         }
+        // The copies' folder (prefs_copy.hpp), found once: app_dir_for makes and probes it.
+        prefs_dir_ = theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id);
         // The focus: from its copy too (the first frame); the stored one, when it differs, at once.
         WNK_LOGI(kCat, "focus colour %s, %d %% transparent", vui::focus_colour().id, vui::focus_transparency());
         if (stored) {
-            const vui::FocusChoice want{vui::find_focus_colour(stored->focus_colour).id,
-                                        vui::clamp_focus_transparency(stored->focus_transparency)};
+            const vui::FocusChoice want{vui::find_focus_colour(stored->focus_colour).id, stored->focus_transparency};
             if (want.id != vui::focus_colour().id || want.transparency != vui::focus_transparency()) {
                 vui::set_focus(want.id, want.transparency);
                 vui::apply_focus(ui);
-                const bool ok = vui::write_focus_cache(theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id), want);
+                const bool ok = vui::write_focus_cache(prefs_dir_, want);
                 WNK_LOGI(kCat, "focus colour %s, %d %% transparent stored: shown, %s", want.id.c_str(), want.transparency,
                          ok ? "copied" : "not copied");
             }
@@ -499,8 +500,7 @@ class App : public wnk::app::Delegate {
             ui.set_toast_span(span.left, span.right);
         }
         if (stored && stored->toast_place != services_.toast_place) {
-            const bool ok = vplayer::write_toast_place_cache(theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id),
-                                                             stored->toast_place);
+            const bool ok = vplayer::write_toast_place_cache(prefs_dir_, stored->toast_place);
             WNK_LOGI(kCat, "toast place %s stored: %s for the next start", vplayer::toast_place_id(stored->toast_place),
                      ok ? "copied" : "not copied");
         }
@@ -521,9 +521,8 @@ class App : public wnk::app::Delegate {
             vplayer::save_settings(store_, settings_, services_.ctx->pool());
         };
         services_.store_bar_top = [this](float top) {
-            const auto &l = services_.ctx->launch();
-            if (std::lround(top) == std::lround(vplayer::read_bar_top_cache(theme_cache_dir(l.app_dir, l.app_id)))) return;
-            const bool ok = vplayer::write_bar_top_cache(theme_cache_dir(l.app_dir, l.app_id), top);
+            if (std::lround(top) == std::lround(vplayer::read_bar_top_cache(prefs_dir_))) return;
+            const bool ok = vplayer::write_bar_top_cache(prefs_dir_, top);
             WNK_LOGI(kCat, "control bar reaches %ld px: toasts above it from the next start (%s)", std::lround(top),
                      ok ? "copied" : "not copied");
         };
@@ -645,7 +644,7 @@ class App : public wnk::app::Delegate {
                     early_changes_.clear();
                     vplayer::save_settings(store_, settings_, ctx.pool());
                 }
-                check_tv_player(ctx);
+                check_tv_player();
                 main_->apply_view_prefs(ctx.ui());
                 main_->set_clock(settings_);
                 history_.set_resume(settings_.resume);
@@ -698,7 +697,7 @@ class App : public wnk::app::Delegate {
 
     // Settings → "Open Pylon instead of the TV's Media Player" (default_player.hpp), at start: the
     // script's last output (from the switch, or from the TV's start).
-    void check_tv_player(wnk::app::Context &) {
+    void check_tv_player() {
         if constexpr (!wnk::platform::kIsWebOS) return;
         const std::string log = read_file(vplayer::kDefaultPlayerLog);
         if (!log.empty()) WNK_LOGI(kCat, "default-player.sh, last run:\n%s", log.c_str());
@@ -761,29 +760,53 @@ class App : public wnk::app::Delegate {
                      dropped_released_, dropped_frame_);
             dropped_released_ = dropped_frame_ = 0;
         }
-        if (e.down) last_key_ = std::chrono::steady_clock::now();
+        if (e.down) last_input_ = std::chrono::steady_clock::now();
         if (e.down && !e.repeat) {
-            press_at_ = last_key_;
+            press_at_ = last_input_;
             press_frames_ = 0;
         }
         return wnk::app::Delegate::on_key(ctx, e);
     }
 
+    // The pointer (Magic Remote, mouse) and game controllers count as input for pace_frame, like keys.
+    // The kit handles them as before.
+    bool on_pointer(wnk::app::Context &, const wnk::input::PointerEvent &e) override {
+        using T = wnk::input::PointerEvent::Type;
+        if (e.type == T::Move || e.type == T::Press || e.type == T::Release || e.type == T::Wheel)
+            last_input_ = std::chrono::steady_clock::now();
+        return false;
+    }
+    bool on_gamepad(wnk::app::Context &ctx, const wnk::input::GamepadEvent &e) override {
+        last_input_ = std::chrono::steady_clock::now();
+        return wnk::app::Delegate::on_gamepad(ctx, e);
+    }
+
     // Every frame is presented (main(): redraw_on_change), but at rest only every second one at 60 Hz,
-    // to spare the CPU: frames at least kRestFrame apart. Every frame for a second after a key (the
-    // focus ring and the lists move), while the pointer is shown, and on the player's screen (video).
-    // A key ends the wait at once.
-    static constexpr std::chrono::milliseconds kRestFrame{30}, kQuickAfterKey{1000};
-    void pace_frame(wnk::app::Context &ctx) {
+    // to spare the CPU: frames at least kRestFrame apart. Every frame for a second after input (the
+    // focus ring and the lists move) and on the player's screen (video). Input ends the wait at once.
+    // (Not while the kit counts the pointer as shown: after any use of it that could last the whole run.)
+    // Once a minute the log says how the frames went.
+    static constexpr std::chrono::milliseconds kRestFrame{30}, kQuickAfterInput{1000};
+    void pace_frame(wnk::app::Context &) {
         using clock = std::chrono::steady_clock;
         const auto now = clock::now();
-        const bool quick = now - last_key_ < kQuickAfterKey || ctx.ui().pointer_active() ||
-                           (nav_ != nullptr && dynamic_cast<vplayer::PlayerScreen *>(nav_->top()) != nullptr);
-        if (!quick && now - last_frame_ < kRestFrame) {
+        const bool player = nav_ != nullptr && dynamic_cast<vplayer::PlayerScreen *>(nav_->top()) != nullptr;
+        const bool after_input = now - last_input_ < kQuickAfterInput;
+        ++(player ? frames_player_ : after_input ? frames_input_ : frames_rest_);
+        if (!player && !after_input && now - last_frame_ < kRestFrame) {
             const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(last_frame_ + kRestFrame - now);
             SDL_WaitEventTimeout(nullptr, static_cast<int>(left.count()) + 1);  // leaves the event queued
         }
         last_frame_ = clock::now();
+        if (frames_since_ == clock::time_point{}) frames_since_ = now;
+        if (now - frames_since_ >= std::chrono::minutes(1)) log_frames();
+    }
+    void log_frames() {
+        if (frames_rest_ + frames_input_ + frames_player_ == 0) return;
+        WNK_LOGI(kCat, "frames in the last minute: %d at rest, %d after input, %d in the player", frames_rest_,
+                 frames_input_, frames_player_);
+        frames_rest_ = frames_input_ = frames_player_ = 0;
+        frames_since_ = std::chrono::steady_clock::now();
     }
 
     void on_frame(wnk::app::Context &ctx, float dt) override {
@@ -812,13 +835,11 @@ class App : public wnk::app::Delegate {
 
     // Settings → Focus colour / Focus transparency: stored, shown at once, copied for the next start.
     void set_focus(Ui &ui) {
-        const vui::FocusChoice f{vui::find_focus_colour(settings_.focus_colour).id,
-                                 vui::clamp_focus_transparency(settings_.focus_transparency)};
+        const vui::FocusChoice f{vui::find_focus_colour(settings_.focus_colour).id, settings_.focus_transparency};
         vplayer::save_settings(store_, settings_, services_.ctx->pool());
         vui::set_focus(f.id, f.transparency);
         vui::apply_focus(ui);
-        const auto &launch = services_.ctx->launch();
-        const bool copied = vui::write_focus_cache(theme_cache_dir(launch.app_dir, launch.app_id), f);
+        const bool copied = vui::write_focus_cache(prefs_dir_, f);
         WNK_LOGI(kCat, "focus colour set to %s, %d %% transparent (%s)", f.id.c_str(), f.transparency,
                  copied ? "copied for the next start" : "copy not written");
     }
@@ -836,6 +857,7 @@ class App : public wnk::app::Delegate {
     }
 
     void on_stop(wnk::app::Context &) override {
+        log_frames();
         cancel_.cancel();
         background_.reset();  // music in the background: its libVLC player before the engine
         services_.thumbnails = nullptr;
@@ -1276,10 +1298,10 @@ class App : public wnk::app::Delegate {
             }).set_description(tr("What is focused, in the player too"));
             body.add<wnk::ui::Slider>(tr("Focus transparency"), 0, static_cast<float>(vui::kFocusTransparencyMax),
                                       static_cast<float>(vui::kFocusTransparencyStep),
-                                      static_cast<float>(vui::clamp_focus_transparency(settings_.focus_transparency)),
+                                      static_cast<float>(settings_.focus_transparency),
                                       [this](Ui &u, float v) {
                 const int t = vui::clamp_focus_transparency(static_cast<int>(std::lround(v)));
-                if (t == vui::clamp_focus_transparency(settings_.focus_transparency)) return;
+                if (t == settings_.focus_transparency) return;
                 settings_.focus_transparency = t;
                 set_focus(u);
             }).set_format([](float v) { return std::to_string(std::lround(v)) + " %"; });
@@ -1294,9 +1316,7 @@ class App : public wnk::app::Delegate {
                                       if (i == settings_.toast_place) return;
                                       settings_.toast_place = i;
                                       vplayer::save_settings(store_, settings_, services_.ctx->pool());
-                                      const auto &launch = services_.ctx->launch();
-                                      const bool copied = vplayer::write_toast_place_cache(
-                                          theme_cache_dir(launch.app_dir, launch.app_id), i);
+                                      const bool copied = vplayer::write_toast_place_cache(prefs_dir_, i);
                                       WNK_LOGI(kCat, "toast place: %s from the next start (%s)", vplayer::toast_place_id(i),
                                                copied ? "copied" : "copy not written");
                                       if (u.toast_visible()) return;
@@ -1482,11 +1502,14 @@ class App : public wnk::app::Delegate {
     vplayer::RootUsbShare root_usb_;
     vplayer::AppSettings settings_;
     bool settings_loaded_ = false;
+    std::string prefs_dir_;  // the copies for the next start (prefs_copy.hpp), from on_start
     vplayer::compat::RepeatFilter key_filter_;  // on_key, KIT-GAP(late-release)
     int dropped_released_ = 0, dropped_frame_ = 0;  // on_key: repeats dropped since the last key-up
     std::chrono::steady_clock::time_point press_at_;  // on_key: the last press, for on_frame's log
     int press_frames_ = -1;                           // frame hooks since it; -1: logged
-    std::chrono::steady_clock::time_point last_key_, last_frame_;  // pace_frame
+    std::chrono::steady_clock::time_point last_input_, last_frame_;  // pace_frame
+    std::chrono::steady_clock::time_point frames_since_;            // pace_frame: the minute's start
+    int frames_rest_ = 0, frames_input_ = 0, frames_player_ = 0;     // frames this minute, by mode
     float quicken_s_ = 1;        // on_frame: since the screens' scrolling was last quickened
     std::vector<std::function<void(vplayer::AppSettings &)>> early_changes_;  // made before they were read
     std::vector<vplayer::MyPlaylist> my_playlists_;

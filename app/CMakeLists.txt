@@ -33,9 +33,9 @@ target_include_directories(vplayer_tr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(vplayer_tr PUBLIC wnk_i18n wnk_logging)
 
 add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cpp ui/nav_rail.cpp ui/settings_screen.cpp ui/palette.cpp ui/fit.cpp ui/dialogs.cpp network.cpp network_page.cpp vlc_dialogs.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp playlist.cpp playlists_page.cpp music.cpp music_page.cpp search.cpp thumbnails.cpp opensubtitles.cpp root_usb.cpp subtitle_encoding.cpp play_queue.cpp video_library.cpp videos_page.cpp
-        default_player.cpp bounded_cache.cpp images.cpp still_encode.cpp vlc_still.cpp image_loader.cpp image_viewer.cpp toast_place.cpp
+        default_player.cpp bounded_cache.cpp images.cpp still_encode.cpp vlc_still.cpp image_loader.cpp image_viewer.cpp toast_place.cpp prefs_copy.cpp
         kit_compat/image_kinds.cpp kit_compat/exif.cpp kit_compat/jpeg_prepare.cpp kit_compat/image_fade.cpp kit_compat/ui_private.cpp
-        kit_compat/key_filter.cpp
+        kit_compat/key_filter.cpp kit_compat/dialog_buttons.cpp
         player/frame_sink.cpp player/vlc_playback.cpp player/vlc_vars.cpp player/demo_playback.cpp player/video_view.cpp
         player/player_screen.cpp player/vlc_source.cpp player/hw_playback.cpp player/subtitle_text.cpp player/text_subtitles.cpp
         player/subtitle_bitmap.cpp player/dovi_detect.cpp player/clock_view.cpp player/fallback_fonts.cpp
@@ -58,7 +58,7 @@ if (WNK_WEBOS AND EXISTS "${_vlc_runtime}/lib/libvlc.so.5" AND EXISTS "${_vlc_in
     target_compile_definitions(vplayer PRIVATE VPLAYER_HAVE_LIBVLC=1)
     target_include_directories(vplayer SYSTEM PRIVATE "${_vlc_include}")
     target_include_directories(vplayer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../modules/wnk_keystore")
-    # VLC's plugin headers (they include one another by bare name), for the one file that needs them.
+    # VLC's plugin headers (they include one another by bare name), for the two files that need them.
     set_source_files_properties(player/vlc_vars.cpp vlc_still.cpp PROPERTIES COMPILE_OPTIONS "-isystem;${_vlc_include}/vlc/plugins")
     target_link_libraries(vplayer PRIVATE "${_vlc_runtime}/lib/libvlc.so.5" "${_vlc_runtime}/lib/libvlccore.so.9")
     target_link_options(vplayer PRIVATE "LINKER:-rpath-link,${_vlc_runtime}/lib")  # libvlccore.so.9
@@ -468,13 +468,13 @@ if (NOT WNK_WEBOS)
     target_link_libraries(test_root_usb PRIVATE wnk_app wnk_media)
     add_test(NAME unit.vplayer.root_usb COMMAND test_root_usb)
     # search.cpp's matcher only; the screen needs the whole app.
-    add_executable(test_search tests/test_search.cpp search.cpp library.cpp network.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp ui/theme.cpp ui/palette.cpp kit_compat/image_kinds.cpp kit_compat/image_fade.cpp kit_compat/ui_private.cpp)
+    add_executable(test_search tests/test_search.cpp search.cpp library.cpp network.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp ui/theme.cpp ui/palette.cpp prefs_copy.cpp kit_compat/image_kinds.cpp kit_compat/image_fade.cpp kit_compat/ui_private.cpp)
     target_link_libraries(test_search PRIVATE vplayer_tr)
     target_include_directories(test_search PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_search SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_search PRIVATE wnk_app wnk_media)
     add_test(NAME unit.vplayer.search COMMAND test_search)
-    add_executable(test_settings tests/test_settings.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp toast_place.cpp)
+    add_executable(test_settings tests/test_settings.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp toast_place.cpp prefs_copy.cpp)
     target_link_libraries(test_settings PRIVATE vplayer_tr)
     target_include_directories(test_settings PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_settings SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
@@ -483,7 +483,7 @@ if (NOT WNK_WEBOS)
     add_executable(test_fit tests/test_fit.cpp ui/fit.cpp)
     target_include_directories(test_fit PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     add_test(NAME unit.vplayer.fit COMMAND test_fit)
-    add_executable(test_theme tests/test_theme.cpp ui/palette.cpp)
+    add_executable(test_theme tests/test_theme.cpp ui/palette.cpp prefs_copy.cpp)
     target_link_libraries(test_theme PRIVATE vplayer_tr)
     target_include_directories(test_theme PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     add_test(NAME unit.vplayer.theme COMMAND test_theme)
@@ -516,7 +516,7 @@ if (NOT WNK_WEBOS)
     add_test(NAME unit.vplayer.images COMMAND test_images)
     add_executable(test_kit_compat tests/test_kit_compat.cpp still_encode.cpp
             kit_compat/image_kinds.cpp kit_compat/exif.cpp kit_compat/jpeg_prepare.cpp kit_compat/image_fade.cpp
-            kit_compat/ui_private.cpp kit_compat/key_filter.cpp)
+            kit_compat/ui_private.cpp kit_compat/key_filter.cpp kit_compat/dialog_buttons.cpp ui/fit.cpp)
     target_include_directories(test_kit_compat PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_kit_compat SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
     target_link_libraries(test_kit_compat PRIVATE wnk_image wnk_platform wnk_ui wnk_input_sdl)
