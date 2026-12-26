@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 
 namespace vplayer::ui {
@@ -92,18 +93,21 @@ std::string recolor_svg(std::string svg, uint32_t accent, uint32_t dim) {
     return svg;
 }
 
-std::string read_theme_cache(const std::string &dir) {
+namespace {
+
+// An id on one line in `dir`/`name` (the copies read before the UI exists).
+std::string read_id(const std::string &dir, const char *name) {
     if (dir.empty()) return {};
-    std::ifstream f(dir + "/theme");
+    std::ifstream f(dir + "/" + name);
     std::string id;
     if (!f || !std::getline(f, id)) return {};
     while (!id.empty() && (id.back() == '\r' || id.back() == ' ' || id.back() == '\t')) id.pop_back();
     return id;
 }
 
-bool write_theme_cache(const std::string &dir, const std::string &id) {
+bool write_id(const std::string &dir, const char *name, const std::string &id) {
     if (dir.empty()) return false;
-    const std::string path = dir + "/theme", tmp = path + ".tmp";
+    const std::string path = dir + "/" + name, tmp = path + ".tmp";
     {
         std::ofstream f(tmp, std::ios::trunc);
         if (!f) return false;
@@ -111,6 +115,71 @@ bool write_theme_cache(const std::string &dir, const std::string &id) {
         if (!f.flush()) return false;
     }
     return std::rename(tmp.c_str(), path.c_str()) == 0;
+}
+
+}  // namespace
+
+std::string read_theme_cache(const std::string &dir) { return read_id(dir, "theme"); }
+bool write_theme_cache(const std::string &dir, const std::string &id) { return write_id(dir, "theme", id); }
+
+const std::vector<FocusColour> &focus_colours() {
+    // Light ones first, round the colour wheel (dark text on them, 6:1 or more), then five deep ones
+    // (white text, 4.5:1 or more). tests/test_theme.cpp checks the floors.
+    static const std::vector<FocusColour> list = {
+        {"white", N_("White"), 0xFFFFFF},          {"silver", N_("Silver"), 0xD4D4D8},
+        {"yellow", N_("Yellow"), 0xFDE047},        {"amber", N_("Amber"), 0xFBBF24},
+        {"orange", N_("Orange"), 0xFB923C},        {"red", N_("Red"), 0xF87171},
+        {"coral", N_("Coral"), 0xFB7185},            {"pink", N_("Pink"), 0xF472B6},
+        {"fuchsia", N_("Fuchsia"), 0xE879F9},      {"purple", N_("Purple"), 0xC084FC},
+        {"violet", N_("Violet"), 0xA78BFA},        {"indigo", N_("Indigo"), 0x818CF8},
+        {"blue", N_("Blue"), 0x60A5FA},            {"sky", N_("Sky blue"), 0x38BDF8},
+        {"aqua", N_("Aqua"), 0x22D3EE},            {"teal", N_("Teal"), 0x2DD4BF},
+        {"mint", N_("Mint"), 0x34D399},      {"green", N_("Green"), 0x4ADE80},
+        {"lime", N_("Lime"), 0xA3E635},            {"dark-red", N_("Dark red"), 0xDC2626},
+        {"dark-orange", N_("Dark orange"), 0xC2410C}, {"dark-green", N_("Dark green"), 0x15803D},
+        {"dark-blue", N_("Dark blue"), 0x2563EB},  {"dark-violet", N_("Dark violet"), 0x7C3AED},
+    };
+    return list;
+}
+
+int focus_colour_index(const std::string &id) {
+    const auto &l = focus_colours();
+    for (size_t i = 0; i < l.size(); ++i)
+        if (id == l[i].id) return static_cast<int>(i);
+    return 0;
+}
+
+const FocusColour &find_focus_colour(const std::string &id) {
+    return focus_colours()[static_cast<size_t>(focus_colour_index(id))];
+}
+
+int clamp_focus_transparency(int percent) {
+    const int p = std::clamp(percent, 0, kFocusTransparencyMax);
+    return (p + kFocusTransparencyStep / 2) / kFocusTransparencyStep * kFocusTransparencyStep;
+}
+
+FocusLook focus_look(uint32_t rgb, int transparency, uint32_t under) {
+    FocusLook l;
+    l.rgb = rgb;
+    l.opacity = 1 - clamp_focus_transparency(transparency) / 100.0f;
+    l.shown = mix_rgb(rgb, under, l.opacity);
+    const bool dark = contrast_ratio(l.shown, kOnFocus) >= contrast_ratio(l.shown, kOnFocusLight);
+    l.on = dark ? kOnFocus : kOnFocusLight;
+    l.on_soft = dark ? kOnFocusSoft : kOnFocusLightSoft;
+    return l;
+}
+
+FocusChoice read_focus_cache(const std::string &dir) {
+    FocusChoice f;
+    const std::string line = read_id(dir, "focus");
+    const size_t sp = line.find(' ');
+    f.id = line.substr(0, sp);
+    if (sp != std::string::npos) f.transparency = clamp_focus_transparency(std::atoi(line.c_str() + sp + 1));
+    return f;
+}
+
+bool write_focus_cache(const std::string &dir, const FocusChoice &focus) {
+    return write_id(dir, "focus", focus.id + " " + std::to_string(clamp_focus_transparency(focus.transparency)));
 }
 
 }  // namespace vplayer::ui

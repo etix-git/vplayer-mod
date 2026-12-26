@@ -55,4 +55,45 @@ std::string recolor_svg(std::string svg, uint32_t accent, uint32_t dim);
 std::string read_theme_cache(const std::string &dir);
 bool write_theme_cache(const std::string &dir, const std::string &id);
 
+// The focus's colours (Settings → Appearance → Focus colour): the fill of a focused row or button and
+// the ring around others, white by default. Light ones carry dark text, the dark ones white text.
+struct FocusColour {
+    const char *id;    // stored ("yellow")
+    const char *name;  // English, N_() marked: shown as tr(name)
+    uint32_t rgb;
+};
+// Text on a focus fill (as the kit's Theme::on_focus_fill) and its softer second line: dark on a light
+// fill, white on a dark one.
+inline constexpr uint32_t kOnFocus = 0x0B0B0F, kOnFocusSoft = 0x3A3A46;
+inline constexpr uint32_t kOnFocusLight = 0xFFFFFF, kOnFocusLightSoft = 0xDCDCE4;
+// The transparency offered (Settings → Appearance → Transparency), percent, as the clock's: 0..90 by 10.
+inline constexpr int kFocusTransparencyMax = 90, kFocusTransparencyStep = 10;
+// The ring round buttons is a thin line: never more transparent than this, or the focus is lost.
+inline constexpr float kFocusRingMinOpacity = 0.5f;
+const std::vector<FocusColour> &focus_colours();  // the first, white, is the default
+const FocusColour &find_focus_colour(const std::string &id);
+int focus_colour_index(const std::string &id);  // 0 for an unknown id
+// `percent` within 0..90, to the nearest step of 10.
+int clamp_focus_transparency(int percent);
+
+// The focus as drawn: the colour at its opacity over `under` (the theme's surface: rows and the panel),
+// and the text on that, dark or white, whichever stands out more.
+struct FocusLook {
+    uint32_t rgb = 0xFFFFFF;
+    float opacity = 1;      // 1 - transparency
+    uint32_t shown = 0xFFFFFF;  // the fill as seen over `under`
+    uint32_t on = kOnFocus, on_soft = kOnFocusSoft;
+    float ring_opacity() const { return opacity < kFocusRingMinOpacity ? kFocusRingMinOpacity : opacity; }
+};
+FocusLook focus_look(uint32_t rgb, int transparency, uint32_t under);
+
+// Its copy for the next start, as the theme's: `dir`/focus, "<id> <transparency>" on one line (an id
+// alone: no transparency).
+struct FocusChoice {
+    std::string id;
+    int transparency = 0;
+};
+FocusChoice read_focus_cache(const std::string &dir);
+bool write_focus_cache(const std::string &dir, const FocusChoice &focus);
+
 }  // namespace vplayer::ui

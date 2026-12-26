@@ -5,7 +5,7 @@
 //   resume          start files where they stopped ("Continue where I stopped")
 //   subtitles       how text subtitles look, on both decoding paths (the player panel's "Player" tab)
 //   views           each screen's list or grid view and sort order ("browse", "network", ...)
-//   bar_opacity, bar_margin, bar_hide_s, skip_buttons   the player's control bar (the same tab)
+//   bar_opacity, bar_margin, bar_hide_s, skip_buttons, bar_scale   the player's control bar (the same tab)
 //   clock           the clock over the playing video (the same tab)
 //   slideshow_s     the picture viewer's slideshow: seconds per picture ("Slideshow interval" in
 //                   Settings; one of slideshow_intervals())
@@ -19,6 +19,9 @@
 //                   Applied at the next start, from its copy in a file (read_theme_cache)
 //   toast_place     where toasts show ("Notification position" in Settings; toast_place.hpp). Applied at
 //                   the next start, from its copy in a file (read_toast_place_cache)
+//   focus_colour, focus_transparency   the focus's colour ("yellow"; empty: white) and transparency
+//                   (0..90 %) picked in Settings (ui/palette.hpp). Applied at once, and copied into a file
+//                   for the next start's first frame (read_focus_cache)
 #pragma once
 
 #include "clock_look.hpp"
@@ -58,6 +61,7 @@ struct AppSettings {
     int bar_margin = 0;    // its distance from the screen's bottom edge (0..160; 0: a band across the screen)
     int bar_hide_s = 4;    // it hides after this many idle seconds of playing video (1..10)
     bool skip_buttons = false;  // its −10 s / +10 s buttons beside play
+    int bar_scale = 100;        // its size, percent: 50..100 by 10 (100: as before; kBarScales in player_screen.cpp)
     int slideshow_s = 5;        // the picture viewer's slideshow, seconds per picture (slideshow_intervals())
     ClockLook clock;
     UiClock ui_clock;
@@ -66,6 +70,8 @@ struct AppSettings {
     std::string ui_language;  // the UI language picked in Settings ("ru"); empty: the TV's (tr.hpp)
     std::string theme;        // the colour theme's id ("midnight"); empty: the default (ui/palette.hpp)
     int toast_place = 0;      // ToastPlace (toast_place.hpp): 0 the default, above the player's controls
+    std::string focus_colour;  // the focus's colour id ("yellow"); empty: white (ui/palette.hpp)
+    int focus_transparency = 0;  // percent, 0..90 by 10 (clamp_focus_transparency)
 };
 
 // The slideshow intervals offered in Settings, in seconds: 2, 5, 10, 20, 30, 60.

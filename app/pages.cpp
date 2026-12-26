@@ -3,6 +3,7 @@
 
 #include <sys/stat.h>
 
+#include "ui/dialogs.hpp"
 #include "images.hpp"
 #include "kit_compat/cell_refresh.hpp"
 #include "kit_compat/image_kinds.hpp"
@@ -877,7 +878,7 @@ void BrowsePage::item_menu(Ui &ui, size_t i) {
         d->add_button(tr("Play all"), [play](Ui &u) { play(u, false); });
         d->add_button(tr("Shuffle"), [play](Ui &u) { play(u, true); });
         d->add_button(tr("Cancel"));
-        ui.show_dialog(std::move(d));
+        vplayer::ui::show_dialog(ui, std::move(d));
         return;
     }
     auto d = std::make_unique<Dialog>(display_name(e.name));
@@ -907,7 +908,7 @@ void BrowsePage::item_menu(Ui &ui, size_t i) {
         play_files(u, std::move(files), at, true);
     });
     d->add_button(tr("Cancel"));
-    ui.show_dialog(std::move(d));
+    vplayer::ui::show_dialog(ui, std::move(d));
 }
 
 void BrowsePage::play_files(Ui &, std::vector<platform::FileEntry> files, size_t index, bool shuffle) {

@@ -30,7 +30,10 @@
 >   mounts data discs (UDF, ISO 9660), DVD-Video (CSS decrypted) and audio CDs (a WAV file per
 >   track) through the TV's FUSE ([docs/USB-DRIVES.md](docs/USB-DRIVES.md#cddvd-drives))
 > - the control bar's opacity (40 to 100 %, the player panel → Player → "Opacity"), which the picture
->   viewer's panel follows too
+>   viewer's panel follows too, and its size (50 to 100 %, the same tab → "Size")
+> - the focus colour (Settings → Appearance → "Focus colour"): white as before or one of 23 others,
+>   and its transparency (0 to 90 %), in the player too; shown at once
+> - the focus ring and lists move twice as fast (the kit's animation springs, set from the app)
 > - where notifications show (Settings → Appearance → "Notification position"): above the player's
 >   controls as before, or 24 px from the screen's edges at the bottom or top, centred, left or right;
 >   from the next start

@@ -21,12 +21,18 @@ d = os.path.join(home, ".local/share/com.sostk.vplayer/kv")
 os.makedirs(d, exist_ok=True)
 with open(os.path.join(d, "settings.kv"), "wb") as f:
     f.write(b"WNKKV1 1 %d %08x\n" % (len(v), zlib.crc32(v)) + v)
-place = json.loads(v).get("toast_place")
-if place is not None:
-    prefs = os.path.join(home, ".cache/com.sostk.vplayer/prefs")
+# The copies read before the UI exists (the settings are read after it): toasts' place, the focus.
+j = json.loads(v)
+prefs = os.path.join(home, ".cache/com.sostk.vplayer/prefs")
+copies = {}
+if j.get("toast_place") is not None:
+    copies["toast-place"] = "%d\n" % j["toast_place"]
+if j.get("focus_colour") is not None or j.get("focus_transparency") is not None:
+    copies["focus"] = "%s %d\n" % (j.get("focus_colour") or "white", j.get("focus_transparency") or 0)
+for name, text in copies.items():
     os.makedirs(prefs, exist_ok=True)
-    with open(os.path.join(prefs, "toast-place"), "w") as f:
-        f.write("%d\n" % place)
+    with open(os.path.join(prefs, name), "w") as f:
+        f.write(text)
 PY
     echo "$home"
 }
@@ -66,13 +72,13 @@ SETTINGS='{"clock":{"show":true,"corner":1,"margin_x":20,"margin_y":20,"size":2}
 SETTINGS='{"clock":{"show":true,"corner":0,"margin_x":20,"margin_y":20,"size":2},"bar_opacity":70,"bar_margin":48}' \
     shot 22-player-bar-float "wait@1500,wait@10" "$demo"
 # The panel's Player tab (opened by launch parameter, focus on its first row, Opacity): the control bar
-# rows, then (Down past the bar's 4 and the subtitles' 10) the clock's 5, down to Size.
+# rows, then (Down past the bar's 5 and the subtitles' 10) the clock's 5, down to Size.
 panel='{"play":"/demo/Mountain Trip (2025) 2160p.mkv","panel":"player"}'
 shot 23-player-panel-bar "wait@3000,wait@10" "$panel"
-# The subtitles' Colour list (Down past the bar's 4 and Size, then OK): the video shows behind it.
-shot 28-player-dialog-scrim "wait@3000,$(printf 'Down,%.0s' {1..5})wait@300,Return,wait@700,wait@10" "$panel"
+# The subtitles' Colour list (Down past the bar's 5 and Size, then OK): the video shows behind it.
+shot 28-player-dialog-scrim "wait@3000,$(printf 'Down,%.0s' {1..6})wait@300,Return,wait@700,wait@10" "$panel"
 SETTINGS='{"clock":{"show":true,"corner":0,"margin_x":20,"margin_y":20,"size":2}}' \
-    shot 24-player-panel-clock "wait@3000,$(printf 'Down,%.0s' {1..18})wait@700,wait@10" "$panel"
+    shot 24-player-panel-clock "wait@3000,$(printf 'Down,%.0s' {1..19})wait@700,wait@10" "$panel"
 # The picture viewer's panel (Down shows it), as the player's bar: a band at the screen's edge.
 pics="$out/pictures"
 mkdir -p "$pics"
@@ -92,6 +98,26 @@ PY
 VPLAYER_EXTRA_ROOT="$pics" shot 25-viewer-panel "wait@1800,Return,wait@1200,Down,wait@800,wait@10" "{\"browse\":\"$pics\"}"
 # Where toasts show (Settings → Notification position), 24 px from the screen's edges: picking another
 # place says it applies from the next start, in the place this run started with.
-settings_row="wait@1000,Left,wait@200,Down,Down,Down,Down,Down,Down,wait@200,Return,wait@900,Right,Down,Down"
+settings_open="wait@1000,Left,wait@200,Down,Down,Down,Down,Down,Down,wait@200,Return,wait@900"
+settings_row="$settings_open,Right,Down,Down,Down,Down"
 SETTINGS='{"toast_place":6}' shot 26-toast-top-right "$settings_row,Left,wait@500,wait@10"
 SETTINGS='{"toast_place":2}' shot 27-toast-bottom-left "$settings_row,Left,wait@500,wait@10"
+# The main screen's clock shows on Settings too.
+SETTINGS='{"ui_clock":{"mode":1,"right":true,"bottom":false,"margin_x":16,"margin_y":8,"size":2}}' \
+    shot 29-settings-clock "$settings_open,wait@10"
+# The control bar's sizes: the smallest, half, and 70 % (100 %, the first look, is 21).
+SETTINGS='{"bar_scale":50}' shot 30-player-bar-50 "wait@1500,wait@10" "$demo"
+SETTINGS='{"bar_scale":70}' shot 31-player-bar-70 "wait@1500,wait@10" "$demo"
+# Another focus colour (Settings → Focus colour): the panel's focused row and tab.
+SETTINGS='{"focus_colour":"yellow"}' shot 32-focus-yellow "wait@3000,wait@10" "$panel"
+# A queue row's five buttons in Russian, in two rows (they ran off the dialog in one).
+queue='{"play":"/demo/Mountain Trip (2025) 2160p.mkv","queue":[{"url":"/demo/Mountain Trip (2025) 2160p.mkv","title":"Mountain Trip"},{"url":"/demo/Second.mkv","title":"Second"},{"url":"/demo/Third.mkv","title":"Third"}],"panel":"queue"}'
+SETTINGS='{"ui_language":"ru"}' shot 33-queue-menu-ru "wait@3000,Down,Down,Down,wait@200,Return,wait@700,wait@10" "$queue"
+# The Info tab with a long file name: shortened in the middle, clear of its label.
+shot 34-info-long-name "wait@3000,wait@10" '{"play":"/demo/The.Very.Long.Release.Name.Of.A.Film.2025.2160p.UHD.BluRay.REMUX.HDR.DV.HEVC.Atmos-GROUP.mkv","panel":"info"}'
+# A dark focus colour: white text and the white icons on it (the rail's Home), on the main screen.
+SETTINGS='{"focus_colour":"dark-blue"}' shot 35-focus-dark-blue "wait@1500,wait@10"
+# The focus 40 % transparent (Settings → Focus transparency), on the Focus colour row.
+SETTINGS='{"focus_transparency":40}' shot 36-focus-transparent "$settings_open,Right,Down,Down,wait@500,wait@10"
+# The 24 focus colours (Settings → Focus colour, OK): a list that scrolls.
+shot 37-focus-colour-list "$settings_open,Right,Down,Down,wait@200,Return,wait@700,wait@10"

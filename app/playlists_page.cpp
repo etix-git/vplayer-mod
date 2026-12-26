@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "playlists_page.hpp"
+#include "ui/dialogs.hpp"
 #include "vlc_engine.hpp"
 
 #include "library.hpp"
@@ -402,7 +403,7 @@ void PlaylistsPage::open_address_dialog(Ui &ui) {
         add_address(u, label.text(), address);
     });
     d->add_button(tr("Cancel"));
-    ui.show_dialog(std::move(d));
+    vplayer::ui::show_dialog(ui, std::move(d));
     ui.focus(&url);
 }
 
@@ -420,7 +421,7 @@ void PlaylistsPage::item_menu(Ui &ui, size_t i) {
         d->add_button(tr("Remove from this playlist"),
                       [this, loc = it->location, title = it->title](Ui &u) { confirm_remove_entry(u, loc, title); });
         d->add_button(tr("Cancel"));
-        ui.show_dialog(std::move(d));
+        vplayer::ui::show_dialog(ui, std::move(d));
         return;
     }
     const RootItem r = root_[i];
@@ -434,7 +435,7 @@ void PlaylistsPage::item_menu(Ui &ui, size_t i) {
         d->add_button(tr("Remove"), [this, url = r.location, name = r.name](Ui &u) { confirm_forget_saved(u, url, name); });
     }
     d->add_button(tr("Cancel"));
-    ui.show_dialog(std::move(d));
+    vplayer::ui::show_dialog(ui, std::move(d));
 }
 
 void PlaylistsPage::rename_mine(Ui &ui, const std::string &name) {
@@ -456,7 +457,7 @@ void PlaylistsPage::rename_mine(Ui &ui, const std::string &name) {
         show_root(u, true);
     });
     d->add_button(tr("Cancel"));
-    ui.show_dialog(std::move(d));
+    vplayer::ui::show_dialog(ui, std::move(d));
 }
 
 void PlaylistsPage::edit_saved(Ui &ui, const std::string &url, const std::string &name) {
@@ -481,7 +482,7 @@ void PlaylistsPage::edit_saved(Ui &ui, const std::string &url, const std::string
         show_root(u, true);
     });
     d->add_button(tr("Cancel"));
-    ui.show_dialog(std::move(d));
+    vplayer::ui::show_dialog(ui, std::move(d));
 }
 
 void PlaylistsPage::confirm_delete_mine(Ui &ui, const std::string &name) {
@@ -494,7 +495,7 @@ void PlaylistsPage::confirm_delete_mine(Ui &ui, const std::string &name) {
         show_root(u, true);
     });
     d->add_button(tr("Cancel"));
-    ui.show_dialog(std::move(d));
+    vplayer::ui::show_dialog(ui, std::move(d));
 }
 
 void PlaylistsPage::confirm_forget_saved(Ui &ui, const std::string &url, const std::string &name) {
@@ -508,7 +509,7 @@ void PlaylistsPage::confirm_forget_saved(Ui &ui, const std::string &url, const s
         show_root(u, true);
     });
     d->add_button(tr("Cancel"));
-    ui.show_dialog(std::move(d));
+    vplayer::ui::show_dialog(ui, std::move(d));
 }
 
 void PlaylistsPage::confirm_remove_entry(Ui &ui, const std::string &location, const std::string &title) {
@@ -530,7 +531,7 @@ void PlaylistsPage::confirm_remove_entry(Ui &ui, const std::string &location, co
         }
     });
     d->add_button(tr("Cancel"));
-    ui.show_dialog(std::move(d));
+    vplayer::ui::show_dialog(ui, std::move(d));
 }
 
 }  // namespace vplayer

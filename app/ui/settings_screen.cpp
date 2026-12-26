@@ -4,6 +4,7 @@
 #include "tr.hpp"
 #include "ui/theme.hpp"
 
+#include "wnk/log.hpp"
 #include "wnk/render/renderer.hpp"
 
 #include <algorithm>
@@ -17,7 +18,6 @@ namespace render = wnk::render;
 
 namespace {
 constexpr float kNavW = 480, kItemH = 88, kRadius = 22;
-const Color kInk = Color::hex(0x0B0B0FFF);
 }  // namespace
 
 // An entry on the left: the current section has a dark fill and an accent bar; focus is solid white.
@@ -32,8 +32,10 @@ class SettingsScreen::SectionButton : public View {
         accessible_label = text_;
     }
     bool current = false;
+    bool link = false;  // About: OK opens it; Right stays put (it opened the dialog too)
 
     bool on_action(Ui &ui, const input::ActionEvent &e) override {
+        if (link && e.action == input::Action::Right) return true;
         if (e.action != input::Action::Confirm && e.action != input::Action::Right) return false;
         if (e.phase == input::Phase::Press) on_pick_(ui);
         return true;
@@ -51,8 +53,8 @@ class SettingsScreen::SectionButton : public View {
         st.font = ui.theme().bold;
         st.size = 30;
         if (focused_) {
-            r.fill_rect(f, ui.fade(col::text), kRadius);
-            st.color = kInk;
+            r.fill_rect(f, ui.fade(col::focus), kRadius);
+            st.color = col::on_focus;
         } else if (current) {
             r.fill_rect(f, ui.fade(col::raised_focused), kRadius);
             r.fill_rect({f.x, f.y + 16, 6, f.h - 32}, ui.fade(col::accent), 3);
@@ -149,7 +151,15 @@ void SettingsScreen::section(const std::string &title) {
 
 void SettingsScreen::add_link(const std::string &title, std::function<void(Ui &)> on_pick) {
     auto &b = nav_->add<SectionButton>(title, std::move(on_pick), nullptr);
+    b.link = true;
     b.name = "settings.link." + std::to_string(links_++);
+}
+
+void SettingsScreen::set_clock(const UiClock &look) {
+    if (clock_ == nullptr) clock_ = &add<ScreenClock>();  // over the rows, as on the main screen
+    const bool was = clock_->visible();
+    clock_->set_look(look);
+    if (clock_->visible() != was) WNK_LOGI("ui", "settings clock %s", clock_->visible() ? "shown" : "hidden");
 }
 
 void SettingsScreen::set_current(int index) {

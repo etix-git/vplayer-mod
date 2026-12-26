@@ -6,9 +6,11 @@
 
 #include "ui/palette.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <filesystem>
 #include <set>
 #include <string>
 #include <unistd.h>
@@ -87,4 +89,62 @@ TEST("theme_cache") {
     CHECK(!write_theme_cache("", "lime"));
     std::remove((dir + "/theme").c_str());
     ::rmdir(dir.c_str());
+}
+
+// The focus's colours: white first (the default), unique ids, and the dark text on each readable
+// (the kit's on_focus_fill and its softer second line).
+TEST("focus_colours_read") {
+    const auto &l = focus_colours();
+    CHECK_EQ(l.size(), size_t{24});
+    CHECK_EQ(std::string(l.front().id), std::string("white"));
+    CHECK_EQ(l.front().rgb, kText);
+    std::set<std::string> ids;
+    for (const auto &c : l) {
+        CHECK(ids.insert(c.id).second);
+        // Solid: dark text 6.5:1 on the light ones, white text 4.5:1 on the dark ones.
+        const FocusLook solid = focus_look(c.rgb, 0, palettes().front().surface);
+        CHECK_EQ(solid.shown, c.rgb);
+        CHECK(contrast_ratio(solid.shown, solid.on) >= (solid.on == kOnFocus ? 6.5f : 4.5f));
+        // At every transparency over every theme's surface: the text picked still reads (4.4:1 at the
+        // worst, where dark and white text read alike), its second line 2.5:1.
+        for (int t = 0; t <= kFocusTransparencyMax; t += kFocusTransparencyStep) {
+            for (const auto &p : palettes()) {
+                const FocusLook f = focus_look(c.rgb, t, p.surface);
+                CHECK(contrast_ratio(f.shown, f.on) >= 4.4f);
+                CHECK(contrast_ratio(f.shown, f.on_soft) >= 2.5f);
+                CHECK(f.ring_opacity() >= kFocusRingMinOpacity);
+            }
+        }
+    }
+    CHECK(focus_look(0xFFFFFF, 0, 0x17171F).on == kOnFocus);
+    CHECK(focus_look(0x2563EB, 0, 0x17171F).on == kOnFocusLight);  // dark blue: white text
+    CHECK(focus_look(0xFFFFFF, 90, 0x17171F).on == kOnFocusLight);  // white, almost clear: white text
+    CHECK(std::fabs(focus_look(0xFFFFFF, 40, 0x000000).opacity - 0.6f) < 1e-6f);
+    CHECK_EQ(std::string(find_focus_colour("pink").id), std::string("pink"));
+    CHECK_EQ(std::string(find_focus_colour("nope").id), std::string("white"));
+    CHECK_EQ(focus_colour_index("yellow"), 2);
+    CHECK_EQ(clamp_focus_transparency(-10), 0);
+    CHECK_EQ(clamp_focus_transparency(44), 40);
+    CHECK_EQ(clamp_focus_transparency(45), 50);
+    CHECK_EQ(clamp_focus_transparency(100), 90);
+}
+
+// The focus's copy for the next start: "<id> <transparency>"; an id alone (the first copies) reads as solid.
+TEST("focus_cache_round_trip") {
+    const std::string dir = "test-focus-cache";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    CHECK(read_focus_cache(dir).id.empty());
+    CHECK(write_focus_cache(dir, {"dark-blue", 30}));
+    FocusChoice f = read_focus_cache(dir);
+    CHECK_EQ(f.id, std::string("dark-blue"));
+    CHECK_EQ(f.transparency, 30);
+    {
+        std::ofstream o(dir + "/focus", std::ios::trunc);
+        o << "yellow\n";
+    }
+    f = read_focus_cache(dir);
+    CHECK_EQ(f.id, std::string("yellow"));
+    CHECK_EQ(f.transparency, 0);
+    std::filesystem::remove_all(dir);
 }

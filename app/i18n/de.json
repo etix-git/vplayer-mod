@@ -765,5 +765,21 @@
   "A page is a number from 100 to 899.": "Eine Seite ist eine Zahl von 100 bis 899.",
   "Links": "Links",
   "The coloured links at the foot of the page.": "Die farbigen Links am Fuß der Seite.",
-  "Index": "Index"
+  "Index": "Index",
+  "Focus colour": "Fokusfarbe",
+  "Pink": "Rosa",
+  "What is focused, in the player too": "Was den Fokus hat, auch im Player",
+  "Buttons, text and the seek bar": "Tasten, Text und Suchleiste",
+  "Amber": "Bernstein",
+  "Coral": "Koralle",
+  "Violet": "Violett",
+  "Indigo": "Indigo",
+  "Sky blue": "Himmelblau",
+  "Mint": "Mint",
+  "Dark red": "Dunkelrot",
+  "Dark orange": "Dunkelorange",
+  "Dark green": "Dunkelgrün",
+  "Dark blue": "Dunkelblau",
+  "Dark violet": "Dunkelviolett",
+  "Focus transparency": "Fokustransparenz"
 }

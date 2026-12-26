@@ -815,5 +815,21 @@
  "A page is a number from 100 to 899.": "Страница — это число от 100 до 899.",
  "Links": "Ссылки",
  "The coloured links at the foot of the page.": "Цветные ссылки внизу страницы.",
- "Index": "Оглавление"
+ "Index": "Оглавление",
+ "Focus colour": "Цвет фокуса",
+ "Pink": "Розовый",
+ "What is focused, in the player too": "То, что в фокусе, и в плеере тоже",
+ "Buttons, text and the seek bar": "Кнопки, текст и полоса перемотки",
+ "Amber": "Янтарный",
+ "Coral": "Коралловый",
+ "Violet": "Сиреневый",
+ "Indigo": "Индиго",
+ "Sky blue": "Небесный",
+ "Mint": "Мятный",
+ "Dark red": "Тёмно-красный",
+ "Dark orange": "Тёмно-оранжевый",
+ "Dark green": "Тёмно-зелёный",
+ "Dark blue": "Тёмно-синий",
+ "Dark violet": "Тёмно-фиолетовый",
+ "Focus transparency": "Прозрачность фокуса"
 }

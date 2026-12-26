@@ -4,6 +4,8 @@
 #include <fstream>
 #include <sstream>
 
+#include "ui/dialogs.hpp"
+#include "ui/fit.hpp"
 #include "app_settings.hpp"
 
 #include "vlc_engine.hpp"
@@ -66,6 +68,8 @@ const Color &kButton = col::raised;  // opaque: nothing in the player is see-thr
 
 const float kSpeeds[] = {0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 3.0f, 4.0f};
 const std::vector<std::string> kSpeedNames = {"0.25×", "0.5×", "0.75×", "1×", "1.25×", "1.5×", "1.75×", "2×", "3×", "4×"};
+// The control bar's sizes offered, percent (PlayerScreen::set_bar_percent): 100, the first look, down to half.
+constexpr int kBarPercents[] = {50, 60, 70, 80, 90, 100};
 const char *const kDeinterlace[] = {"", "yadif", "yadif2x", "bob", "linear", "blend", "x"};
 const std::vector<std::string> kDeinterlaceNames = {N_("Off"), "Yadif", "Yadif (2×)", "Bob", N_("Linear"), N_("Blend"), "X"};
 const std::vector<std::string> kVolumeNames = {"100 %", "125 %", "150 %", "175 %", "200 %"};
@@ -106,6 +110,7 @@ class SeekBar : public View {
         accessible_label = tr("Position");
     }
     float progress = 0;               // 0..1
+    float scale = 1;                  // the bar's size (PlayerScreen::bar_scale)
     std::vector<float> marks;         // chapter starts, 0..1
     float a = -1, b = -1;             // A-B repeat, 0..1
     int64_t length_ms = 0;            // 0: unknown (a stream), no time balloon
@@ -141,7 +146,7 @@ class SeekBar : public View {
         render::Renderer &r = ui.renderer();
         const Rect f = frame();
         const bool focused = ui.is_focused(this);
-        const float h = focused ? 14 : 10;
+        const float h = (focused ? 14 : 10) * scale;
         const Rect track{f.x, f.y + (f.h - h) / 2, f.w, h};
         r.fill_rect(track, ui.fade(Color::hex(0x3A3A48FF)), h / 2);
         if (a >= 0) {
@@ -155,7 +160,7 @@ class SeekBar : public View {
             if (m <= 0.001f) continue;
             r.fill_rect({track.x + track.w * m - 2, track.y, 4, h}, ui.fade(col::panel_mark));
         }
-        const float knob = focused ? 40 : 26;
+        const float knob = (focused ? 40 : 26) * scale;
         r.fill_rect({track.x + track.w * p - knob / 2, f.y + (f.h - knob) / 2, knob, knob}, ui.fade(render::kWhite),
                     knob / 2);
         if (focused) {
@@ -239,6 +244,13 @@ class PlayPauseButton : public View {
         pause_->set_visible(!paused);
         accessible_label = paused ? tr("Play") : tr("Pause");
     }
+    // The bar's size (PlayerScreen::bar_scale): 120 across at 1.
+    void set_scale(float k) {
+        set_size(120 * k, 120 * k);
+        set_background(render::kWhite, 60 * k);
+        set_focus_ring(true, 60 * k);
+        for (ImageView *i : {play_, pause_}) i->set_size(50 * k, 50 * k);
+    }
     bool on_action(Ui &ui, const input::ActionEvent &e) override {
         if (e.action != input::Action::Confirm) return false;
         if (is_press(e)) screen_.toggle_pause(ui);
@@ -280,6 +292,14 @@ class PillButton : public View {
         text_->set_align(Align::Center, Align::Center);
     }
     void set_text(std::string t) { text_->set_text(std::move(t)); }
+    // The bar's size (PlayerScreen::bar_scale): 88 high at 1.
+    void set_scale(float k) {
+        set_height(Dim::fixed(88 * k));
+        set_padding(Insets::xy(32 * k, 0));
+        set_background(kButton, 44 * k);
+        set_focus_ring(true, 44 * k);
+        text_->set_font_size(30 * k);
+    }
     bool on_action(Ui &ui, const input::ActionEvent &e) override {
         if (e.action != input::Action::Confirm || !on_click_) return false;
         if (is_press(e)) on_click_(ui);
@@ -340,32 +360,24 @@ class OptionRow : public FormRow {
 
 // A colour among the subtitle colours (the 16 basic ones and the accent orange): Choice's Left/Right
 // and list, with a swatch before the name.
-class ColourChoice : public Choice {
+// A colour from the subtitles' list (the clock's too).
+class SubtitleColourChoice : public ui::ColourChoice {
  public:
     using Pick = std::function<void(Ui &, uint32_t)>;
-    ColourChoice(std::string label, uint32_t rgb, Pick on_pick)
-        : Choice(std::move(label), names(), index_of(rgb), [on_pick](Ui &ui, int i) {
+    SubtitleColourChoice(std::string label, uint32_t rgb, Pick on_pick)
+        : ui::ColourChoice(std::move(label), names(), rgbs(), index_of(rgb), [on_pick](Ui &ui, int i) {
               on_pick(ui, subtitle_colours()[static_cast<size_t>(i)].rgb);
           }) {}
-
- protected:
-    static constexpr float kSwatch = 28, kGap = 14;
-    void draw_value(Ui &ui, const Rect &area) override {
-        if (selected() >= 0) {
-            const uint32_t rgb = subtitle_colours()[static_cast<size_t>(selected())].rgb;
-            const Color c{((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, 1};
-            const Rect sw{area.x, area.y + (area.h - kSwatch) / 2, kSwatch, kSwatch};
-            ui.renderer().fill_rect(sw, ui.fade(c), kSwatch / 2);
-            ui.renderer().stroke_rect(sw, ui.fade(Color::hex(0xFFFFFF66)), 2, kSwatch / 2);  // black shows too
-        }
-        Choice::draw_value(ui, {area.x + kSwatch + kGap, area.y, area.w - kSwatch - kGap, area.h});
-    }
-    float value_width(Ui &ui) const override { return Choice::value_width(ui) + kSwatch + kGap; }
 
  private:
     static std::vector<std::string> names() {
         std::vector<std::string> out;
         for (const auto &c : subtitle_colours()) out.push_back(tr(c.name));
+        return out;
+    }
+    static std::vector<uint32_t> rgbs() {
+        std::vector<uint32_t> out;
+        for (const auto &c : subtitle_colours()) out.push_back(c.rgb);
         return out;
     }
     static int index_of(uint32_t rgb) {
@@ -374,6 +386,32 @@ class ColourChoice : public Choice {
             if (list[i].rgb == rgb) return static_cast<int>(i);
         return 0;
     }
+};
+
+// An Info row. The kit's ValueRow draws its whole value right-aligned, so a long one (a file name, a
+// stream's address) ran over the label; this one shortens it in the middle to the room it has, keeping
+// the end (the extension). Worked out again only when the value or the room changes.
+class InfoRow : public ValueRow {
+ public:
+    using ValueRow::ValueRow;
+
+ protected:
+    void draw_value(Ui &ui, const Rect &area) override {
+        render::Renderer &r = ui.renderer();
+        const render::TextStyle s{ui.theme().regular, ui.theme().text_size, ui.fade(colours(ui).text_muted)};
+        if (value() != fit_for_ || area.w != fit_room_) {
+            fit_for_ = value();
+            fit_room_ = area.w;
+            fit_ = ui::fit_middle(fit_for_, area.w, [&](std::string_view t) { return r.measure_text(s, t); });
+            fit_w_ = r.measure_text(s, fit_);
+        }
+        const float lh = r.line_height(s);
+        r.draw_text(s, {area.right() - fit_w_, area.y + (area.h - lh) * 0.5f + r.ascent(s)}, fit_);
+    }
+
+ private:
+    std::string fit_for_, fit_;
+    float fit_room_ = -1, fit_w_ = 0;
 };
 
 // ==== the side panel =================================================================================
@@ -641,18 +679,18 @@ class PlayerPanel : public View {
         const bool custom_ok = eq.size() == static_cast<size_t>(AudioEffects::kCustomEqualizer) + 1;  // VLC 3's 18
         if (custom_ok) eq.push_back(tr("Custom"));
         section(tr("EFFECTS"));
-        rows_->add<Choice>(tr("Equalizer"), eq, st.equalizer + 1, [this](Ui &ui, int i) {
+        rows_->add<ui::CachedChoice>(tr("Equalizer"), eq, st.equalizer + 1, [this](Ui &ui, int i) {
             screen_.settings().equalizer = i - 1;
             screen_.apply_effects(ui);
             refresh(ui);  // "Adjust the bands" comes and goes with Custom
         });
         if (custom_ok && st.equalizer == AudioEffects::kCustomEqualizer)
             rows_->add<ValueRow>(tr("Adjust the bands"), tr("10 bands and preamp"), [this](Ui &ui) { adjust_bands(ui); });
-        rows_->add<Choice>(tr("Volume boost"), kVolumeNames, (st.volume - 100) / 25, [this](Ui &ui, int i) {
+        rows_->add<ui::CachedChoice>(tr("Volume boost"), kVolumeNames, (st.volume - 100) / 25, [this](Ui &ui, int i) {
             screen_.settings().volume = 100 + i * 25;
             screen_.apply_effects(ui);
         });
-        rows_->add<Choice>(tr("Stereo mode"),
+        rows_->add<ui::CachedChoice>(tr("Stereo mode"),
                            std::vector<std::string>{tr("Stereo"), tr("Mono"), tr("Left only"), tr("Right only"), tr("Reversed")},
                            st.stereo, [this](Ui &ui, int i) {
                                screen_.settings().stereo = i;
@@ -684,7 +722,7 @@ class PlayerPanel : public View {
                           : trn("{sign}{n} semitone", "{sign}{n} semitones", std::abs(n), {{"sign", n > 0 ? "+" : "-"}});
         });
         if (!p.video_plane() && p.video_tracks().empty()) {  // no video: VLC can draw the sound
-            rows_->add<Choice>(tr("Visualisation"), translated(visual_effect_names()), st.visual, [this](Ui &ui, int i) {
+            rows_->add<ui::CachedChoice>(tr("Visualisation"), translated(visual_effect_names()), st.visual, [this](Ui &ui, int i) {
                 screen_.settings().visual = i;
                 screen_.apply_effects(ui);
             });
@@ -724,7 +762,7 @@ class PlayerPanel : public View {
         std::vector<std::string> encodings;
         for (const auto &e : subtitle_encodings()) encodings.push_back(tr(e.label));
         const int enc_at = subtitle_encoding_index(screen_.subtitle_encoding());
-        rows_->add<Choice>(tr("Text encoding"), encodings, enc_at, [this](Ui &, int i) {
+        rows_->add<ui::CachedChoice>(tr("Text encoding"), encodings, enc_at, [this](Ui &, int i) {
             screen_.change_subtitle_encoding(subtitle_encodings()[static_cast<size_t>(i)].name);
         }).set_description(tr("When the letters are wrong; the file reopens here"));
     }
@@ -757,11 +795,11 @@ class PlayerPanel : public View {
                 if (!field.text().empty()) add(u2, field.text());
             });
             nd->add_button(tr("Cancel"));
-            u.show_dialog(std::move(nd));
+            vplayer::ui::show_dialog(u, std::move(nd));
             u.focus(&field);
         });
         d->add_button(tr("Cancel"));
-        ui.show_dialog(std::move(d));
+        vplayer::ui::show_dialog(ui, std::move(d));
     }
 
     void ask_time(Ui &ui) {
@@ -793,7 +831,7 @@ class PlayerPanel : public View {
         });
         d->add_button(tr("Go"), [go, &field](Ui &u) { go(u, field.text()); });
         d->add_button(tr("Cancel"));
-        ui.show_dialog(std::move(d));
+        vplayer::ui::show_dialog(ui, std::move(d));
         ui.focus(&field);
     }
 
@@ -825,7 +863,7 @@ class PlayerPanel : public View {
             screen_.apply_effects(u);
         });
         d->add_button(tr("Done"));
-        ui.show_dialog(std::move(d));
+        vplayer::ui::show_dialog(ui, std::move(d));
     }
 
     void pick_subtitle_file(Ui &ui) { screen_.offer_subtitle_files(ui); }
@@ -835,11 +873,11 @@ class PlayerPanel : public View {
         if (p.can_snapshot()) rows_->add<ValueRow>(tr("Take a snapshot"), tr("To the USB drive"), [this](Ui &ui) { screen_.take_snapshot(ui); });
         std::vector<std::string> aspects;
         for (int i = 0; i < static_cast<int>(AspectMode::Count); ++i) aspects.emplace_back(tr(aspect_name(static_cast<AspectMode>(i))));
-        rows_->add<Choice>(tr("Aspect ratio"), aspects, static_cast<int>(st.aspect), [this](Ui &, int i) {
+        rows_->add<ui::CachedChoice>(tr("Aspect ratio"), aspects, static_cast<int>(st.aspect), [this](Ui &, int i) {
             screen_.settings().aspect = static_cast<AspectMode>(i);
             screen_.apply_picture();
         });
-        rows_->add<Choice>(tr("Crop"), translated(crop_names()), st.crop, [this](Ui &, int i) {
+        rows_->add<ui::CachedChoice>(tr("Crop"), translated(crop_names()), st.crop, [this](Ui &, int i) {
             screen_.settings().crop = i;
             screen_.apply_picture();
         });
@@ -849,7 +887,7 @@ class PlayerPanel : public View {
         });
         zoom.set_format([](float v) { return std::to_string(static_cast<int>(v)) + " %"; });
         if (!p.video_plane()) {  // drawn by the app: the TV decoder's picture cannot turn
-            rows_->add<Choice>(tr("Rotate"), std::vector<std::string>{tr("None"), tr("90° right"), "180°", tr("90° left")}, st.rotate,
+            rows_->add<ui::CachedChoice>(tr("Rotate"), std::vector<std::string>{tr("None"), tr("90° right"), "180°", tr("90° left")}, st.rotate,
                                [this](Ui &, int i) {
                                    screen_.settings().rotate = i;
                                    screen_.apply_picture();
@@ -860,7 +898,7 @@ class PlayerPanel : public View {
             });
         }
         if (p.can_filter_video()) {
-            rows_->add<Choice>(tr("Deinterlace"), translated(kDeinterlaceNames), st.deinterlace, [this](Ui &, int i) {
+            rows_->add<ui::CachedChoice>(tr("Deinterlace"), translated(kDeinterlaceNames), st.deinterlace, [this](Ui &, int i) {
                 screen_.settings().deinterlace = i;
                 screen_.playback()->set_deinterlace(kDeinterlace[i]);
             });
@@ -940,7 +978,7 @@ class PlayerPanel : public View {
             rows_->add<ValueRow>(tr("Next frame"), tr("Pauses; each OK is one frame"), [this](Ui &) { screen_.playback()->step_frame(); });
         section(tr("SPEED AND REPEAT"));
         if (p.can_change_rate()) {
-            rows_->add<Choice>(tr("Speed"), kSpeedNames, st.speed, [this](Ui &, int i) {
+            rows_->add<ui::CachedChoice>(tr("Speed"), kSpeedNames, st.speed, [this](Ui &, int i) {
                 screen_.settings().speed = i;
                 screen_.apply_speed();
             });
@@ -965,13 +1003,13 @@ class PlayerPanel : public View {
             }
             refresh(ui);
         });
-        rows_->add<Choice>(tr("Repeat"), translated(kRepeatNames), st.repeat, [this](Ui &, int i) { screen_.settings().repeat = i; });
+        rows_->add<ui::CachedChoice>(tr("Repeat"), translated(kRepeatNames), st.repeat, [this](Ui &, int i) { screen_.settings().repeat = i; });
         rows_->add<Toggle>(tr("Play the next file automatically"), st.autoplay,
                            [this](Ui &, bool on) { screen_.settings().autoplay = on; });
         std::string sleep_label = tr("Sleep timer");
         if (st.sleep_left_s > 0)
             sleep_label = tr("Sleep timer · {time} left", {{"time", clock_text(static_cast<int64_t>(st.sleep_left_s * 1000))}});
-        rows_->add<Choice>(sleep_label, translated(kSleepNames), st.sleep, [this](Ui &ui, int i) {
+        rows_->add<ui::CachedChoice>(sleep_label, translated(kSleepNames), st.sleep, [this](Ui &ui, int i) {
             PlayerSettings &s = screen_.settings();
             s.sleep = i;
             s.sleep_left_s = kSleepMinutes[i] > 0 ? kSleepMinutes[i] * 60.0f : 0;
@@ -1094,7 +1132,7 @@ class PlayerPanel : public View {
             });
         d->add_button(tr("Cancel"));
         d->set_panel_width(1240);  // the five buttons in one row
-        ui.show_dialog(std::move(d));
+        vplayer::ui::show_dialog(ui, std::move(d));
     }
 
     // A file being moved: Up and Down move it, OK and Back put it down; the rest of the panel waits.
@@ -1144,36 +1182,46 @@ class PlayerPanel : public View {
         auto &skips = rows_->add<Toggle>(tr("Skip buttons"), screen_.skip_buttons(),
                                          [this](Ui &, bool on) { screen_.set_skip_buttons(on); });
         skips.set_description(tr("−10 s and +10 s beside play"));
-        bar_rows_ = {&opacity, &margin, &hide, &skips};
+        std::vector<std::string> sizes;
+        int size_at = 0;
+        for (size_t i = 0; i < std::size(kBarPercents); ++i) {
+            sizes.push_back(percent(static_cast<float>(kBarPercents[i])));
+            if (kBarPercents[i] == screen_.bar_percent()) size_at = static_cast<int>(i);
+        }
+        auto &bar_size = rows_->add<ui::CachedChoice>(tr("Size"), sizes, size_at, [this](Ui &, int i) {
+            screen_.set_bar_percent(kBarPercents[static_cast<size_t>(i)]);
+        });
+        bar_size.set_description(tr("Buttons, text and the seek bar"));
+        bar_rows_ = {&opacity, &margin, &hide, &skips, &bar_size};
 
         const SubtitleLook &l = screen_.subtitle_look();
         section(tr("SUBTITLES"));
-        auto &size = rows_->add<Choice>(tr("Size"), std::vector<std::string>{tr("Small"), tr("Normal"), tr("Large"), tr("Huge")}, l.size,
+        auto &size = rows_->add<ui::CachedChoice>(tr("Size"), std::vector<std::string>{tr("Small"), tr("Normal"), tr("Large"), tr("Huge")}, l.size,
                                         [this](Ui &ui, int i) { look(ui, [i](SubtitleLook &s) { s.size = i; }); });
         // Where VLC draws them (its own decoders), a change shows from the next line.
         size.set_description(tr("Text subtitles; styled (ASS) and picture ones keep their own look"));
-        rows_->add<ColourChoice>(tr("Colour"), l.colour,
+        rows_->add<SubtitleColourChoice>(tr("Colour"), l.colour,
                                  [this](Ui &ui, uint32_t c) { look(ui, [c](SubtitleLook &s) { s.colour = c; }); });
         rows_->add<Slider>(tr("Transparency"), 0, 90, 10, static_cast<float>(l.transparency), [this](Ui &ui, float v) {
                   look(ui, [v](SubtitleLook &s) { s.transparency = static_cast<int>(std::lround(v)); });
               }).set_format(percent);
-        rows_->add<Choice>(tr("Position"), std::vector<std::string>{tr("Bottom"), tr("Top"), tr("Left"), tr("Right")}, l.position,
+        rows_->add<ui::CachedChoice>(tr("Position"), std::vector<std::string>{tr("Bottom"), tr("Top"), tr("Left"), tr("Right")}, l.position,
                            [this](Ui &ui, int i) { look(ui, [i](SubtitleLook &s) { s.position = i; }); });
         rows_->add<Slider>(tr("Distance from the edge"), 0, 300, 10, static_cast<float>(l.margin), [this](Ui &ui, float v) {
                   look(ui, [v](SubtitleLook &s) { s.margin = static_cast<int>(std::lround(v)); });
               }).set_format(pixels);
 
         section(tr("SUBTITLE OUTLINE"));
-        rows_->add<Choice>(tr("Width"), std::vector<std::string>{tr("None"), tr("Thin"), tr("Normal"), tr("Thick"), tr("Heavy")}, l.outline,
+        rows_->add<ui::CachedChoice>(tr("Width"), std::vector<std::string>{tr("None"), tr("Thin"), tr("Normal"), tr("Thick"), tr("Heavy")}, l.outline,
                            [this](Ui &ui, int i) { look(ui, [i](SubtitleLook &s) { s.outline = i; }); });
-        rows_->add<ColourChoice>(tr("Colour"), l.outline_colour,
+        rows_->add<SubtitleColourChoice>(tr("Colour"), l.outline_colour,
                                  [this](Ui &ui, uint32_t c) { look(ui, [c](SubtitleLook &s) { s.outline_colour = c; }); });
         rows_->add<Slider>(tr("Transparency"), 0, 90, 10, static_cast<float>(l.outline_transparency), [this](Ui &ui, float v) {
                   look(ui, [v](SubtitleLook &s) { s.outline_transparency = static_cast<int>(std::lround(v)); });
               }).set_format(percent);
 
         section(tr("SUBTITLE BACKGROUND"));
-        rows_->add<ColourChoice>(tr("Colour"), l.box_colour,
+        rows_->add<SubtitleColourChoice>(tr("Colour"), l.box_colour,
                                  [this](Ui &ui, uint32_t c) { look(ui, [c](SubtitleLook &s) { s.box_colour = c; }); });
         rows_->add<Slider>(tr("Transparency"), 0, 100, 10, static_cast<float>(l.box_transparency), [this](Ui &ui, float v) {
                   look(ui, [v](SubtitleLook &s) { s.box_transparency = static_cast<int>(std::lround(v)); });
@@ -1193,7 +1241,7 @@ class PlayerPanel : public View {
                 u.toast(tr("Control bar, subtitles and clock reset"));
             });
             d->add_button(tr("Cancel"));
-            ui.show_dialog(std::move(d));
+            vplayer::ui::show_dialog(ui, std::move(d));
         });
     }
 
@@ -1203,32 +1251,32 @@ class PlayerPanel : public View {
         const ClockLook &c = screen_.clock_look();
         section(tr("CLOCK"));
         rows_->add<Toggle>(tr("Show"), c.show, [this](Ui &, bool on) { clock([on](ClockLook &k) { k.show = on; }); });
-        rows_->add<Choice>(tr("Corner"), std::vector<std::string>{tr("Top left"), tr("Top right"), tr("Bottom left"), tr("Bottom right")},
+        rows_->add<ui::CachedChoice>(tr("Corner"), std::vector<std::string>{tr("Top left"), tr("Top right"), tr("Bottom left"), tr("Bottom right")},
                            c.corner, [this](Ui &, int i) { clock([i](ClockLook &k) { k.corner = i; }); });
         std::vector<std::string> distances;
         for (const int px : clock_margins()) distances.push_back(std::to_string(px) + " px");
-        rows_->add<Choice>(tr("Horizontal distance"), distances, clock_margin_index(c.margin_x), [this](Ui &, int i) {
+        rows_->add<ui::CachedChoice>(tr("Horizontal distance"), distances, clock_margin_index(c.margin_x), [this](Ui &, int i) {
             clock([i](ClockLook &k) { k.margin_x = clock_margins()[static_cast<size_t>(i)]; });
         });
-        rows_->add<Choice>(tr("Vertical distance"), distances, clock_margin_index(c.margin_y), [this](Ui &, int i) {
+        rows_->add<ui::CachedChoice>(tr("Vertical distance"), distances, clock_margin_index(c.margin_y), [this](Ui &, int i) {
             clock([i](ClockLook &k) { k.margin_y = clock_margins()[static_cast<size_t>(i)]; });
         });
-        rows_->add<Choice>(tr("Size"), std::vector<std::string>{"XS", "S", "M", "L", "XL"}, c.size,
+        rows_->add<ui::CachedChoice>(tr("Size"), std::vector<std::string>{"XS", "S", "M", "L", "XL"}, c.size,
                            [this](Ui &, int i) { clock([i](ClockLook &k) { k.size = i; }); });
-        rows_->add<Choice>(tr("Format"), std::vector<std::string>{"HH:MM", "H:MM"}, c.leading_zero ? 0 : 1,
+        rows_->add<ui::CachedChoice>(tr("Format"), std::vector<std::string>{"HH:MM", "H:MM"}, c.leading_zero ? 0 : 1,
                            [this](Ui &, int i) { clock([i](ClockLook &k) { k.leading_zero = i == 0; }); });
         rows_->add<Toggle>(tr("AM/PM"), c.ampm, [this](Ui &, bool on) { clock([on](ClockLook &k) { k.ampm = on; }); })
             .set_description(tr("12-hour time"));
-        rows_->add<ColourChoice>(tr("Colour"), c.colour,
+        rows_->add<SubtitleColourChoice>(tr("Colour"), c.colour,
                                  [this](Ui &, uint32_t v) { clock([v](ClockLook &k) { k.colour = v; }); });
         rows_->add<Slider>(tr("Transparency"), 0, 90, 10, static_cast<float>(c.transparency), [this](Ui &, float v) {
                   clock([v](ClockLook &k) { k.transparency = static_cast<int>(std::lround(v)); });
               }).set_format(percent);
 
         section(tr("CLOCK OUTLINE"));
-        rows_->add<Choice>(tr("Width"), std::vector<std::string>{tr("None"), tr("Thin"), tr("Normal"), tr("Thick"), tr("Heavy")}, c.outline,
+        rows_->add<ui::CachedChoice>(tr("Width"), std::vector<std::string>{tr("None"), tr("Thin"), tr("Normal"), tr("Thick"), tr("Heavy")}, c.outline,
                            [this](Ui &, int i) { clock([i](ClockLook &k) { k.outline = i; }); });
-        rows_->add<ColourChoice>(tr("Colour"), c.outline_colour,
+        rows_->add<SubtitleColourChoice>(tr("Colour"), c.outline_colour,
                                  [this](Ui &, uint32_t v) { clock([v](ClockLook &k) { k.outline_colour = v; }); });
         rows_->add<Slider>(tr("Transparency"), 0, 90, 10, static_cast<float>(c.outline_transparency), [this](Ui &, float v) {
                   clock([v](ClockLook &k) { k.outline_transparency = static_cast<int>(std::lround(v)); });
@@ -1252,7 +1300,7 @@ class PlayerPanel : public View {
     void build_info(Playback &p) {
         const auto [file, streams] = info_lines(p);
         auto add = [this](const std::pair<std::string, std::string> &line) {
-            auto &row = rows_->add<ValueRow>(line.first, line.second);
+            auto &row = rows_->add<InfoRow>(line.first, line.second);
             row.name = "player.info." + std::to_string(info_rows_.size());
             info_rows_.push_back(&row);
             info_labels_.push_back(line.first);
@@ -1421,10 +1469,11 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
 
     auto &buttons = panel.add<Row>(20);
     buttons_ = &buttons;
-    auto round = [](Row &row, const char *icon, const std::string &label, ClickHandler h) -> View & {
+    auto round = [this](Row &row, const char *icon, const std::string &label, ClickHandler h) -> View & {
         auto &b = row.add<ui::IconButton>(ui::icon(icon), label, std::move(h), 88);
         b.set_background(kButton, 44);
         b.set_align(Align::Start, Align::Center);
+        round_btns_.push_back(&b);
         return b;
     };
     auto &left = buttons.add<Row>(16);
@@ -1466,6 +1515,7 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
         bar_margin_ = s_.settings->bar_margin;
         bar_hide_s_ = s_.settings->bar_hide_s;
         skip_buttons_ = s_.settings->skip_buttons;
+        bar_percent_ = s_.settings->bar_scale;
         look_ = s_.settings->subtitles;
         clock_ = s_.settings->clock;
     }
@@ -1490,7 +1540,24 @@ void PlayerScreen::apply_bar_look() {
     overlay_->set_padding(Insets{side, ui::metric::screen_y, side, m});
     top_row_->set_padding(Insets::xy(std::max(0.0f, ui::metric::screen_x - side), 0));
     bar_->set_background(c, band ? 0 : 32);
-    bar_->set_padding(band ? Insets{ui::metric::screen_x, 36, ui::metric::screen_x, 48} : Insets{40, 24, 40, 24});
+    // Its size: everything in it scaled together (M, 1, as it always was).
+    const float k = bar_scale();
+    bar_->set_padding(band ? Insets{ui::metric::screen_x, 36 * k, ui::metric::screen_x, 48 * k}
+                           : Insets{40 * k, 24 * k, 40 * k, 24 * k});
+    bar_->set_gap(22 * k);
+    chapter_->set_font_size(28 * k);
+    button_hint_->set_font_size(26 * k);
+    ends_->set_font_size(28 * k);
+    time_->set_font_size(34 * k);
+    length_->set_font_size(34 * k);
+    seek_->set_height(Dim::fixed(36 * k));
+    seek_->scale = k;
+    for (ui::IconButton *b : round_btns_) {
+        b->set_button_size(88 * k);
+        b->set_background(kButton, 44 * k);
+    }
+    play_->set_scale(k);
+    speed_btn_->set_scale(k);
     // The −10 s / +10 s buttons (play stays centred: the rows either side fill the rest).
     back10_btn_->set_visible(skip_buttons_);
     fwd10_btn_->set_visible(skip_buttons_);
@@ -1502,6 +1569,24 @@ void PlayerScreen::set_bar_look(int opacity, int margin) {
     bar_margin_ = margin;
     bar_dirty_ = true;  // stored when the panel closes (not at every step of a held key)
     apply_bar_look();
+}
+
+float PlayerScreen::bar_scale() const { return static_cast<float>(std::clamp(bar_percent_, 50, 100)) / 100.0f; }
+
+float PlayerScreen::bar_top() const {
+    // Its parts at 1: the hint row 28, the seek row 36 and the buttons' 120 (play), 22 apart; the
+    // padding 36 + 48 as a band, 24 + 24 floating (apply_bar_look).
+    const float m = static_cast<float>(std::clamp(bar_margin_, 0, 160));
+    return m + (m <= 0 ? 312.0f : 276.0f) * bar_scale();
+}
+
+void PlayerScreen::set_bar_percent(int percent) {
+    percent = std::clamp(percent, 50, 100);
+    if (percent == bar_percent_) return;
+    bar_percent_ = percent;
+    bar_dirty_ = true;  // stored when the panel closes, with the bar's look
+    apply_bar_look();
+    WNK_LOGI(kCat, "control bar size: %d %%", percent);
 }
 
 void PlayerScreen::set_bar_hide_s(int seconds) {
@@ -1525,6 +1610,7 @@ void PlayerScreen::reset_player_look(Ui &ui) {
     bar_margin_ = defaults.bar_margin;
     bar_hide_s_ = defaults.bar_hide_s;
     skip_buttons_ = defaults.skip_buttons;
+    bar_percent_ = defaults.bar_scale;
     look_ = defaults.subtitles;
     clock_ = defaults.clock;
     bar_dirty_ = look_dirty_ = clock_dirty_ = true;
@@ -1539,14 +1625,16 @@ void PlayerScreen::store_player_look() {
     if ((!bar_dirty_ && !look_dirty_ && !clock_dirty_) || !s_.update_settings) return;
     bar_dirty_ = look_dirty_ = clock_dirty_ = false;
     s_.update_settings([opacity = bar_opacity_, margin = bar_margin_, hide = bar_hide_s_, skip = skip_buttons_,
-                        look = look_, clock = clock_](AppSettings &a) {
+                        size = bar_percent_, look = look_, clock = clock_](AppSettings &a) {
         a.bar_opacity = opacity;
         a.bar_margin = margin;
         a.bar_hide_s = hide;
         a.skip_buttons = skip;
+        a.bar_scale = size;
         a.subtitles = look;
         a.clock = clock;
     });
+    if (s_.store_bar_top) s_.store_bar_top(bar_top());
 }
 
 void PlayerScreen::change_clock_look(const std::function<void(ClockLook &)> &change) {
@@ -1833,7 +1921,7 @@ void PlayerScreen::offer_subtitle_files(Ui &ui, bool second) {
                 ui2.toast(ok ? tr("Loaded {name}", {{"name", name}}) : tr("Could not load {name}", {{"name", name}}));
             });
         d->add_button(tr("Cancel"));
-        u.show_dialog(std::move(d));
+        vplayer::ui::show_dialog(u, std::move(d));
     });
 }
 
@@ -1873,7 +1961,7 @@ void PlayerScreen::offer_audio_files(Ui &ui) {
                 if (panel_->visible()) panel_->refresh_rows(ui2);
             });
         d->add_button(tr("Cancel"));
-        u.show_dialog(std::move(d));
+        vplayer::ui::show_dialog(u, std::move(d));
     });
 }
 
@@ -1987,7 +2075,7 @@ void PlayerScreen::teletext_menu(Ui &ui) {
         });
         nd->add_button(tr("Go"), [go, &field](Ui &u2) { go(u2, field.text()); });
         nd->add_button(tr("Cancel"));
-        u.show_dialog(std::move(nd));
+        vplayer::ui::show_dialog(u, std::move(nd));
         u.focus(&field);
     });
     d->add_button(tr("Links"), [this](Ui &u) {  // the coloured links at the page's foot, as the colour keys
@@ -1998,10 +2086,10 @@ void PlayerScreen::teletext_menu(Ui &ui) {
         ld->add_button(tr("Yellow"), [this](Ui &u2) { teletext_go(u2, K::TeletextYellow); });
         ld->add_button(tr("Blue"), [this](Ui &u2) { teletext_go(u2, K::TeletextBlue); });
         ld->add_button(tr("Index"), [this](Ui &u2) { teletext_go(u2, K::TeletextIndex); });
-        u.show_dialog(std::move(ld));
+        vplayer::ui::show_dialog(u, std::move(ld));
     });
     d->add_button(tr("Close"), [this](Ui &) { close_teletext(); });
-    ui.show_dialog(std::move(d));  // Back: back to the page
+    vplayer::ui::show_dialog(ui, std::move(d));  // Back: back to the page
 }
 
 void PlayerScreen::files_beside(Ui &ui, platform::FileKind kind, FilesShow show) {
@@ -2114,10 +2202,10 @@ void PlayerScreen::download_subtitles(Ui &ui) {
     auto choice = std::make_shared<int>(at);
     auto d = std::make_unique<Dialog>(tr("Download subtitles"),
                                       tr("From OpenSubtitles, for {name}.", {{"name", display_name(queue_.current().name)}}));
-    d->body().add<Choice>(tr("Language"), names, at, [choice](Ui &, int i) { *choice = i; });
+    d->body().add<ui::CachedChoice>(tr("Language"), names, at, [choice](Ui &, int i) { *choice = i; });
     d->add_button(tr("Search"), [this, choice](Ui &u) { search_subtitles(u, languages()[static_cast<size_t>(*choice)].code); });
     d->add_button(tr("Cancel"));
-    ui.show_dialog(std::move(d));
+    vplayer::ui::show_dialog(ui, std::move(d));
 }
 
 void PlayerScreen::search_subtitles(Ui &ui, const std::string &language) {
@@ -2150,12 +2238,16 @@ void PlayerScreen::search_subtitles(Ui &ui, const std::string &language) {
                 const auto &x = r.first[k];
                 std::string label = x.release.empty() ? x.file_name : x.release;
                 if (x.hash_match) label = tr("Exact match · {name}", {{"name", label}});
-                if (label.size() > 70) label = label.substr(0, 67) + "...";
+                if (label.size() > 70) {
+                    size_t cut = 67;
+                    while (cut > 0 && (static_cast<unsigned char>(label[cut]) & 0xC0) == 0x80) --cut;  // not mid-character
+                    label = label.substr(0, cut) + "...";
+                }
                 label += " · " + std::to_string(x.downloads) + (x.hearing_impaired ? " · SDH" : "");
                 d->add_button(label, [this, x](Ui &u2) { fetch_subtitle(u2, x); });
             }
             d->add_button(tr("Cancel"));
-            u.show_dialog(std::move(d));
+            vplayer::ui::show_dialog(u, std::move(d));
         });
 }
 
@@ -2396,7 +2488,7 @@ void PlayerScreen::place_second_subtitle() {
     // On the other side from the first: near the top, or at the bottom when the first is at the top;
     // clear of the controls while they show.
     const bool bar = overlay_->visible() && overlay_alpha_ > 0.5f;
-    const float margin = look_.position == SubtitleLook::Top ? std::max(look_.margin / 1080.0f, bar ? 0.28f : 0.0f)
+    const float margin = look_.position == SubtitleLook::Top ? std::max(look_.margin / 1080.0f, bar ? 0.28f * bar_scale() : 0.0f)
                                                              : (bar ? 0.70f : 0.80f);
     Rect video = frame();
     const auto size = playback_->video_size();
@@ -2420,9 +2512,10 @@ void PlayerScreen::place_second_subtitle() {
 
 void PlayerScreen::update_subtitles(float dt) {
     // Clear of the controls while they show (not for the side panel): above the bar at the bottom
-    // (its top is about 26 % up), below the title line at the top; at the viewer's distance otherwise.
+    // (its top is about 26 % up at size M, scaled with it), below the title line at the top; at the
+    // viewer's distance otherwise.
     const bool bar = overlay_->visible() && overlay_alpha_ > 0.5f;
-    const float room = !bar ? 0 : look_.position == SubtitleLook::Bottom ? 0.28f : look_.position == SubtitleLook::Top ? 0.14f : 0;
+    const float room = !bar ? 0 : look_.position == SubtitleLook::Bottom ? 0.28f * bar_scale() : look_.position == SubtitleLook::Top ? 0.14f : 0;
     subs_->set_bottom_margin(std::max(look_.margin / 1080.0f, look_.position == SubtitleLook::Bottom ? room : 0));
     // Text drawn by libass takes the margin from its header: made again with it.
     if (playback_->set_subtitle_lift(room)) subs_track_ = -2;
@@ -2688,6 +2781,8 @@ void PlayerScreen::update(Ui &ui, float dt) {
     Screen::update(ui, dt);
     if (!playback_ || closing_) return;
     playback_->tick();
+    // The video plays on under a dialog (a list of colours, a menu); only the bar's work below waits.
+    const bool dialog = ui.dialog_count() > 0;
     video_->poll();
     if (playback_->video_plane()) update_subtitles(dt);
     if (!second_.empty()) place_second_subtitle();
@@ -2807,7 +2902,11 @@ void PlayerScreen::update(Ui &ui, float dt) {
             return;
         }
     }
-    if (background_) {  // the rest is the screen's
+    // The rest is the screen's: the bar's time, chapter and marks, the auto-hide. Kept in the background,
+    // and under a dialog too, where none of it shows (the time label alone relaid the whole screen,
+    // dialog and all, every second); the history is still written.
+    if (background_ || dialog) {
+        if (shown) spinner_->set_visible(false);  // a first frame that came under the dialog
         if ((history_s_ += dt) >= 10 && state == PlayState::Playing) {
             history_s_ = 0;
             remember_position();

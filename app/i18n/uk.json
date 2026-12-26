@@ -815,5 +815,21 @@
  "A page is a number from 100 to 899.": "Сторінка — це число від 100 до 899.",
  "Links": "Посилання",
  "The coloured links at the foot of the page.": "Кольорові посилання внизу сторінки.",
- "Index": "Зміст"
+ "Index": "Зміст",
+ "Focus colour": "Колір фокуса",
+ "Pink": "Рожевий",
+ "What is focused, in the player too": "Те, що у фокусі, і в плеєрі теж",
+ "Buttons, text and the seek bar": "Кнопки, текст і смуга перемотування",
+ "Amber": "Бурштиновий",
+ "Coral": "Кораловий",
+ "Violet": "Бузковий",
+ "Indigo": "Індиго",
+ "Sky blue": "Небесний",
+ "Mint": "М'ятний",
+ "Dark red": "Темно-червоний",
+ "Dark orange": "Темно-помаранчевий",
+ "Dark green": "Темно-зелений",
+ "Dark blue": "Темно-синій",
+ "Dark violet": "Темно-фіолетовий",
+ "Focus transparency": "Прозорість фокуса"
 }
