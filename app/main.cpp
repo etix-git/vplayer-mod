@@ -447,6 +447,11 @@ class App : public wnk::app::Delegate {
     }
 
     void on_start(wnk::app::Context &ctx) override {
+        // No debug lines in the TV's event log (the kit's line for every key was half of it), unless a
+        // launch asks for them: {"debugLog": true} (apply_launch_params). The host keeps them.
+        if constexpr (wnk::platform::kIsWebOS) {
+            if (auto *log = wnk::log::default_logger()) log->set_level(wnk::log::Level::Info);
+        }
         vui::set_icon_dir(themed_icon_dir(ctx.launch().app_dir, ctx.launch().app_id));
         auto &ui = ctx.ui();
         // Standing in for Media Player: Pylon's own settings, history and playlists (default_player.hpp).
@@ -1088,6 +1093,13 @@ class App : public wnk::app::Delegate {
             if (want != core_dumps_on) {
                 const bool done = set_core_dumps(want);
                 WNK_LOGI(kCat, "core dumps: %s%s", want ? "on" : "off", done ? "" : " (failed)");
+            }
+        }
+        // {"debugLog": true}: the debug lines (keys, the time from a press to the screen) for this run.
+        if (auto it = j.find("debugLog"); it != j.end() && it->is_boolean() && it->get<bool>()) {
+            if (auto *log = wnk::log::default_logger(); log != nullptr && log->level() != wnk::log::Level::Debug) {
+                log->set_level(wnk::log::Level::Debug);
+                WNK_LOGI(kCat, "debug log: on");
             }
         }
         // {"vlcDebug": ["dvdnav", "main"]}: those VLC modules' debug messages into the event log.

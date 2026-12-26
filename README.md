@@ -26,6 +26,8 @@
 >   again by itself
 > - core dumps are off (a crash left hundreds of MB in the app's folder); `{"coreDump": true}`
 >   turns them on for one run
+> - no debug lines in the event log on the TV (one for every key); `{"debugLog": true}` turns them
+>   on for one run
 > - a USB CD/DVD drive on a rooted TV, which itself reads no disc: "Share USB drives with root"
 >   mounts data discs (UDF, ISO 9660), DVD-Video (CSS decrypted) and audio CDs (a WAV file per
 >   track) through the TV's FUSE ([docs/USB-DRIVES.md](docs/USB-DRIVES.md#cddvd-drives))
