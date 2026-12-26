@@ -61,8 +61,6 @@ void jpeg_frame(const std::string &b, ImageInfo *info) {
     }
 }
 
-bool kit_format(const std::string &format) { return !format.empty(); }  // sniff_format knows only the kit's
-
 }  // namespace
 
 bool vlc_image(const std::string &name) {
@@ -117,15 +115,16 @@ const char *route_name(ImageRoute r) {
     return "?";
 }
 
-ImageRoute route_local(const std::string &name, uint64_t size, const std::string &head) {
+ImageRoute route_local(const std::string &name, uint64_t size, const std::string &head, ImageInfo *found) {
     const ImageInfo info = probe_image(head);
+    if (found != nullptr) *found = info;
     if (info.format == "jpeg") {
         // KIT-GAP(decode-limits), KIT-GAP(exif): without them, a JPEG is always Direct.
         if (compat::jpeg_needs_prepare(size, info.width, info.height, info.components, compat::jpeg_orientation(head)))
             return ImageRoute::PrepareJpeg;
         return ImageRoute::Direct;
     }
-    if (kit_format(info.format)) {
+    if (!info.format.empty()) {  // sniff_format knows only the kit's formats
         const uint64_t pixels = static_cast<uint64_t>(info.width) * static_cast<uint64_t>(info.height);
         if (pixels > kMaxPixels) return ImageRoute::TooLarge;
         const wnk::image::DecodeLimits kit;
@@ -139,15 +138,16 @@ ImageRoute route_local(const std::string &name, uint64_t size, const std::string
     return vlc_image(name) ? ImageRoute::ViaVlc : ImageRoute::Unsupported;
 }
 
-ImageRoute route_fetched(const std::string &name, const std::string &bytes, uint64_t copy_max) {
+ImageRoute route_fetched(const std::string &name, const std::string &bytes, uint64_t copy_max, ImageInfo *found) {
     const ImageInfo info = probe_image(bytes);
+    if (found != nullptr) *found = info;
     if (info.format == "jpeg") {
         // KIT-GAP(decode-limits), KIT-GAP(exif): without them, a JPEG goes as the other kit formats.
         if (compat::jpeg_needs_prepare(bytes.size(), info.width, info.height, info.components,
                                        compat::jpeg_orientation(bytes)))
             return ImageRoute::PrepareJpeg;
     }
-    if (kit_format(info.format)) {
+    if (!info.format.empty()) {
         const uint64_t pixels = static_cast<uint64_t>(info.width) * static_cast<uint64_t>(info.height);
         if (pixels > kMaxPixels) return ImageRoute::TooLarge;
         if (bytes.size() <= copy_max) return ImageRoute::Copy;

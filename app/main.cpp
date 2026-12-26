@@ -475,15 +475,16 @@ class App : public wnk::app::Delegate {
             const bool ok = vui::write_theme_cache(theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id), id);
             WNK_LOGI(kCat, "theme %s stored: %s for the next start", id.c_str(), ok ? "copied" : "not copied");
         }
+        // The copies' folder (prefs_copy.hpp), found once: app_dir_for makes and probes it.
+        prefs_dir_ = theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id);
         // The focus: from its copy too (the first frame); the stored one, when it differs, at once.
         WNK_LOGI(kCat, "focus colour %s, %d %% transparent", vui::focus_colour().id, vui::focus_transparency());
         if (stored) {
-            const vui::FocusChoice want{vui::find_focus_colour(stored->focus_colour).id,
-                                        vui::clamp_focus_transparency(stored->focus_transparency)};
+            const vui::FocusChoice want{vui::find_focus_colour(stored->focus_colour).id, stored->focus_transparency};
             if (want.id != vui::focus_colour().id || want.transparency != vui::focus_transparency()) {
                 vui::set_focus(want.id, want.transparency);
                 vui::apply_focus(ui);
-                const bool ok = vui::write_focus_cache(theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id), want);
+                const bool ok = vui::write_focus_cache(prefs_dir_, want);
                 WNK_LOGI(kCat, "focus colour %s, %d %% transparent stored: shown, %s", want.id.c_str(), want.transparency,
                          ok ? "copied" : "not copied");
             }
@@ -499,8 +500,7 @@ class App : public wnk::app::Delegate {
             ui.set_toast_span(span.left, span.right);
         }
         if (stored && stored->toast_place != services_.toast_place) {
-            const bool ok = vplayer::write_toast_place_cache(theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id),
-                                                             stored->toast_place);
+            const bool ok = vplayer::write_toast_place_cache(prefs_dir_, stored->toast_place);
             WNK_LOGI(kCat, "toast place %s stored: %s for the next start", vplayer::toast_place_id(stored->toast_place),
                      ok ? "copied" : "not copied");
         }
@@ -521,9 +521,8 @@ class App : public wnk::app::Delegate {
             vplayer::save_settings(store_, settings_, services_.ctx->pool());
         };
         services_.store_bar_top = [this](float top) {
-            const auto &l = services_.ctx->launch();
-            if (std::lround(top) == std::lround(vplayer::read_bar_top_cache(theme_cache_dir(l.app_dir, l.app_id)))) return;
-            const bool ok = vplayer::write_bar_top_cache(theme_cache_dir(l.app_dir, l.app_id), top);
+            if (std::lround(top) == std::lround(vplayer::read_bar_top_cache(prefs_dir_))) return;
+            const bool ok = vplayer::write_bar_top_cache(prefs_dir_, top);
             WNK_LOGI(kCat, "control bar reaches %ld px: toasts above it from the next start (%s)", std::lround(top),
                      ok ? "copied" : "not copied");
         };
@@ -645,7 +644,7 @@ class App : public wnk::app::Delegate {
                     early_changes_.clear();
                     vplayer::save_settings(store_, settings_, ctx.pool());
                 }
-                check_tv_player(ctx);
+                check_tv_player();
                 main_->apply_view_prefs(ctx.ui());
                 main_->set_clock(settings_);
                 history_.set_resume(settings_.resume);
@@ -698,7 +697,7 @@ class App : public wnk::app::Delegate {
 
     // Settings → "Open Pylon instead of the TV's Media Player" (default_player.hpp), at start: the
     // script's last output (from the switch, or from the TV's start).
-    void check_tv_player(wnk::app::Context &) {
+    void check_tv_player() {
         if constexpr (!wnk::platform::kIsWebOS) return;
         const std::string log = read_file(vplayer::kDefaultPlayerLog);
         if (!log.empty()) WNK_LOGI(kCat, "default-player.sh, last run:\n%s", log.c_str());
@@ -812,13 +811,11 @@ class App : public wnk::app::Delegate {
 
     // Settings → Focus colour / Focus transparency: stored, shown at once, copied for the next start.
     void set_focus(Ui &ui) {
-        const vui::FocusChoice f{vui::find_focus_colour(settings_.focus_colour).id,
-                                 vui::clamp_focus_transparency(settings_.focus_transparency)};
+        const vui::FocusChoice f{vui::find_focus_colour(settings_.focus_colour).id, settings_.focus_transparency};
         vplayer::save_settings(store_, settings_, services_.ctx->pool());
         vui::set_focus(f.id, f.transparency);
         vui::apply_focus(ui);
-        const auto &launch = services_.ctx->launch();
-        const bool copied = vui::write_focus_cache(theme_cache_dir(launch.app_dir, launch.app_id), f);
+        const bool copied = vui::write_focus_cache(prefs_dir_, f);
         WNK_LOGI(kCat, "focus colour set to %s, %d %% transparent (%s)", f.id.c_str(), f.transparency,
                  copied ? "copied for the next start" : "copy not written");
     }
@@ -1276,10 +1273,10 @@ class App : public wnk::app::Delegate {
             }).set_description(tr("What is focused, in the player too"));
             body.add<wnk::ui::Slider>(tr("Focus transparency"), 0, static_cast<float>(vui::kFocusTransparencyMax),
                                       static_cast<float>(vui::kFocusTransparencyStep),
-                                      static_cast<float>(vui::clamp_focus_transparency(settings_.focus_transparency)),
+                                      static_cast<float>(settings_.focus_transparency),
                                       [this](Ui &u, float v) {
                 const int t = vui::clamp_focus_transparency(static_cast<int>(std::lround(v)));
-                if (t == vui::clamp_focus_transparency(settings_.focus_transparency)) return;
+                if (t == settings_.focus_transparency) return;
                 settings_.focus_transparency = t;
                 set_focus(u);
             }).set_format([](float v) { return std::to_string(std::lround(v)) + " %"; });
@@ -1294,9 +1291,7 @@ class App : public wnk::app::Delegate {
                                       if (i == settings_.toast_place) return;
                                       settings_.toast_place = i;
                                       vplayer::save_settings(store_, settings_, services_.ctx->pool());
-                                      const auto &launch = services_.ctx->launch();
-                                      const bool copied = vplayer::write_toast_place_cache(
-                                          theme_cache_dir(launch.app_dir, launch.app_id), i);
+                                      const bool copied = vplayer::write_toast_place_cache(prefs_dir_, i);
                                       WNK_LOGI(kCat, "toast place: %s from the next start (%s)", vplayer::toast_place_id(i),
                                                copied ? "copied" : "copy not written");
                                       if (u.toast_visible()) return;
@@ -1482,6 +1477,7 @@ class App : public wnk::app::Delegate {
     vplayer::RootUsbShare root_usb_;
     vplayer::AppSettings settings_;
     bool settings_loaded_ = false;
+    std::string prefs_dir_;  // the copies for the next start (prefs_copy.hpp), from on_start
     vplayer::compat::RepeatFilter key_filter_;  // on_key, KIT-GAP(late-release)
     int dropped_released_ = 0, dropped_frame_ = 0;  // on_key: repeats dropped since the last key-up
     std::chrono::steady_clock::time_point press_at_;  // on_key: the last press, for on_frame's log

@@ -214,21 +214,10 @@ static const struct fuse_operations ops = {
     .statfs = c_statfs,
 };
 
-static int take_device(void *data, const char *arg, int key, struct fuse_args *out)
-{
-    (void)data;
-    (void)out;
-    if (key == FUSE_OPT_KEY_NONOPT && !device) {
-        device = arg;
-        return 0;
-    }
-    return 1;
-}
-
 int cddafs_main(int argc, char **argv)
 {
     struct fuse_args args = FUSE_ARGS_INIT(argc, argv);
-    if (fuse_opt_parse(&args, NULL, NULL, take_device) < 0)
+    if (fuse_opt_parse(&args, &device, NULL, discfs_take_device) < 0)
         return 1;
     if (!device) {
         fprintf(stderr, "usage: discfs cdda <device> <mountpoint> [-f] [-o allow_other,...]\n");

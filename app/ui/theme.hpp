@@ -6,6 +6,7 @@
 #pragma once
 
 #include "clock_look.hpp"
+#include "kit_compat/choice_measure.hpp"
 #include "library.hpp"
 #include "tr.hpp"
 #include "ui/palette.hpp"
@@ -373,22 +374,8 @@ PageHeader add_page_header(wnk::ui::View &parent);
 void add_crumb(wnk::ui::Row &crumbs, const std::string &text, bool last);
 void add_crumb_chevron(wnk::ui::Row &crumbs);
 
-// The kit's Choice sizes its value by measuring every option each time it is drawn: a panel or
-// Settings full of them did that for hundreds of strings a frame, which a slow TV feels under a list
-// opened over them. This one measures them once; its options never change after it is made.
-class CachedChoice : public wnk::ui::Choice {
- public:
-    using wnk::ui::Choice::Choice;
-
- protected:
-    float value_width(wnk::ui::Ui &ui) const override {
-        if (width_ < 0) width_ = wnk::ui::Choice::value_width(ui);
-        return width_;
-    }
-
- private:
-    mutable float width_ = -1;
-};
+// A Choice that measures its options once (KIT-GAP(choice-measure)); without it, wnk::ui::Choice.
+using CachedChoice = compat::CachedChoice;
 
 // A Choice of colours: a round swatch of the one picked before its name.
 class ColourChoice : public CachedChoice {

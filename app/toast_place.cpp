@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "toast_place.hpp"
 
-#include <cstdio>
+#include "prefs_copy.hpp"
+
 #include <algorithm>
-#include <fstream>
+#include <cstdlib>
 
 namespace vplayer {
 
@@ -37,23 +38,14 @@ ToastSpan toast_span_for(int place, float canvas_w, float panel_left) {
 }
 
 int read_toast_place_cache(const std::string &dir) {
-    if (dir.empty()) return kToastDefault;
-    std::ifstream f(dir + "/toast-place");
-    int place = kToastDefault;
-    if (!f || !(f >> place)) return kToastDefault;
-    return clamp_toast_place(place);
+    const std::string line = read_prefs_line(dir, "toast-place");
+    char *end = nullptr;
+    const long place = std::strtol(line.c_str(), &end, 10);
+    return end == line.c_str() ? kToastDefault : clamp_toast_place(static_cast<int>(place));
 }
 
 bool write_toast_place_cache(const std::string &dir, int place) {
-    if (dir.empty()) return false;
-    const std::string path = dir + "/toast-place", tmp = path + ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::trunc);
-        if (!f) return false;
-        f << clamp_toast_place(place) << '\n';
-        if (!f.flush()) return false;
-    }
-    return std::rename(tmp.c_str(), path.c_str()) == 0;
+    return write_prefs_line(dir, "toast-place", std::to_string(clamp_toast_place(place)));
 }
 
 float toast_default_bottom(float bar_top, float theme_bottom) {
@@ -61,23 +53,14 @@ float toast_default_bottom(float bar_top, float theme_bottom) {
 }
 
 float read_bar_top_cache(const std::string &dir) {
-    if (dir.empty()) return 0;
-    std::ifstream f(dir + "/bar-top");
-    float top = 0;
-    if (!f || !(f >> top) || !(top > 0) || top > 1080) return 0;
-    return top;
+    const std::string line = read_prefs_line(dir, "bar-top");
+    char *end = nullptr;
+    const float top = std::strtof(line.c_str(), &end);
+    return end == line.c_str() || !(top > 0) || top > 1080 ? 0 : top;
 }
 
 bool write_bar_top_cache(const std::string &dir, float bar_top) {
-    if (dir.empty()) return false;
-    const std::string path = dir + "/bar-top", tmp = path + ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::trunc);
-        if (!f) return false;
-        f << static_cast<int>(bar_top + 0.5f) << '\n';
-        if (!f.flush()) return false;
-    }
-    return std::rename(tmp.c_str(), path.c_str()) == 0;
+    return write_prefs_line(dir, "bar-top", std::to_string(static_cast<int>(bar_top + 0.5f)));
 }
 
 }  // namespace vplayer

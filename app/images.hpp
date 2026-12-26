@@ -43,11 +43,13 @@ const char *route_name(ImageRoute r);
 // decode PNG, GIF, WebP and BMP at full size first (4 bytes a pixel).
 constexpr uint64_t kMaxPixels = 40'000'000;
 
-// A file on a drive: from its name, its size and its first bytes.
-ImageRoute route_local(const std::string &name, uint64_t size, const std::string &head);
+// A file on a drive: from its name, its size and its first bytes. `info`, when given: what
+// probe_image found in them.
+ImageRoute route_local(const std::string &name, uint64_t size, const std::string &head, ImageInfo *info = nullptr);
 // A file read whole from a share (`bytes`): Copy when the kit reads it as it is and it is at most
 // `copy_max` bytes.
-ImageRoute route_fetched(const std::string &name, const std::string &bytes, uint64_t copy_max);
+ImageRoute route_fetched(const std::string &name, const std::string &bytes, uint64_t copy_max,
+                         ImageInfo *info = nullptr);
 
 // The cache name of a picture made from `location` (path or address) of that size and date.
 std::string still_name(const std::string &location, uint64_t size, int64_t modified_s);

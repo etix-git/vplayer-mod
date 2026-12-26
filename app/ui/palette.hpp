@@ -7,6 +7,7 @@
 // No UI dependencies, for the tests.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -66,7 +67,7 @@ struct FocusColour {
 // fill, white on a dark one.
 inline constexpr uint32_t kOnFocus = 0x0B0B0F, kOnFocusSoft = 0x3A3A46;
 inline constexpr uint32_t kOnFocusLight = 0xFFFFFF, kOnFocusLightSoft = 0xDCDCE4;
-// The transparency offered (Settings → Appearance → Transparency), percent, as the clock's: 0..90 by 10.
+// The transparency offered (Settings → Appearance → Focus transparency), percent, as the clock's: 0..90 by 10.
 inline constexpr int kFocusTransparencyMax = 90, kFocusTransparencyStep = 10;
 // The ring round buttons is a thin line: never more transparent than this, or the focus is lost.
 inline constexpr float kFocusRingMinOpacity = 0.5f;
@@ -74,7 +75,10 @@ const std::vector<FocusColour> &focus_colours();  // the first, white, is the de
 const FocusColour &find_focus_colour(const std::string &id);
 int focus_colour_index(const std::string &id);  // 0 for an unknown id
 // `percent` within 0..90, to the nearest step of 10.
-int clamp_focus_transparency(int percent);
+inline int clamp_focus_transparency(int percent) {
+    const int p = std::clamp(percent, 0, kFocusTransparencyMax);
+    return (p + kFocusTransparencyStep / 2) / kFocusTransparencyStep * kFocusTransparencyStep;
+}
 
 // The focus as drawn: the colour at its opacity over `under` (the theme's surface: rows and the panel),
 // and the text on that, dark or white, whichever stands out more.

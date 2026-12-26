@@ -14,8 +14,20 @@
  */
 #include "discfs.h"
 
+#include <fuse_opt.h>
 #include <stdio.h>
 #include <string.h>
+
+int discfs_take_device(void *data, const char *arg, int key, struct fuse_args *out)
+{
+    const char **device = data;
+    (void)out;
+    if (key == FUSE_OPT_KEY_NONOPT && !*device) {
+        *device = arg;
+        return 0; /* ours: not passed on to FUSE */
+    }
+    return 1;
+}
 
 int main(int argc, char **argv)
 {

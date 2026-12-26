@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/palette.hpp"
 
+#include "prefs_copy.hpp"
 #include "tr.hpp"
 
 #include <algorithm>
@@ -8,7 +9,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
 
 namespace vplayer::ui {
 
@@ -93,34 +93,8 @@ std::string recolor_svg(std::string svg, uint32_t accent, uint32_t dim) {
     return svg;
 }
 
-namespace {
-
-// An id on one line in `dir`/`name` (the copies read before the UI exists).
-std::string read_id(const std::string &dir, const char *name) {
-    if (dir.empty()) return {};
-    std::ifstream f(dir + "/" + name);
-    std::string id;
-    if (!f || !std::getline(f, id)) return {};
-    while (!id.empty() && (id.back() == '\r' || id.back() == ' ' || id.back() == '\t')) id.pop_back();
-    return id;
-}
-
-bool write_id(const std::string &dir, const char *name, const std::string &id) {
-    if (dir.empty()) return false;
-    const std::string path = dir + "/" + name, tmp = path + ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::trunc);
-        if (!f) return false;
-        f << id << '\n';
-        if (!f.flush()) return false;
-    }
-    return std::rename(tmp.c_str(), path.c_str()) == 0;
-}
-
-}  // namespace
-
-std::string read_theme_cache(const std::string &dir) { return read_id(dir, "theme"); }
-bool write_theme_cache(const std::string &dir, const std::string &id) { return write_id(dir, "theme", id); }
+std::string read_theme_cache(const std::string &dir) { return read_prefs_line(dir, "theme"); }
+bool write_theme_cache(const std::string &dir, const std::string &id) { return write_prefs_line(dir, "theme", id); }
 
 const std::vector<FocusColour> &focus_colours() {
     // Light ones first, round the colour wheel (dark text on them, 6:1 or more), then five deep ones
@@ -153,11 +127,6 @@ const FocusColour &find_focus_colour(const std::string &id) {
     return focus_colours()[static_cast<size_t>(focus_colour_index(id))];
 }
 
-int clamp_focus_transparency(int percent) {
-    const int p = std::clamp(percent, 0, kFocusTransparencyMax);
-    return (p + kFocusTransparencyStep / 2) / kFocusTransparencyStep * kFocusTransparencyStep;
-}
-
 FocusLook focus_look(uint32_t rgb, int transparency, uint32_t under) {
     FocusLook l;
     l.rgb = rgb;
@@ -171,7 +140,7 @@ FocusLook focus_look(uint32_t rgb, int transparency, uint32_t under) {
 
 FocusChoice read_focus_cache(const std::string &dir) {
     FocusChoice f;
-    const std::string line = read_id(dir, "focus");
+    const std::string line = read_prefs_line(dir, "focus");
     const size_t sp = line.find(' ');
     f.id = line.substr(0, sp);
     if (sp != std::string::npos) f.transparency = clamp_focus_transparency(std::atoi(line.c_str() + sp + 1));
@@ -179,7 +148,7 @@ FocusChoice read_focus_cache(const std::string &dir) {
 }
 
 bool write_focus_cache(const std::string &dir, const FocusChoice &focus) {
-    return write_id(dir, "focus", focus.id + " " + std::to_string(clamp_focus_transparency(focus.transparency)));
+    return write_prefs_line(dir, "focus", focus.id + " " + std::to_string(clamp_focus_transparency(focus.transparency)));
 }
 
 }  // namespace vplayer::ui

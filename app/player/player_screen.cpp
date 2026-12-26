@@ -362,7 +362,6 @@ class OptionRow : public FormRow {
 
 // A colour among the subtitle colours (the 16 basic ones and the accent orange): Choice's Left/Right
 // and list, with a swatch before the name.
-// A colour from the subtitles' list (the clock's too).
 class SubtitleColourChoice : public ui::ColourChoice {
  public:
     using Pick = std::function<void(Ui &, uint32_t)>;

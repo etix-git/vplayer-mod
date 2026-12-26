@@ -19,10 +19,10 @@ inline constexpr float kQuickRingRate = 44;    // about 0.1 s to arrive; the kit
 inline constexpr float kQuickScrollRate = 32;  // about 0.15 s; the kit's 16
 
 // The focus ring's move from one view to the next (the Ui keeps the springs: once is enough).
-void quicken_focus_ring(wnk::ui::Ui &ui, float rate = kQuickRingRate);
+void quicken_focus_ring(wnk::ui::Ui &ui);
 // Every ScrollView and CollectionView in the tree under `root` (each has its own spring: call again
 // for views made later).
-void quicken_scrolling(wnk::ui::View &root, float rate = kQuickScrollRate);
+void quicken_scrolling(wnk::ui::View &root);
 // The theme the Ui draws with. Views read it as they draw; a few take colours when they are made.
 wnk::ui::Theme &live_theme(wnk::ui::Ui &ui);
 // The ring's spring rate now (for the tests).

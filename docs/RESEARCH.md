@@ -352,3 +352,101 @@ Built and tested on the host only (the TV run comes later):
   run by hand after Pylon has started: the jail is built at the app's first start after boot, so at
   boot there is nothing to mount into yet.
 
+
+## 18. Upstream code audit (0.2.1, 2026-12-26)
+
+The app was read for leftovers and for layers that do nothing. This lists what sits in upstream's
+0.2.1 code (cf8bf3c). The mod leaves it as it is, so that its diff over upstream stays small; each
+item is a candidate for upstream. Nothing large turned up: the three engines behind `Playback`
+(libVLC, the TV's decoder, the demo for host tests) each earn their place, every libVLC patch is
+used, and the catalogues hold no unused strings. About 750 lines could go.
+
+Bugs:
+
+- On the software path the equalizer's "Large Hall" preset is not translated:
+  `VlcPlayback::equalizer_presets` takes the names from libVLC (`"Large Hall"`), the catalogues have
+  "Large hall". `equalizer_preset_labels()` already holds the list; the player's panel could use it
+  for every engine, and the virtual could go.
+- A dialog's buttons sit in one row at their natural widths, and a row wider than the panel runs off
+  it. The mod breaks them into rows for its own dialogs (`vplayer::ui::show_dialog`,
+  `ui/dialogs.hpp`); libVLC's questions (sign-in, certificates, `vlc_dialogs.cpp`) still call the
+  kit's `Ui::show_dialog`.
+- `vlc_engine.cpp` gives servers the user agent "Pylon/0.1 LibVLC" and the app version "0.1.0"; the
+  app is 0.2.1 (`VPLAYER_VERSION` in CMakeLists.txt).
+
+Lua:
+
+- `vlc_engine.cpp` passes `--no-lua`, commented "playlist parsers still load". They do not: in VLC
+  3.0.24 every Lua module returns at once when Lua is off (`Import_LuaPlaylist` in
+  `modules/lua/demux.c`, and the meta, services discovery, interface and extension modules alike).
+- Yet `libvlc/inside/vlc.sh` configures `--enable-lua` and needs the contribs' host `luac`, the
+  package carries `lib/vlc/lua` (384 KB) and `share/vlc/lua` (676 KB), and `vlc_engine.cpp` sets
+  `VLC_DATA_PATH` only for them.
+- What they hold: playlist parsers that turn a site's page into its stream (Dailymotion, Vimeo,
+  SoundCloud, Twitch, BBC and others; no YouTube in this build, and many of those sites have changed
+  since); `cue.lua` (VLC 3.0.24 has no other CUE reader, and the kit does not list `.cue` files
+  anyway); cover art from the internet (MusicBrainz, Last.fm, Google Images); VLC's web, telnet and
+  CLI remote controls (never started in an embedded libVLC); the VLSub extension (Pylon has its own
+  OpenSubtitles client); the Icecast and Jamendo directories.
+- Either drop Lua from the build (about 1 MB less) or drop `--no-lua` (site parsers for Open URL;
+  cover art would send names of the files out).
+
+Start-up:
+
+- The settings are read twice: blocking in `App::on_start` (`read_settings_checked`, for the UI
+  language) and again on the engine's worker (`read_settings`). What covers the second read's delay
+  could go with it: `settings_loaded_`, `early_changes_`, `Page::apply_view_prefs` and its five
+  overrides, `MainScreen::apply_view_prefs`, the pages' `view_touched_`. The pages are made before
+  the worker's result, so their constructors read the default view preferences.
+
+The `Playback` interface (`player/playback.hpp`):
+
+- `can_change_rate()` has had no override since 1d0944f (speed on the hardware path), so it is
+  always true: the "1× · not with the TV decoder" row of the panel's speed section, its two strings
+  and the checks in `PlayerScreen` are dead.
+- `teletext_page()` and `set_equalizer()` have no callers. `shows_teletext_pages()` and
+  `can_filter_video()` give `!video_plane()` in all three engines.
+- `PlayerSettings` (`player_screen.hpp`) repeats the ten fields of `AudioEffects` and copies them back
+  in `effects()`; an `AudioEffects` member would do.
+
+Copies of one thing:
+
+- Small text helpers: `lower()` (network, playlist, music, mkv_attachments, text_subtitles,
+  player_screen), `trim()` (teletext, text_subtitles), a UTF-8 encoder (subtitle_text, teletext,
+  cea608, cea708, subtitle_encoding), `valid_utf8`/`is_utf8`, `percent_decode`/
+  `percent_decode_file_url`, `last_part`/`base`, "a JSON string or empty" (opensubtitles, root_usb),
+  `fourcc()` three times, `fourcc_text()` twice. One small header would hold them.
+- CEA-608/708: `cc608_pairs` and `cc708_pairs` serve the tests only (the app uses `cc_pairs`), the
+  pair functions are declared in `cea708.hpp` but defined in `cea608.cpp`, and the cue throttle and
+  the row trim are written three and two times.
+- The five list pages (Browse, Videos, Music, Network, Playlists) build the same header,
+  `ViewControls`, `ItemsView` and message label.
+- `player_screen.cpp`: the track list is built three times alike, four effect toggles could use the
+  member-pointer `slider` already there, the subtitle outline rows repeat the clock's, and "the main
+  film is the longest title that is not a menu" is worked out twice.
+- `read_with_vlc` (`player/vlc_vars.cpp`, one caller) does what the mod's `vlc_fetch`
+  (`vlc_still.cpp`) does, which can also be cancelled.
+- `thumbnail_name` hand-rolls FNV-1a, as the mod's `cache_name` (`bounded_cache.hpp`) does.
+  `Thumbnails::alive_` (a `shared_ptr<bool>`) is what the kit's `wnk::async::Lifetime` does.
+
+Dead code: `PlaceholderPage`; `ItemsView::is_list` and `active_view`;
+`ViewControls::dates_available`; `ScreenClock::text`; `NavRail::current`; `col::crumb` (set, never
+read); `PlayerScreen::in_background` and `teletext_open`; `PlayHistory::load`;
+`VlcSource::audio_path_text`; `FrameSink::generation_` (written, never read);
+`AudioEffects::operator!=`; `VlcSource::ChapterMark` (the same as `Chapter`); `refresh_bar()` (only
+calls `apply_speed()`); the empty vmem unlock and cleanup callbacks (vmem takes null); the libVLC
+argument of `NetworkPage` (always null, `set_vlc` follows); the icons back, up, trash and usb-white.
+
+Stale comments: "top bar" (`main.cpp`, `pages.hpp`; the shell has a rail now); the rail's tab list
+(`nav_rail.hpp`, no Videos); "Two implementations" with three listed, and per-media options "for
+experiments" (`playback.hpp`); closed captions and the equalizer "not yet" on the hardware path
+(`hw_playback.hpp`, both work); the `--no-lua` comment; the tab list at the top of
+`player_screen.hpp`.
+
+Checked, worth keeping:
+
+- Patches 0011 and 0012 come in pairs, both upstream's (42b7fac). The two of each pair touch
+  different files. 0016–0018 are taken by upstream's PR #12, so renumbering is not worth it.
+- `wnk_bridge` fills fields the app never reads (fourcc, bitrate, SAR, bits per sample, some
+  flags). Dropping them changes the bridge's ABI.
+- The host stubs at the end of `vlc_source.cpp` only let `hw_playback.cpp` link on the host.
