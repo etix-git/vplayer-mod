@@ -7,18 +7,23 @@
 
 #include "kit_compat/cell_refresh.hpp"
 #include "kit_compat/image_fade.hpp"
+#include "kit_compat/key_filter.hpp"
 #include "kit_compat/kit_compat.hpp"
+#include "kit_compat/ui_private.hpp"
 #include "still_encode.hpp"
 
 #include "wnk/image/image.hpp"
+#include "wnk/input/input.hpp"
 #include "wnk/platform/files.hpp"
 #include "wnk/ui/collection.hpp"
 #include "wnk/ui/ui.hpp"
 #include "wnk/ui/widgets.hpp"
 
+#include <SDL.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -27,6 +32,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <utility>
+#include <type_traits>
 
 using namespace vplayer;
 using wnk::platform::FileKind;
@@ -264,6 +271,11 @@ class Recorder : public wnk::render::Renderer {
         float alpha;
     };
     std::vector<Drawn> fills, images;
+    struct Stroke {
+        Rect rect;
+        wnk::render::Color colour;
+    };
+    std::vector<Stroke> strokes;  // the focus ring
 
     bool filled(const Rect &r) const {
         return std::any_of(fills.begin(), fills.end(), [&r](const Drawn &d) { return d.rect == r; });
@@ -273,6 +285,7 @@ class Recorder : public wnk::render::Renderer {
     void begin_frame(int, int) override {
         fills.clear();
         images.clear();
+        strokes.clear();
     }
     const wnk::render::CanvasMapping &mapping() const override { return map_; }
     void clear(wnk::render::Color) override {}
@@ -288,7 +301,7 @@ class Recorder : public wnk::render::Renderer {
         stack_.pop_back();
     }
     void fill_rect(const Rect &r, wnk::render::Color c, float) override { fills.push_back({shift(r), c.a}); }
-    void stroke_rect(const Rect &, wnk::render::Color, float, float) override {}
+    void stroke_rect(const Rect &r, wnk::render::Color c, float, float) override { strokes.push_back({shift(r), c}); }
     void draw_image(wnk::render::TextureId, const Rect &dst, wnk::render::Color tint, const Rect &) override {
         images.push_back({shift(dst), tint.a});
     }
@@ -453,4 +466,164 @@ TEST("canary cell-refresh: set_items() makes every live cell again (else delete 
     rail.set_items(50, factory);  // the same items
     s.frame();
     for (size_t i : live) CHECK_EQ(made[i], 2);
+}
+
+// --- focus-speed, live-theme ---
+
+namespace {
+
+// Two ringed views 600 apart; the focus moves from the left one to the right one. What is left of the
+// ring's 600-unit jump after `frames` frames of 1/60 s.
+float ring_left_after(Screen &s, int frames) {
+    auto &row = s.ui.root().add<kui::Row>(400);
+    row.set_align(kui::Align::Start, kui::Align::Start);
+    auto &a = row.add<kui::View>();
+    auto &b = row.add<kui::View>();
+    for (kui::View *v : {&a, &b}) {
+        v->set_size(200, 100);
+        v->set_focusable(true);
+        v->set_focus_ring(true, 10);
+    }
+    s.ui.focus(&a);
+    for (int i = 0; i < 30; ++i) s.frame();
+    s.ui.focus(&b);
+    for (int i = 0; i < frames; ++i) s.frame();
+    if (s.r.strokes.empty()) return -1;
+    const Rect ring = s.r.strokes.back().rect;
+    const float target = 600 - s.ui.theme().ring_gap;
+    return std::fabs(target - ring.x);
+}
+
+template <typename U, typename = void>
+struct HasSetTheme : std::false_type {};
+template <typename U>
+struct HasSetTheme<U, std::void_t<decltype(std::declval<U &>().set_theme(std::declval<kui::Theme>()))>> : std::true_type {};
+
+}  // namespace
+
+TEST("focus-speed: quicken_focus_ring brings the ring to the new view in about half the time") {
+    Screen s;
+    compat::quicken_focus_ring(s.ui);
+    CHECK_EQ(compat::focus_ring_rate(s.ui), compat::kQuickRingRate);
+    const float left = ring_left_after(s, 6);  // 0.1 s
+    REQUIRE(left >= 0);
+    CHECK(left < 600 * 0.1f);
+}
+
+TEST("canary focus-speed: the kit's ring takes about 0.2 s (else delete quicken_* in kit_compat/ui_private.*)") {
+    Screen s;
+    CHECK_EQ(compat::focus_ring_rate(s.ui), 22.0f);
+    const float left = ring_left_after(s, 6);
+    REQUIRE(left >= 0);
+    CHECK(left > 600 * 0.25f);
+}
+
+TEST("live-theme: the ring is drawn in the colour put into live_theme") {
+    Screen s;
+    auto &v = s.ui.root().add<kui::View>();
+    v.set_size(200, 100).set_align(kui::Align::Start, kui::Align::Start);
+    v.set_focusable(true);
+    v.set_focus_ring(true, 10);
+    s.ui.focus(&v);
+    for (int i = 0; i < 30; ++i) s.frame();
+    compat::live_theme(s.ui).focus_ring = wnk::render::Color::hex(0xFFD60AFF);
+    s.frame();
+    REQUIRE(!s.r.strokes.empty());
+    const auto c = s.r.strokes.back().colour;
+    CHECK(c.r > 0.99f && c.g > 0.8f && c.g < 0.86f && c.b < 0.05f);
+    CHECK_EQ(s.ui.theme().focus_ring.g, c.g);
+}
+
+TEST("canary live-theme: the kit's Ui has no theme setter (else delete live_theme in kit_compat/ui_private.*)") {
+    CHECK(!HasSetTheme<kui::Ui>::value);
+    CHECK(std::is_const_v<std::remove_reference_t<decltype(std::declval<kui::Ui &>().theme())>>);
+}
+
+namespace {
+
+using wnk::input::KeyEvent;
+using Verdict = compat::RepeatFilter::Verdict;
+
+KeyEvent key(int scancode, bool down, bool repeat, uint32_t ms) {
+    KeyEvent e;
+    e.scancode = scancode;
+    e.keycode = SDL_GetKeyFromScancode(static_cast<SDL_Scancode>(scancode));
+    e.down = down;
+    e.repeat = repeat;
+    e.time_ms = ms;
+    return e;
+}
+
+void push_key_up(int scancode) {
+    SDL_Event ev{};
+    ev.type = SDL_KEYUP;
+    ev.key.state = SDL_RELEASED;
+    ev.key.keysym.scancode = static_cast<SDL_Scancode>(scancode);
+    SDL_PushEvent(&ev);
+}
+
+}  // namespace
+
+TEST("late-release: a repeat whose key-up waits is dropped, the next press is taken (the TV's log)") {
+    compat::RepeatFilter f;
+    // 15935 Down repeat=1 with its key-up queued, 15936 Confirm: one move down, then OK.
+    f.new_frame();
+    CHECK(f.check(key(SDL_SCANCODE_DOWN, true, false, 15400), false) == Verdict::Take);
+    f.new_frame();
+    CHECK(f.check(key(SDL_SCANCODE_DOWN, true, true, 15935), true) == Verdict::Released);
+    CHECK(f.check(key(SDL_SCANCODE_DOWN, false, false, 15935), false) == Verdict::Take);
+    CHECK(f.check(key(SDL_SCANCODE_RETURN, true, false, 15936), false) == Verdict::Take);
+    // 9045 Up repeat=1, 9046 Up: the press after the dropped repeat is a move of its own.
+    f.new_frame();
+    CHECK(f.check(key(SDL_SCANCODE_UP, true, true, 9045), true) == Verdict::Released);
+    CHECK(f.check(key(SDL_SCANCODE_UP, false, false, 9045), false) == Verdict::Take);
+    CHECK(f.check(key(SDL_SCANCODE_UP, true, false, 9046), false) == Verdict::Take);
+}
+
+TEST("late-release: a held key repeats once a frame; presses and key-ups always pass") {
+    compat::RepeatFilter f;
+    f.new_frame();
+    CHECK(f.check(key(SDL_SCANCODE_DOWN, true, false, 0), false) == Verdict::Take);
+    for (uint32_t i = 0; i < 10; ++i) {
+        f.new_frame();
+        CHECK(f.check(key(SDL_SCANCODE_DOWN, true, true, 500 + 50 * i), false) == Verdict::Take);
+    }
+    f.new_frame();  // after a slow frame: three waited
+    CHECK(f.check(key(SDL_SCANCODE_DOWN, true, true, 1000), false) == Verdict::Take);
+    CHECK(f.check(key(SDL_SCANCODE_DOWN, true, true, 1050), false) == Verdict::Frame);
+    CHECK(f.check(key(SDL_SCANCODE_DOWN, true, true, 1100), false) == Verdict::Frame);
+    CHECK(f.check(key(SDL_SCANCODE_DOWN, false, false, 1120), false) == Verdict::Take);
+    CHECK(f.check(key(SDL_SCANCODE_DOWN, true, false, 1130), false) == Verdict::Take);
+    CHECK(f.check(key(SDL_SCANCODE_DOWN, false, false, 1140), false) == Verdict::Take);
+    CHECK(f.check(key(SDL_SCANCODE_DOWN, true, false, 1150), false) == Verdict::Take);
+}
+
+TEST("late-release: release_queued finds that key's key-up and leaves it in the queue") {
+    REQUIRE(SDL_InitSubSystem(SDL_INIT_EVENTS) == 0);
+    SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+    CHECK(!compat::release_queued(SDL_SCANCODE_DOWN));
+    push_key_up(SDL_SCANCODE_UP);
+    CHECK(!compat::release_queued(SDL_SCANCODE_DOWN));
+    push_key_up(SDL_SCANCODE_DOWN);
+    CHECK(compat::release_queued(SDL_SCANCODE_DOWN));
+    CHECK(compat::release_queued(SDL_SCANCODE_UP));
+    SDL_Event ev;
+    CHECK_EQ(SDL_PeepEvents(&ev, 1, SDL_PEEKEVENT, SDL_KEYUP, SDL_KEYUP), 1);
+    int ups = 0;
+    while (SDL_PeepEvents(&ev, 1, SDL_GETEVENT, SDL_KEYUP, SDL_KEYUP) == 1) ++ups;
+    CHECK_EQ(ups, 2);
+    SDL_QuitSubSystem(SDL_INIT_EVENTS);
+}
+
+TEST("canary late-release: the kit's mapper moves on a repeat before its key-up (else delete kit_compat/key_filter.*)") {
+    wnk::input::ActionMapper m(wnk::input::default_keymap());
+    const auto press = m.map(key(SDL_SCANCODE_DOWN, true, false, 0));
+    REQUIRE(press.has_value());
+    const auto repeat = m.map(key(SDL_SCANCODE_DOWN, true, true, 560));
+    const auto up = m.map(key(SDL_SCANCODE_DOWN, false, false, 561));
+    REQUIRE(repeat.has_value());
+    CHECK(repeat->phase == wnk::input::Phase::Repeat);
+    CHECK(repeat->action == press->action);
+    REQUIRE(up.has_value());
+    CHECK(up->phase == wnk::input::Phase::Release);
 }

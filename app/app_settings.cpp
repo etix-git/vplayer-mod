@@ -181,10 +181,10 @@ std::string settings_json(const AppSettings &s) {
                           {"audio_language", s.audio_language}, {"subtitle_language", s.subtitle_language},
                           {"subtitle_encoding", s.subtitle_encoding},
                           {"views", views}, {"bar_opacity", s.bar_opacity}, {"bar_margin", s.bar_margin},
-                          {"bar_hide_s", s.bar_hide_s}, {"skip_buttons", s.skip_buttons}, {"slideshow_s", s.slideshow_s},
+                          {"bar_hide_s", s.bar_hide_s}, {"skip_buttons", s.skip_buttons}, {"bar_scale", s.bar_scale}, {"slideshow_s", s.slideshow_s},
                           {"clock", clock_json(s.clock)}, {"ui_clock", ui_clock_json(s.ui_clock)},
                           {"root_usb_share", s.root_usb_share}, {"replace_tv_player", s.replace_tv_player},
-                          {"ui_language", s.ui_language}, {"theme", s.theme}, {"toast_place", s.toast_place}}
+                          {"ui_language", s.ui_language}, {"theme", s.theme}, {"toast_place", s.toast_place}, {"focus_colour", s.focus_colour}, {"focus_transparency", s.focus_transparency}}
         .dump();
 }
 
@@ -218,6 +218,8 @@ AppSettings settings_from_json(const std::string &text) {
     if (auto it = j.find("bar_hide_s"); it != j.end() && it->is_number_integer())
         s.bar_hide_s = std::clamp(it->get<int>(), 1, 10);
     if (auto it = j.find("skip_buttons"); it != j.end() && it->is_boolean()) s.skip_buttons = it->get<bool>();
+    if (auto it = j.find("bar_scale"); it != j.end() && it->is_number_integer())
+        s.bar_scale = (std::clamp(it->get<int>(), 50, 100) + 5) / 10 * 10;
     if (auto it = j.find("slideshow_s"); it != j.end() && it->is_number_integer())
         s.slideshow_s = slideshow_intervals()[static_cast<size_t>(nearest_index(slideshow_intervals(), it->get<int>()))];
     s.clock = clock_from_json(j);
@@ -227,6 +229,9 @@ AppSettings settings_from_json(const std::string &text) {
         s.replace_tv_player = it->get<bool>();
     if (auto it = j.find("ui_language"); it != j.end() && it->is_string()) s.ui_language = it->get<std::string>();
     if (auto it = j.find("theme"); it != j.end() && it->is_string()) s.theme = it->get<std::string>();
+    if (auto it = j.find("focus_colour"); it != j.end() && it->is_string()) s.focus_colour = it->get<std::string>();
+    if (auto it = j.find("focus_transparency"); it != j.end() && it->is_number_integer())
+        s.focus_transparency = std::clamp((it->get<int>() + 5) / 10 * 10, 0, 90);
     if (auto it = j.find("toast_place"); it != j.end() && it->is_number_integer())
         s.toast_place = clamp_toast_place(it->get<int>());
     return s;

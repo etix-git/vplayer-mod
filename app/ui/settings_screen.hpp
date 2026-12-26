@@ -6,6 +6,8 @@
 // The rows are the kit's (Choice, Toggle, Slider, ValueRow), added by whoever builds the screen.
 #pragma once
 
+#include "clock_look.hpp"
+
 #include "wnk/ui/navigation.hpp"
 #include "wnk/ui/ui.hpp"
 #include "wnk/ui/widgets.hpp"
@@ -16,6 +18,8 @@
 
 namespace vplayer::ui {
 
+class ScreenClock;
+
 class SettingsScreen : public wnk::ui::Screen {
  public:
     SettingsScreen();
@@ -24,8 +28,10 @@ class SettingsScreen : public wnk::ui::Screen {
     wnk::ui::Column &body();
     // Starts a section: its heading in the list and its entry on the left.
     void section(const std::string &title);
-    // An entry at the bottom of the left column that runs `on_pick` (About Pylon).
+    // An entry at the bottom of the left column that runs `on_pick` on OK (About Pylon); Right does nothing.
     void add_link(const std::string &title, std::function<void(wnk::ui::Ui &)> on_pick);
+    // The main screen's clock (Settings → Clock), shown here too: the screen covers the main one.
+    void set_clock(const UiClock &look);
 
     void on_show(wnk::ui::Ui &ui) override;
     bool on_back(wnk::ui::Ui &ui) override;
@@ -46,6 +52,7 @@ class SettingsScreen : public wnk::ui::Screen {
     wnk::ui::Column *list_ = nullptr;  // the sections' entries
     wnk::ui::ScrollView *scroll_ = nullptr;
     Body *body_ = nullptr;
+    ScreenClock *clock_ = nullptr;  // made by the first set_clock
     std::vector<Section> sections_;
     int current_ = -1;
     bool first_show_ = true;

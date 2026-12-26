@@ -7,6 +7,7 @@
 // The main screen is a top bar (logo, tabs, search, settings) over one page per tab. libVLC starts
 // on a worker while the UI comes up; Settings shows what it reported.
 #include "wnk/storage/secret.hpp"
+#include "ui/dialogs.hpp"
 #include "app_settings.hpp"
 #include "library.hpp"
 #include "music_page.hpp"
@@ -15,6 +16,8 @@
 #include "playlists_page.hpp"
 #include "default_player.hpp"
 #include "image_viewer.hpp"
+#include "kit_compat/key_filter.hpp"
+#include "kit_compat/ui_private.hpp"
 #include "root_usb.hpp"
 #include "search.hpp"
 #include "subtitle_encoding.hpp"
@@ -39,6 +42,7 @@
 #include "wnk/ui/navigation.hpp"
 #include "wnk/ui/widgets.hpp"
 
+#include <SDL.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -280,6 +284,7 @@ class MainScreen : public Screen {
         playlists_ = &stack.add<vplayer::PlaylistsPage>(s_);
         pages_[static_cast<size_t>(Tab::Playlists)] = playlists_;
         for (size_t i = 0; i < pages_.size(); ++i) pages_[i]->set_visible(i == 0);
+        for (auto *p : pages_) p->to_rail = [this](Ui &ui) { ui.focus(&rail_->item(rail_index(current_))); };
         rail_->set_current(rail_index(Tab::Video));
 
         // The clock, in a corner: above the top bar or below the page (Settings → Clock; off until
@@ -353,7 +358,7 @@ class MainScreen : public Screen {
     // it last held, so Left from the page comes back to the section shown.
     void focus_page(Ui &ui) {
         ui.focus(&rail_->item(rail_index(current_)));
-        pages_[static_cast<size_t>(current_)]->focus_main(ui);
+        pages_[static_cast<size_t>(current_)]->focus_main(ui, true);
     }
 
     // An action nothing took (the app's on_action): Left at the page's left edge moves to the rail's
@@ -465,6 +470,22 @@ class App : public wnk::app::Delegate {
             const bool ok = vui::write_theme_cache(theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id), id);
             WNK_LOGI(kCat, "theme %s stored: %s for the next start", id.c_str(), ok ? "copied" : "not copied");
         }
+        // The focus: from its copy too (the first frame); the stored one, when it differs, at once.
+        WNK_LOGI(kCat, "focus colour %s, %d %% transparent", vui::focus_colour().id, vui::focus_transparency());
+        if (stored) {
+            const vui::FocusChoice want{vui::find_focus_colour(stored->focus_colour).id,
+                                        vui::clamp_focus_transparency(stored->focus_transparency)};
+            if (want.id != vui::focus_colour().id || want.transparency != vui::focus_transparency()) {
+                vui::set_focus(want.id, want.transparency);
+                vui::apply_focus(ui);
+                const bool ok = vui::write_focus_cache(theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id), want);
+                WNK_LOGI(kCat, "focus colour %s, %d %% transparent stored: shown, %s", want.id.c_str(), want.transparency,
+                         ok ? "copied" : "not copied");
+            }
+        }
+        // The focus ring's move and the lists' scrolling, twice as quick as the kit's (KIT-GAP(focus-speed)):
+        // the springs of views made later are set in on_frame.
+        vplayer::compat::quicken_focus_ring(ui);
         // Toasts: their height came with the theme, their side is set here (toast_place.hpp). The stored
         // place wins from the next start, as the theme.
         WNK_LOGI(kCat, "toast place: %s", vplayer::toast_place_id(services_.toast_place));
@@ -493,6 +514,13 @@ class App : public wnk::app::Delegate {
                 return;
             }
             vplayer::save_settings(store_, settings_, services_.ctx->pool());
+        };
+        services_.store_bar_top = [this](float top) {
+            const auto &l = services_.ctx->launch();
+            if (std::lround(top) == std::lround(vplayer::read_bar_top_cache(theme_cache_dir(l.app_dir, l.app_id)))) return;
+            const bool ok = vplayer::write_bar_top_cache(theme_cache_dir(l.app_dir, l.app_id), top);
+            WNK_LOGI(kCat, "control bar reaches %ld px: toasts above it from the next start (%s)", std::lround(top),
+                     ok ? "copied" : "not copied");
         };
         services_.my_playlists = &my_playlists_;
         services_.set_subtitles_account = [this](const vplayer::opensubs::Account &a) {
@@ -711,13 +739,83 @@ class App : public wnk::app::Delegate {
             });
     }
 
-    // Settings → "Share USB drives with root": drives the TV did not share, on any screen.
+    // KIT-GAP(late-release): drops the repeat SDL-webOS adds when a key-up comes late (one press moved
+    // two places), and a held key's repeats past one a frame (kit_compat/key_filter.hpp). The kit's key
+    // mapper still pairs the release with the press.
+    // The time from a press to its frame on screen is logged (on_frame), and per key-up the repeats
+    // dropped since: many with the key-up mean the TV handed it over late.
+    bool on_key(wnk::app::Context &ctx, const wnk::input::KeyEvent &e) override {
+        using Verdict = vplayer::compat::RepeatFilter::Verdict;
+        const bool repeat = e.down && e.repeat;
+        const Verdict v = key_filter_.check(e, repeat && vplayer::compat::release_queued(e.scancode));
+        if (v == Verdict::Released) ++dropped_released_;
+        if (v == Verdict::Frame) ++dropped_frame_;
+        if (v != Verdict::Take) return true;
+        if (!e.down && dropped_released_ + dropped_frame_ > 0) {
+            WNK_LOGD("key", "up sc=%d: dropped %d repeats that came with it, %d past one a frame", e.scancode,
+                     dropped_released_, dropped_frame_);
+            dropped_released_ = dropped_frame_ = 0;
+        }
+        if (e.down) last_key_ = std::chrono::steady_clock::now();
+        if (e.down && !e.repeat) {
+            press_at_ = last_key_;
+            press_frames_ = 0;
+        }
+        return wnk::app::Delegate::on_key(ctx, e);
+    }
+
+    // Every frame is presented (main(): redraw_on_change), but at rest only every second one at 60 Hz,
+    // to spare the CPU: frames at least kRestFrame apart. Every frame for a second after a key (the
+    // focus ring and the lists move), while the pointer is shown, and on the player's screen (video).
+    // A key ends the wait at once.
+    static constexpr std::chrono::milliseconds kRestFrame{30}, kQuickAfterKey{1000};
+    void pace_frame(wnk::app::Context &ctx) {
+        using clock = std::chrono::steady_clock;
+        const auto now = clock::now();
+        const bool quick = now - last_key_ < kQuickAfterKey || ctx.ui().pointer_active() ||
+                           (nav_ != nullptr && dynamic_cast<vplayer::PlayerScreen *>(nav_->top()) != nullptr);
+        if (!quick && now - last_frame_ < kRestFrame) {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(last_frame_ + kRestFrame - now);
+            SDL_WaitEventTimeout(nullptr, static_cast<int>(left.count()) + 1);  // leaves the event queued
+        }
+        last_frame_ = clock::now();
+    }
+
     void on_frame(wnk::app::Context &ctx, float dt) override {
+        pace_frame(ctx);
+        key_filter_.new_frame();
+        // The press came before this iteration's frame hook; by the next one its frame was swapped.
+        if (press_frames_ >= 0 && ++press_frames_ == 2) {
+            press_frames_ = -1;
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - press_at_);
+            WNK_LOGD("key", "on screen after %lld ms", static_cast<long long>(ms.count()));
+        }
+        // KIT-GAP(focus-speed): the scrolling of views made since, a dialog's list at once (a few views),
+        // the screens' once a second.
+        if (wnk::ui::Dialog *d = ctx.ui().top_dialog()) vplayer::compat::quicken_scrolling(*d);
+        if ((quicken_s_ += dt) >= 1) {
+            quicken_s_ = 0;
+            vplayer::compat::quicken_scrolling(ctx.ui().root());
+        }
+        // Settings → "Share USB drives with root": drives the TV did not share, on any screen.
         root_usb_.poll(ctx, settings_loaded_ && settings_.root_usb_share, dt);
         if (background_) {
             background_->update(ctx.ui(), dt);  // may stop it (background_closed)
             show_now_playing(ctx.ui());
         }
+    }
+
+    // Settings → Focus colour / Focus transparency: stored, shown at once, copied for the next start.
+    void set_focus(Ui &ui) {
+        const vui::FocusChoice f{vui::find_focus_colour(settings_.focus_colour).id,
+                                 vui::clamp_focus_transparency(settings_.focus_transparency)};
+        vplayer::save_settings(store_, settings_, services_.ctx->pool());
+        vui::set_focus(f.id, f.transparency);
+        vui::apply_focus(ui);
+        const auto &launch = services_.ctx->launch();
+        const bool copied = vui::write_focus_cache(theme_cache_dir(launch.app_dir, launch.app_id), f);
+        WNK_LOGI(kCat, "focus colour set to %s, %d %% transparent (%s)", f.id.c_str(), f.transparency,
+                 copied ? "copied for the next start" : "copy not written");
     }
 
     // The rail's music card, from the player kept in the background (or gone).
@@ -1096,7 +1194,7 @@ class App : public wnk::app::Delegate {
                 u.toast(tr("Subtitle downloads turned off"));
             });
         d->add_button(tr("Cancel"));
-        ui.show_dialog(std::move(d));
+        vplayer::ui::show_dialog(ui, std::move(d));
     }
 
     // The subtitle-download account in use (and the client for it).
@@ -1122,7 +1220,7 @@ class App : public wnk::app::Delegate {
                 names.push_back(ui_langs[i].native_name);
                 if (settings_.ui_language == ui_langs[i].tag) at = static_cast<int>(i) + 1;
             }
-            body.add<wnk::ui::Choice>(tr("Language"), names, at, [this](Ui &u, int i) {
+            body.add<vui::CachedChoice>(tr("Language"), names, at, [this](Ui &u, int i) {
                 const std::string tag = i == 0 ? std::string() : vplayer::ui_languages()[static_cast<size_t>(i - 1)].tag;
                 if (tag == settings_.ui_language) return;
                 settings_.ui_language = tag;
@@ -1136,7 +1234,7 @@ class App : public wnk::app::Delegate {
         {
             std::vector<std::string> names;
             for (const auto &p : vui::palettes()) names.push_back(tr(p.name));
-            body.add<wnk::ui::Choice>(tr("Theme"), names, vui::palette_index(settings_.theme), [this](Ui &u, int i) {
+            body.add<vui::CachedChoice>(tr("Theme"), names, vui::palette_index(settings_.theme), [this](Ui &u, int i) {
                 const std::string id = vui::palettes()[static_cast<size_t>(i)].id;
                 if (id == vui::find_palette(settings_.theme).id) return;
                 settings_.theme = id;
@@ -1148,9 +1246,35 @@ class App : public wnk::app::Delegate {
                                                 : tr("The new theme shows the next time Pylon starts."));
             }).set_description(tr("The colours of the screens and the player's panel"));
         }
+        // The focus's colour and transparency (the fill of what is focused, the ring round buttons): at
+        // once (KIT-GAP(live-theme)), and copied for the next start's first frame.
+        {
+            std::vector<std::string> names;
+            std::vector<uint32_t> rgbs;
+            for (const auto &c : vui::focus_colours()) {
+                names.push_back(tr(c.name));
+                rgbs.push_back(c.rgb);
+            }
+            body.add<vui::ColourChoice>(tr("Focus colour"), names, rgbs, vui::focus_colour_index(settings_.focus_colour),
+                                        [this](Ui &u, int i) {
+                const std::string id = vui::focus_colours()[static_cast<size_t>(i)].id;
+                if (id == vui::find_focus_colour(settings_.focus_colour).id) return;
+                settings_.focus_colour = id;
+                set_focus(u);
+            }).set_description(tr("What is focused, in the player too"));
+            body.add<wnk::ui::Slider>(tr("Focus transparency"), 0, static_cast<float>(vui::kFocusTransparencyMax),
+                                      static_cast<float>(vui::kFocusTransparencyStep),
+                                      static_cast<float>(vui::clamp_focus_transparency(settings_.focus_transparency)),
+                                      [this](Ui &u, float v) {
+                const int t = vui::clamp_focus_transparency(static_cast<int>(std::lround(v)));
+                if (t == vui::clamp_focus_transparency(settings_.focus_transparency)) return;
+                settings_.focus_transparency = t;
+                set_focus(u);
+            }).set_format([](float v) { return std::to_string(std::lround(v)) + " %"; });
+        }
         // Where toasts show (toast_place.hpp): from the next start, as the theme. A note only when none
         // shows, so going through the places does not queue them.
-        body.add<wnk::ui::Choice>(tr("Notification position"),
+        body.add<vui::CachedChoice>(tr("Notification position"),
                                   std::vector<std::string>{tr("Default"), tr("Bottom centre"), tr("Bottom left"),
                                                            tr("Bottom right"), tr("Top centre"), tr("Top left"),
                                                            tr("Top right")},
@@ -1170,7 +1294,7 @@ class App : public wnk::app::Delegate {
             .set_description(tr("Default: above the player's controls"));
         section(N_("Playback"));
         const std::vector<std::string> decoders = {tr("Automatic (the TV's decoder when it can)"), tr("Software (VLC) only")};
-        body.add<wnk::ui::Choice>(tr("Decoder"), decoders, settings_.software_only ? 1 : 0, [this](Ui &, int i) {
+        body.add<vui::CachedChoice>(tr("Decoder"), decoders, settings_.software_only ? 1 : 0, [this](Ui &, int i) {
             settings_.software_only = i == 1;
             decoder_ = settings_.software_only ? "software" : "auto";
             vplayer::save_settings(store_, settings_, services_.ctx->pool());
@@ -1186,7 +1310,7 @@ class App : public wnk::app::Delegate {
         });
         std::vector<std::string> intervals;
         for (const int v : vplayer::slideshow_intervals()) intervals.push_back(tr("{seconds} s", {{"seconds", std::to_string(v)}}));
-        body.add<wnk::ui::Choice>(tr("Slideshow interval"), intervals,
+        body.add<vui::CachedChoice>(tr("Slideshow interval"), intervals,
                                   vplayer::nearest_index(vplayer::slideshow_intervals(), settings_.slideshow_s),
                                   [this](Ui &, int i) {
                                       settings_.slideshow_s = vplayer::slideshow_intervals()[static_cast<size_t>(i)];
@@ -1203,7 +1327,7 @@ class App : public wnk::app::Delegate {
         {
             std::vector<std::string> names;
             for (const auto &e : vplayer::subtitle_encodings()) names.push_back(tr(e.label));
-            body.add<wnk::ui::Choice>(tr("Subtitle text encoding"), names,
+            body.add<vui::CachedChoice>(tr("Subtitle text encoding"), names,
                                       vplayer::subtitle_encoding_index(settings_.subtitle_encoding), [this](Ui &, int i) {
                                           settings_.subtitle_encoding =
                                               vplayer::subtitle_encodings()[static_cast<size_t>(i)].name;
@@ -1212,7 +1336,7 @@ class App : public wnk::app::Delegate {
                 .set_description(tr("For subtitle files that show the wrong letters. Automatic: from the subtitle language"));
         }
         section(N_("Audio and languages"));
-        body.add<wnk::ui::Choice>(tr("Audio to the TV"),
+        body.add<vui::CachedChoice>(tr("Audio to the TV"),
                                        std::vector<std::string>{tr("Automatic (as it is, or AC-3)"), tr("Always decoded (PCM)")},
                                        settings_.audio_pcm ? 1 : 0, [this](Ui &, int i) {
                                            settings_.audio_pcm = i == 1;
@@ -1229,11 +1353,11 @@ class App : public wnk::app::Delegate {
             if (settings_.audio_language == langs[i].code) audio_at = static_cast<int>(i) + 1;
             if (settings_.subtitle_language == langs[i].code) sub_at = static_cast<int>(i) + 2;
         }
-        body.add<wnk::ui::Choice>(tr("Audio language"), audio_names, audio_at, [this](Ui &, int i) {
+        body.add<vui::CachedChoice>(tr("Audio language"), audio_names, audio_at, [this](Ui &, int i) {
             settings_.audio_language = i == 0 ? std::string() : vplayer::languages()[static_cast<size_t>(i - 1)].code;
             vplayer::save_settings(store_, settings_, services_.ctx->pool());
         });
-        body.add<wnk::ui::Choice>(tr("Subtitle language"), sub_names, sub_at, [this](Ui &, int i) {
+        body.add<vui::CachedChoice>(tr("Subtitle language"), sub_names, sub_at, [this](Ui &, int i) {
             settings_.subtitle_language = i == 0   ? std::string()
                                           : i == 1 ? std::string("any")
                                                    : vplayer::languages()[static_cast<size_t>(i - 2)].code;
@@ -1242,15 +1366,18 @@ class App : public wnk::app::Delegate {
         section(N_("Clock"));
         // The clock on the main screen and in Search (not the player's: that is set in the player).
         // It stays in the band above the top bar or below the page whatever the size and distances.
-        auto clock_changed = [this](const std::function<void(vplayer::UiClock &)> &change) {
+        // Shown on this screen too (it covers the main one), so a change shows at once.
+        settings_screen.set_clock(settings_.ui_clock);
+        auto clock_changed = [this, ss = &settings_screen](const std::function<void(vplayer::UiClock &)> &change) {
             change(settings_.ui_clock);
             main_->set_clock(settings_);
+            ss->set_clock(settings_.ui_clock);
             vplayer::save_settings(store_, settings_, services_.ctx->pool());
         };
         const vplayer::UiClock &uc = settings_.ui_clock;
-        body.add<wnk::ui::Choice>(tr("Clock"), std::vector<std::string>{tr("Off"), tr("White"), tr("Theme colour")}, uc.mode,
+        body.add<vui::CachedChoice>(tr("Clock"), std::vector<std::string>{tr("Off"), tr("White"), tr("Theme colour")}, uc.mode,
                                   [clock_changed](Ui &, int i) { clock_changed([i](vplayer::UiClock &c) { c.mode = i; }); });
-        body.add<wnk::ui::Choice>(tr("Clock position"),
+        body.add<vui::CachedChoice>(tr("Clock position"),
                                   std::vector<std::string>{tr("Top left"), tr("Top right"), tr("Bottom left"), tr("Bottom right")},
                                   (uc.bottom ? 2 : 0) + (uc.right ? 1 : 0), [clock_changed](Ui &, int i) {
                                       clock_changed([i](vplayer::UiClock &c) {
@@ -1258,7 +1385,7 @@ class App : public wnk::app::Delegate {
                                           c.bottom = i >= 2;
                                       });
                                   });
-        body.add<wnk::ui::Choice>(tr("Clock size"), std::vector<std::string>{tr("Small"), tr("Medium"), tr("Large")}, uc.size,
+        body.add<vui::CachedChoice>(tr("Clock size"), std::vector<std::string>{tr("Small"), tr("Medium"), tr("Large")}, uc.size,
                                   [clock_changed](Ui &, int i) { clock_changed([i](vplayer::UiClock &c) { c.size = i; }); });
         body.add<wnk::ui::Slider>(tr("Clock transparency"), 0, 90, 10, static_cast<float>(uc.transparency),
                                   [clock_changed](Ui &, float v) {
@@ -1266,7 +1393,7 @@ class App : public wnk::app::Delegate {
                                   })
             .set_format([](float v) { return std::to_string(std::lround(v)) + " %"; });
         // The time format: its own, as the player's clock has (the same choices).
-        body.add<wnk::ui::Choice>(tr("Clock format"), std::vector<std::string>{"HH:MM", "H:MM"}, uc.leading_zero ? 0 : 1,
+        body.add<vui::CachedChoice>(tr("Clock format"), std::vector<std::string>{"HH:MM", "H:MM"}, uc.leading_zero ? 0 : 1,
                                   [clock_changed](Ui &, int i) {
                                       clock_changed([i](vplayer::UiClock &c) { c.leading_zero = i == 0; });
                                   });
@@ -1279,14 +1406,14 @@ class App : public wnk::app::Delegate {
             for (const int v : list) out.push_back(std::to_string(v) + " px");
             return out;
         };
-        body.add<wnk::ui::Choice>(tr("Clock distance from the side"), px_names(vplayer::ui_clock_side_margins()),
+        body.add<vui::CachedChoice>(tr("Clock distance from the side"), px_names(vplayer::ui_clock_side_margins()),
                                   vplayer::nearest_index(vplayer::ui_clock_side_margins(), uc.margin_x),
                                   [clock_changed](Ui &, int i) {
                                       clock_changed([i](vplayer::UiClock &c) {
                                           c.margin_x = vplayer::ui_clock_side_margins()[static_cast<size_t>(i)];
                                       });
                                   });
-        body.add<wnk::ui::Choice>(tr("Clock distance from the top or bottom"), px_names(vplayer::ui_clock_edge_margins()),
+        body.add<vui::CachedChoice>(tr("Clock distance from the top or bottom"), px_names(vplayer::ui_clock_edge_margins()),
                                   vplayer::nearest_index(vplayer::ui_clock_edge_margins(), uc.margin_y),
                                   [clock_changed](Ui &, int i) {
                                       clock_changed([i](vplayer::UiClock &c) {
@@ -1324,7 +1451,7 @@ class App : public wnk::app::Delegate {
         msg += "\nModded by etix";
         auto d = std::make_unique<Dialog>(tr("About Pylon"), msg);
         d->add_button(tr("Close"));
-        ui.show_dialog(std::move(d));
+        vplayer::ui::show_dialog(ui, std::move(d));
     }
 
     wnk::async::Lifetime lifetime_;
@@ -1343,6 +1470,12 @@ class App : public wnk::app::Delegate {
     vplayer::RootUsbShare root_usb_;
     vplayer::AppSettings settings_;
     bool settings_loaded_ = false;
+    vplayer::compat::RepeatFilter key_filter_;  // on_key, KIT-GAP(late-release)
+    int dropped_released_ = 0, dropped_frame_ = 0;  // on_key: repeats dropped since the last key-up
+    std::chrono::steady_clock::time_point press_at_;  // on_key: the last press, for on_frame's log
+    int press_frames_ = -1;                           // frame hooks since it; -1: logged
+    std::chrono::steady_clock::time_point last_key_, last_frame_;  // pace_frame
+    float quicken_s_ = 1;        // on_frame: since the screens' scrolling was last quickened
     std::vector<std::function<void(vplayer::AppSettings &)>> early_changes_;  // made before they were read
     std::vector<vplayer::MyPlaylist> my_playlists_;
     std::optional<vplayer::VlcInfo> vlc_info_;
@@ -1369,18 +1502,28 @@ int main(int argc, char **argv) {
     // can be read (DB8 needs the app registered on the bus first), so from the copy in a file.
     // Where toasts show: the same, the theme takes their height (toast_place.hpp).
     int toast_place = vplayer::kToastDefault;
+    float bar_top = 0;  // where the player's bar reaches (its size): the default place keeps above it
     {
         const auto launch = wnk::platform::read_launch_info(argc, argv, config.fallback_app_id);
         const std::string prefs = theme_cache_dir(launch.app_dir, launch.app_id);
         vplayer::ui::set_palette(vplayer::ui::read_theme_cache(prefs));
+        const auto focus = vplayer::ui::read_focus_cache(prefs);
+        vplayer::ui::set_focus(focus.id, focus.transparency);
         toast_place = vplayer::read_toast_place_cache(prefs);
+        bar_top = vplayer::read_bar_top_cache(prefs);
     }
     config.theme = vplayer::ui::make_theme();
-    config.theme.toast_bottom = vplayer::toast_bottom_for(toast_place, config.theme.toast_bottom, 1080);  // the kit's canvas
+    config.theme.toast_bottom = vplayer::toast_bottom_for(
+        toast_place, vplayer::toast_default_bottom(bar_top, config.theme.toast_bottom), 1080);  // the kit's canvas
     config.storage = true;
     config.http = true;     // IPTV and playlist addresses, channel logos  // saved servers and addresses, resume points (DB8 on the TV)
     config.font_regular = "fonts/Inter-SemiBold.ttf";
     config.font_bold = "fonts/Inter-ExtraBold.ttf";
     config.double_back_exit = false;  // MainScreen asks for the second Back itself, in the app's language
+    // Every frame presented, not only changed ones. On the webOS Hub (.98) a still menu made the next
+    // frames block in the swap for 0.2-0.6 s (and the TV handed keys over late), while the player,
+    // presenting every frame as video plays, swapped in 15-50 ms. At rest about 30 a second
+    // (App::pace_frame).
+    config.redraw_on_change = false;
     return wnk::app::run(argc, argv, config, [toast_place] { return std::make_unique<App>(toast_place); });
 }

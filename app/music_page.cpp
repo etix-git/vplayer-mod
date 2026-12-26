@@ -315,6 +315,7 @@ void MusicPage::show_albums(Ui &ui, size_t focus, int artist) {
     if (!scanning_ || artist_ >= 0) count_->set_text(albums_count());
     const size_t n = listed_.empty() ? 0 : listed_.size() + lead_;
     const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    leave_if_empty(ui, n);
     items_->set_specs(ui, n, [this, now](size_t i) {
         TileSpec t;
         if (i < lead_) {
@@ -363,7 +364,10 @@ void MusicPage::show_albums(Ui &ui, size_t focus, int artist) {
     }, view_ctl_->list());
     message_->set_text(empty_text());
     message_->set_visible(n == 0);
-    if (n > 0 && ui.has_focus_within(this)) items_->focus_index(ui, std::min(focus, n - 1));
+    if (n > 0) {
+        const bool back = take_focus_back(ui);  // opened empty, the focus left on the rail
+        if (back || ui.has_focus_within(this)) items_->focus_index(ui, std::min(focus, n - 1));
+    }
 }
 
 std::string MusicPage::empty_text() const {

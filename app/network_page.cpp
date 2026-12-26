@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "network_page.hpp"
 
+#include "ui/dialogs.hpp"
 #include "vlc_engine.hpp"
 
 #include "library.hpp"
@@ -398,7 +399,7 @@ void NetworkPage::item_menu(Ui &ui, size_t i) {
     if (server) d->add_button(tr("Edit"), [this, e = r.entry](Ui &u) { edit_server(u, e); });
     d->add_button(tr("Remove"), [this, server, e = r.entry](Ui &u) { confirm_remove(u, server, e); });
     d->add_button(tr("Cancel"));
-    ui.show_dialog(std::move(d));
+    vplayer::ui::show_dialog(ui, std::move(d));
 }
 
 void NetworkPage::edit_server(Ui &ui, const NetEntry &entry) {
@@ -429,7 +430,7 @@ void NetworkPage::edit_server(Ui &ui, const NetEntry &entry) {
         show_root(u, true);
     });
     d->add_button(tr("Cancel"));
-    ui.show_dialog(std::move(d));
+    vplayer::ui::show_dialog(ui, std::move(d));
 }
 
 void NetworkPage::confirm_remove(Ui &ui, bool server, const NetEntry &entry) {
@@ -440,7 +441,7 @@ void NetworkPage::confirm_remove(Ui &ui, bool server, const NetEntry &entry) {
                : tr("Removes the address {address} from this list. Its files are not touched.", address));
     d->add_button(tr("Remove"), [this, server, mrl = entry.mrl, name = entry.name](Ui &u) { remove_place(u, server, mrl, name); });
     d->add_button(tr("Cancel"));
-    ui.show_dialog(std::move(d));
+    vplayer::ui::show_dialog(ui, std::move(d));
 }
 
 void NetworkPage::remove_place(Ui &ui, bool server, const std::string &mrl, const std::string &name) {
@@ -495,7 +496,7 @@ void NetworkPage::ask_url(Ui &ui) {
         play_url(u, text);
     });
     d->add_button(tr("Cancel"));
-    ui.show_dialog(std::move(d));
+    vplayer::ui::show_dialog(ui, std::move(d));
     ui.focus(&field);
 }
 
@@ -532,7 +533,7 @@ void NetworkPage::ask_server(Ui &ui) {
         open(u, e, e.mrl);
     });
     d->add_button(tr("Cancel"));
-    ui.show_dialog(std::move(d));
+    vplayer::ui::show_dialog(ui, std::move(d));
 }
 
 }  // namespace vplayer

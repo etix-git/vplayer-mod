@@ -38,6 +38,9 @@ struct Services {
     const AppSettings *settings = nullptr;
     // Where toasts show in this run (toast_place.hpp): the place picked in Settings, from the next start.
     int toast_place = 0;
+    // Keeps where the player's control bar reaches up to (PlayerScreen::bar_top) for the toasts'
+    // default place from the next start (toast_place.hpp).
+    std::function<void(float)> store_bar_top;
     // Changes the settings and stores them (main thread). The change may be kept and run again once
     // the stored settings are read: it must capture by value.
     std::function<void(const std::function<void(AppSettings &)> &)> update_settings;
@@ -102,16 +105,45 @@ class Page : public wnk::ui::View {
     // The settings were read (after the pages were made): the remembered list view and sort.
     virtual void apply_view_prefs(wnk::ui::Ui &) {}
     // Focus into the page: its items where it has some (not the header's controls above them), else
-    // its first focusable.
-    void focus_main(wnk::ui::Ui &ui) {
-        if (main_items_ != nullptr && main_items_->count() > 0 && main_items_->visible() &&
-            main_items_->focus_index(ui, std::min(main_items_->focused_index(), main_items_->count() - 1)))
-            return;
+    // its first focusable. `opened` (the tab was just opened, not Right from the rail): with no items
+    // the focus stays where it is, on the rail, instead of dropping onto the header's view button; the
+    // items take it when they come, if it is still there (take_focus_back).
+    void focus_main(wnk::ui::Ui &ui, bool opened = false) {
+        waiting_from_ = nullptr;
+        if (main_items_ != nullptr && main_items_->visible()) {
+            if (main_items_->count() == 0 && opened) {
+                waiting_from_ = ui.focused();
+                return;
+            }
+            if (main_items_->count() > 0 &&
+                main_items_->focus_index(ui, std::min(main_items_->focused_index(), main_items_->count() - 1)))
+                return;
+        }
         ui.focus_within(this);
     }
+    // Focuses the rail's entry for this page (set by the main screen).
+    std::function<void(wnk::ui::Ui &)> to_rail;
 
  protected:
+    // Before the items are emptied (a drive went away): focus in them goes to the rail and waits there,
+    // where the kit would drop it onto the header's view button.
+    void leave_if_empty(wnk::ui::Ui &ui, size_t count) {
+        if (count > 0 || main_items_ == nullptr || !to_rail || !ui.has_focus_within(main_items_)) return;
+        to_rail(ui);
+        waiting_from_ = ui.focused();
+    }
+    // Items came: true when the focus waited on the rail for them (focus_main, leave_if_empty) and is
+    // still there.
+    bool take_focus_back(wnk::ui::Ui &ui) {
+        const bool back = waiting_from_ != nullptr && ui.focused() == waiting_from_;
+        waiting_from_ = nullptr;
+        return back;
+    }
+
     ui::ItemsView *main_items_ = nullptr;  // set by pages with a header above their items
+
+ private:
+    const wnk::ui::View *waiting_from_ = nullptr;  // compared, never followed
 };
 
 // Home: the last thing watched as a large feature (Resume, Start over), when there is one; the ways

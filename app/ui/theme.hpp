@@ -14,6 +14,7 @@
 #include "wnk/render/color.hpp"
 #include "wnk/render/renderer.hpp"
 #include "wnk/ui/collection.hpp"
+#include "wnk/ui/forms.hpp"
 #include "wnk/ui/ui.hpp"
 #include "wnk/ui/widgets.hpp"
 
@@ -48,6 +49,10 @@ inline Color over_thumb = Color::hex(0x0B0B0FFF);   // the options button over a
 inline Color panel = Color::hex(0x121216FF);        // the player's control band and titles (opaque)
 inline Color sheet = Color::hex(0x17171FFF);        // the player's panel (tabs and settings, opaque)
 inline Color panel_mark = Color::hex(0x121216FF);   // a chapter mark on the seek bar
+inline Color focus = Color::hex(0xFFFFFFFF);        // the focus's fill, at its opacity (set_focus)
+inline Color focus_ring = Color::hex(0xFFFFFFFF);   // the ring round buttons: at least half opaque
+inline Color on_focus = Color::hex(0x0B0B0FFF);     // text and marks on the focus's fill
+inline Color on_focus_soft = Color::hex(0x3A3A46FF);  // second lines on it
 }  // namespace col
 
 // Sets the colours above from the theme with that id (the default for an unknown one). Before the UI
@@ -55,6 +60,19 @@ inline Color panel_mark = Color::hex(0x121216FF);   // a chapter mark on the see
 void set_palette(const std::string &id);
 // The theme set.
 const Palette &palette();
+// The focus's colour (palette.hpp focus_colours; white for an unknown id) and transparency (0..90 %):
+// col::focus and the text on it. After set_palette (the text is picked against its surface). Before the
+// UI is made, for make_theme; later, apply_focus puts them into the running UI.
+void set_focus(const std::string &id, int transparency);
+// The focus's colour and transparency set.
+const FocusColour &focus_colour();
+int focus_transparency();
+// The icons on the focus's fill: their "-dark" files under dark text, the plain (white) ones under
+// white text (a dark focus colour).
+inline const char *on_focus_icons() { return col::on_focus.r > 0.5f ? "" : "-dark"; }
+// Into the running UI (KIT-GAP(live-theme)): the kit's rows and rings draw in it at once, the app's
+// own buttons and rows the next time they take the focus.
+void apply_focus(wnk::ui::Ui &ui);
 
 namespace metric {
 inline constexpr float screen_x = 96, screen_y = 56;  // TV-safe margins
@@ -132,6 +150,9 @@ class IconButton : public wnk::ui::View {
     bool on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) override;
     void set_icon(std::string icon_url);
     void set_label(std::string label) { label_ = std::move(label); }
+    // Another diameter: the button, its focus ring and its icon (the background's radius is the
+    // caller's, with its colour: set_background).
+    void set_button_size(float size);
 
  private:
     std::string label_;
@@ -351,6 +372,38 @@ PageHeader add_page_header(wnk::ui::View &parent);
 // A crumb: the last is the page's title, the ones before it smaller; and the chevron between them.
 void add_crumb(wnk::ui::Row &crumbs, const std::string &text, bool last);
 void add_crumb_chevron(wnk::ui::Row &crumbs);
+
+// The kit's Choice sizes its value by measuring every option each time it is drawn: a panel or
+// Settings full of them did that for hundreds of strings a frame, which a slow TV feels under a list
+// opened over them. This one measures them once; its options never change after it is made.
+class CachedChoice : public wnk::ui::Choice {
+ public:
+    using wnk::ui::Choice::Choice;
+
+ protected:
+    float value_width(wnk::ui::Ui &ui) const override {
+        if (width_ < 0) width_ = wnk::ui::Choice::value_width(ui);
+        return width_;
+    }
+
+ private:
+    mutable float width_ = -1;
+};
+
+// A Choice of colours: a round swatch of the one picked before its name.
+class ColourChoice : public CachedChoice {
+ public:
+    using Pick = std::function<void(wnk::ui::Ui &, int)>;  // the index picked
+    ColourChoice(std::string label, std::vector<std::string> names, std::vector<uint32_t> rgbs, int selected, Pick on_pick);
+
+ protected:
+    static constexpr float kSwatch = 28, kGap = 14;
+    void draw_value(wnk::ui::Ui &ui, const wnk::Rect &area) override;
+    float value_width(wnk::ui::Ui &ui) const override { return CachedChoice::value_width(ui) + kSwatch + kGap; }
+
+ private:
+    std::vector<uint32_t> rgbs_;
+};
 
 // The time of day in a corner of a screen (UiClock, Settings → Clock): top right on the pages' title
 // row (inside the safe margins), or in the band at another corner, in the interface's font and its

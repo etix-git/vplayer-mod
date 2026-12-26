@@ -44,4 +44,12 @@ ToastSpan toast_span_for(int place, float canvas_w, float panel_left = 0);
 int read_toast_place_cache(const std::string &dir);
 bool write_toast_place_cache(const std::string &dir, int place);
 
+// The default place's height: above the player's control bar, which reaches `bar_top` up the screen
+// (PlayerScreen::bar_top: its size and distance, picked in the player), the pill 24 clear of it;
+// never lower than `theme_bottom` (the look before the bar had sizes).
+float toast_default_bottom(float bar_top, float theme_bottom);
+// Where the bar reaches, copied for the next start (as the place); 0 when there is no copy.
+float read_bar_top_cache(const std::string &dir);
+bool write_bar_top_cache(const std::string &dir, float bar_top);
+
 }  // namespace vplayer

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "videos_page.hpp"
 
+#include "ui/dialogs.hpp"
 #include "kit_compat/cell_refresh.hpp"
 #include "library.hpp"
 #include "thumbnails.hpp"
@@ -209,6 +210,7 @@ void VideosPage::show_all(Ui &ui, size_t focus) {
     if (s_.history != nullptr) history_gen_ = s_.history->generation();
     if (s_.thumbnails != nullptr) thumbs_gen_ = s_.thumbnails->generation();
     const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    leave_if_empty(ui, listed_.size());
     items_->set_specs(ui, listed_.size(), [this, now](size_t i) {
         const VideoItem &v = items_all_[listed_[i]];
         if (!v.show) {
@@ -238,7 +240,10 @@ void VideosPage::show_all(Ui &ui, size_t focus) {
     }, view_ctl_->list());
     message_->set_text(empty_text());
     message_->set_visible(listed_.empty());
-    if (!listed_.empty() && ui.has_focus_within(this)) items_->focus_index(ui, std::min(focus, listed_.size() - 1));
+    if (!listed_.empty()) {
+        const bool back = take_focus_back(ui);  // opened empty, the focus left on the rail
+        if (back || ui.has_focus_within(this)) items_->focus_index(ui, std::min(focus, listed_.size() - 1));
+    }
 }
 
 void VideosPage::show_show(Ui &ui, size_t item, size_t focus) {
@@ -341,7 +346,7 @@ void VideosPage::item_menu(Ui &ui, size_t i) {
                       u.toast(all ? tr("Marked as not watched") : tr("Marked as watched"));
                   });
     d->add_button(tr("Cancel"));
-    ui.show_dialog(std::move(d));
+    vplayer::ui::show_dialog(ui, std::move(d));
 }
 
 bool VideosPage::on_action(Ui &ui, const input::ActionEvent &e) {

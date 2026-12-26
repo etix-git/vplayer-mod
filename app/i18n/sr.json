@@ -790,5 +790,21 @@
   "A page is a number from 100 to 899.": "Strana je broj od 100 do 899.",
   "Links": "Veze",
   "The coloured links at the foot of the page.": "Veze u boji na dnu strane.",
-  "Index": "Sadržaj"
+  "Index": "Sadržaj",
+  "Focus colour": "Boja fokusa",
+  "Pink": "Ružičasta",
+  "What is focused, in the player too": "Ono što je u fokusu, i u plejeru",
+  "Buttons, text and the seek bar": "Dugmad, tekst i traka za premotavanje",
+  "Amber": "Ćilibarna",
+  "Coral": "Koralna",
+  "Violet": "Lila",
+  "Indigo": "Indigo",
+  "Sky blue": "Nebeskoplava",
+  "Mint": "Mint",
+  "Dark red": "Tamnocrvena",
+  "Dark orange": "Tamnonarandžasta",
+  "Dark green": "Tamnozelena",
+  "Dark blue": "Tamnoplava",
+  "Dark violet": "Tamnoljubičasta",
+  "Focus transparency": "Providnost fokusa"
 }

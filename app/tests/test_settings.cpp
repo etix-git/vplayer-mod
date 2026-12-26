@@ -103,6 +103,29 @@ TEST("settings_json_bar") {
     CHECK_EQ(out.bar_margin, 160);
     CHECK_EQ(out.bar_hide_s, 1);
     CHECK_EQ(settings_from_json("{\"bar_hide_s\":99}").bar_hide_s, 10);
+    // The bar's size: 100 % by default (as before), 50..100 by 10 kept, others clamped and rounded.
+    CHECK_EQ(s.bar_scale, 100);
+    s.bar_scale = 60;
+    CHECK_EQ(settings_from_json(settings_json(s)).bar_scale, 60);
+    CHECK_EQ(old.bar_scale, 100);
+    CHECK_EQ(settings_from_json("{\"bar_scale\":140}").bar_scale, 100);
+    CHECK_EQ(settings_from_json("{\"bar_scale\":10}").bar_scale, 50);
+    CHECK_EQ(settings_from_json("{\"bar_scale\":74}").bar_scale, 70);
+    CHECK_EQ(settings_from_json("{\"bar_scale\":76}").bar_scale, 80);
+}
+
+TEST("settings_json_focus_colour") {
+    AppSettings s;
+    CHECK(s.focus_colour.empty());  // white, as before
+    s.focus_colour = "yellow";
+    CHECK_EQ(settings_from_json(settings_json(s)).focus_colour, std::string("yellow"));
+    CHECK(settings_from_json("{}").focus_colour.empty());
+    CHECK_EQ(s.focus_transparency, 0);  // solid, as before
+    s.focus_transparency = 30;
+    CHECK_EQ(settings_from_json(settings_json(s)).focus_transparency, 30);
+    CHECK_EQ(settings_from_json("{\"focus_transparency\":99}").focus_transparency, 90);
+    CHECK_EQ(settings_from_json("{\"focus_transparency\":-5}").focus_transparency, 0);
+    CHECK_EQ(settings_from_json("{\"focus_transparency\":44}").focus_transparency, 40);
 }
 
 // How subtitles look: the defaults (white, a normal black outline, no box, bottom), a round trip,
@@ -340,5 +363,17 @@ TEST("toast_place_cache") {
     CHECK_EQ(read_toast_place_cache(dir), int{kToastDefault});
     CHECK_EQ(read_toast_place_cache(""), int{kToastDefault});
     CHECK(!write_toast_place_cache("", kToastTopLeft));
+    // Where the player's bar reaches: copied as a whole number, nothing or nonsense read as 0.
+    CHECK_EQ(read_bar_top_cache(dir), 0.0f);
+    CHECK(write_bar_top_cache(dir, 374.4f));
+    CHECK_EQ(read_bar_top_cache(dir), 374.0f);
+    std::ofstream(dir + "/bar-top", std::ios::trunc) << "-5\n";
+    CHECK_EQ(read_bar_top_cache(dir), 0.0f);
     std::filesystem::remove_all(dir);
+}
+
+TEST("toast_default_above_the_bar") {
+    CHECK_EQ(toast_default_bottom(0, 440), 440.0f);    // no copy: as before
+    CHECK_EQ(toast_default_bottom(312, 440), 440.0f);  // the band at size M: already clear of it
+    CHECK_EQ(toast_default_bottom(436, 440), 436.0f + kToastEdge + kToastPill);  // higher: the pill 24 above
 }

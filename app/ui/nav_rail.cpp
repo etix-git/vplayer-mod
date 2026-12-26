@@ -15,7 +15,6 @@ namespace input = wnk::input;
 
 namespace {
 constexpr float kItemH = 84, kRadius = 22, kBar = 6, kIcon = 38, kLabel = 30;
-const Color kInk = Color::hex(0x0B0B0FFF);
 }  // namespace
 
 class NavRail::NavItem : public Row {
@@ -64,11 +63,11 @@ class NavRail::NavItem : public Row {
 
  private:
     void restyle() {
-        const char *shade = focused_ ? "-dark" : current_ ? "-accent" : "";
+        const char *shade = focused_ ? on_focus_icons() : current_ ? "-accent" : "";
         img_->set_url(icon(("nav-" + icon_ + shade).c_str()));
-        label_->set_color(focused_ ? kInk : current_ ? col::text : col::text_soft);
+        label_->set_color(focused_ ? col::on_focus : current_ ? col::text : col::text_soft);
         if (focused_) {
-            set_background(col::text, kRadius);
+            set_background(col::focus, kRadius);
         } else if (current_) {
             set_background(col::raised_focused, kRadius);
         } else {
@@ -130,10 +129,10 @@ class NavRail::NowPlaying : public Row {
 
  private:
     void restyle() {
-        img_->set_url(icon(focused_ ? "nav-music-dark" : paused_ ? "nav-music" : "nav-music-accent"));
-        title_->set_color(focused_ ? kInk : col::text);
-        detail_->set_color(focused_ ? kInk : col::text_soft);
-        set_background(focused_ ? col::text : col::raised_focused, kRadius);
+        img_->set_url(icon(focused_ ? (std::string("nav-music") + on_focus_icons()).c_str() : paused_ ? "nav-music" : "nav-music-accent"));
+        title_->set_color(focused_ ? col::on_focus : col::text);
+        detail_->set_color(focused_ ? col::on_focus : col::text_soft);
+        set_background(focused_ ? col::focus : col::raised_focused, kRadius);
     }
 
     std::function<void(Ui &)> on_pick_;

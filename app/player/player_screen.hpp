@@ -207,6 +207,14 @@ class PlayerScreen : public wnk::ui::Screen {
     // The −10 s / +10 s buttons beside play (off by default): stored as the bar's look.
     bool skip_buttons() const { return skip_buttons_; }
     void set_skip_buttons(bool on);
+    // The bar's size, percent (50..100; 100, the first look, by default): its buttons, text, seek bar
+    // and spacing scaled together. Stored as the bar's look.
+    int bar_percent() const { return bar_percent_; }
+    void set_bar_percent(int percent);
+    float bar_scale() const;
+    // How far up the screen the bar reaches, from its size and distance (the toasts' default place
+    // keeps above it: toast_place.hpp, from the next start).
+    float bar_top() const;
     // The bar shows behind the open panel (its Player tab), to see the change; off: hidden again.
     void set_bar_preview(bool on);
     // How text subtitles look (the same tab): applied at once, while the file plays, and stored with
@@ -289,12 +297,14 @@ class PlayerScreen : public wnk::ui::Screen {
     View *catcher_ = nullptr;   // takes focus while the controls are hidden (no visible ring); disabled otherwise
     wnk::Point pointer_at_{};   // where the pointer last moved to (update(): a move shows the controls)
     View *overlay_ = nullptr;
-    View *bar_ = nullptr;         // the floating control bar
+    wnk::ui::Column *bar_ = nullptr;  // the floating control bar
     View *titles_box_ = nullptr;  // the title line's background
     View *top_row_ = nullptr;     // the title and the format chip
     int bar_opacity_ = 100, bar_margin_ = 0;
     int bar_hide_s_ = 4;          // idle seconds before the bar hides (set_bar_hide_s)
     bool skip_buttons_ = false;   // the −10 s / +10 s buttons show (set_skip_buttons)
+    int bar_percent_ = 100;       // its size (set_bar_percent)
+    std::vector<ui::IconButton *> round_btns_;  // the bar's round buttons, sized with it
     View *back10_btn_ = nullptr, *fwd10_btn_ = nullptr;
     bool bar_dirty_ = false;      // changed since stored
     SubtitleLook look_;

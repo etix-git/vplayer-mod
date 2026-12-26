@@ -2,6 +2,7 @@
 #include "ui/theme.hpp"
 
 #include "kit_compat/image_fade.hpp"
+#include "kit_compat/ui_private.hpp"
 #include "tr.hpp"
 
 #include "wnk/log.hpp"
@@ -9,6 +10,7 @@
 #include "wnk/render/renderer.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <ctime>
 #include <utility>
 
@@ -25,8 +27,6 @@ namespace {
 const Palette *g_palette = nullptr;
 
 Color rgba(uint32_t rgb, uint32_t alpha = 0xFF) { return Color::hex((rgb << 8) | (alpha & 0xFF)); }
-// Text and marks on a solid white focus.
-const Color kInk = Color::hex(0x0B0B0FFF), kInkSoft = Color::hex(0x3A3A46FF);
 
 // A thumbnail's bottom layer: its icon, or a channel logo, centred, at that size. The icon shows once
 // loaded, with no grey placeholder before it (KIT-GAP(image-fade)).
@@ -68,6 +68,36 @@ void put_image(View &slot, View &icons, std::string &current, const std::string 
 }
 }  // namespace
 
+namespace {
+const FocusColour *g_focus = nullptr;  // set_focus; null: the default
+int g_focus_transparency = 0;
+
+Color rgba_f(uint32_t rgb, float opacity) {
+    return rgba(rgb, static_cast<uint32_t>(std::lround(std::clamp(opacity, 0.0f, 1.0f) * 255)));
+}
+}  // namespace
+
+void set_focus(const std::string &id, int transparency) {
+    g_focus = &find_focus_colour(id);
+    g_focus_transparency = clamp_focus_transparency(transparency);
+    const FocusLook l = focus_look(g_focus->rgb, g_focus_transparency, palette().surface);
+    col::focus = rgba_f(l.rgb, l.opacity);
+    col::focus_ring = rgba_f(l.rgb, l.ring_opacity());
+    col::on_focus = rgba(l.on);
+    col::on_focus_soft = rgba(l.on_soft);
+}
+
+const FocusColour &focus_colour() { return g_focus != nullptr ? *g_focus : focus_colours().front(); }
+int focus_transparency() { return g_focus_transparency; }
+
+void apply_focus(Ui &ui) {
+    Theme &t = compat::live_theme(ui);
+    t.focus_ring = col::focus_ring;
+    t.focus_fill_color = col::focus;
+    t.on_focus_fill = col::on_focus;
+    t.on_focus_fill_muted = col::on_focus_soft;
+}
+
 void set_palette(const std::string &id) {
     const Palette &p = find_palette(id);
     g_palette = &p;
@@ -105,7 +135,10 @@ Theme make_theme() {
     t.text_muted = col::muted;
     t.text_disabled = col::text_disabled;
     t.accent = col::accent;
-    t.focus_ring = Color::hex(0xFFFFFFFF);  // white ring, as in the mockups
+    t.focus_ring = col::focus_ring;  // white by default, as in the mockups (Settings → Focus colour)
+    t.focus_fill_color = col::focus;
+    t.on_focus_fill = col::on_focus;  // dark on a light focus, white on a dark one
+    t.on_focus_fill_muted = col::on_focus_soft;
     t.scrim = col::scrim;
     t.toast = col::raised_focused;  // toasts: a solid pill
     t.toast_text = col::text;
@@ -264,8 +297,8 @@ class SideTabs::Tab : public View {
         st.font = ui.theme().bold;
         st.size = 28;
         if (focused_) {
-            r.fill_rect(f, ui.fade(col::text), 20);
-            st.color = kInk;
+            r.fill_rect(f, ui.fade(col::focus), 20);
+            st.color = col::on_focus;
         } else if (selected) {
             r.fill_rect(f, ui.fade(col::raised_focused), 20);
             r.fill_rect({f.x, f.y + 14, 6, f.h - 28}, ui.fade(col::accent), 3);
@@ -324,6 +357,12 @@ IconButton::IconButton(std::string icon_url, std::string label, ClickHandler on_
 }
 
 void IconButton::set_icon(std::string icon_url) { img_->set_url(std::move(icon_url)); }
+
+void IconButton::set_button_size(float size) {
+    set_size(size, size);
+    set_focus_ring(true, size / 2);
+    img_->set_size(size * 0.46f, size * 0.46f);
+}
 
 bool IconButton::on_action(Ui &ui, const input::ActionEvent &e) {
     if (e.action != input::Action::Confirm || !on_click_) return false;
@@ -514,9 +553,9 @@ bool PillButton::on_action(Ui &ui, const input::ActionEvent &e) {
 }
 
 void PillButton::on_focus_changed(Ui &, bool focused) {
-    set_background(focused ? col::text : col::raised, radius_);
-    label_->set_color(focused ? kInk : col::text);
-    if (img_ != nullptr) img_->set_url(icon(("btn-" + icon_ + (focused ? "-dark" : "")).c_str()));
+    set_background(focused ? col::focus : col::raised, radius_);
+    label_->set_color(focused ? col::on_focus : col::text);
+    if (img_ != nullptr) img_->set_url(icon(("btn-" + icon_ + (focused ? on_focus_icons() : "")).c_str()));
 }
 
 // ---- SourceCard -------------------------------------------------------------------------------------
@@ -565,9 +604,9 @@ bool SourceCard::on_action(Ui &ui, const input::ActionEvent &e) {
 }
 
 void SourceCard::on_focus_changed(Ui &, bool focused) {
-    set_background(focused ? col::text : col::surface, 28);
-    title_->set_color(focused ? kInk : col::text);
-    detail_->set_color(focused ? kInkSoft : col::muted);
+    set_background(focused ? col::focus : col::surface, 28);
+    title_->set_color(focused ? col::on_focus : col::text);
+    detail_->set_color(focused ? col::on_focus_soft : col::muted);
 }
 
 // ---- ListRow ----------------------------------------------------------------------------------------
@@ -647,14 +686,14 @@ ListRow::ListRow(const TileSpec &spec)
 }
 
 void ListRow::on_focus_changed(Ui &, bool focused) {
-    const Color ink = kInk, ink_soft = kInkSoft;
-    set_background(focused ? col::text : col::surface, kRowRadius);
+    const Color ink = col::on_focus, ink_soft = col::on_focus_soft;
+    set_background(focused ? col::focus : col::surface, kRowRadius);
     if (title_label_ != nullptr) title_label_->set_color(focused ? ink : col::text);
     if (sub_label_ != nullptr) sub_label_->set_color(focused ? ink_soft : col::muted);
     if (meta_label_ != nullptr) meta_label_->set_color(focused ? ink : col::text_soft);
     if (badge_ != nullptr) {
         badge_->set_background(focused ? ink : col::raised, 17 * 0.5f);
-        badge_->set_color(col::text);
+        badge_->set_color(focused && ink.r > 0.5f ? Color::hex(0x0B0B0FFF) : col::text);  // white ink: dark digits
     }
 }
 
@@ -771,8 +810,8 @@ class ViewControls::SortButton : public Row {
 
  protected:
     void on_focus_changed(Ui &, bool focused) override {
-        set_background(focused ? col::text : col::raised, 22);
-        label_->set_color(focused ? kInk : col::text);
+        set_background(focused ? col::focus : col::raised, 22);
+        label_->set_color(focused ? col::on_focus : col::text);
     }
 
  private:
@@ -919,6 +958,20 @@ ScreenClock::ScreenClock() {
     set_height(Dim::fill());
     set_visible(false);
     name = "screen.clock";
+}
+
+ColourChoice::ColourChoice(std::string label, std::vector<std::string> names, std::vector<uint32_t> rgbs, int selected,
+                           Pick on_pick)
+    : CachedChoice(std::move(label), std::move(names), selected, std::move(on_pick)), rgbs_(std::move(rgbs)) {}
+
+void ColourChoice::draw_value(Ui &ui, const Rect &area) {
+    const int i = selected();
+    if (i >= 0 && static_cast<size_t>(i) < rgbs_.size()) {
+        const Rect sw{area.x, area.y + (area.h - kSwatch) / 2, kSwatch, kSwatch};
+        ui.renderer().fill_rect(sw, ui.fade(rgba(rgbs_[static_cast<size_t>(i)])), kSwatch / 2);
+        ui.renderer().stroke_rect(sw, ui.fade(Color::hex(0xFFFFFF66)), 2, kSwatch / 2);  // black shows too
+    }
+    CachedChoice::draw_value(ui, {area.x + kSwatch + kGap, area.y, area.w - kSwatch - kGap, area.h});
 }
 
 void ScreenClock::set_look(const UiClock &look) {
