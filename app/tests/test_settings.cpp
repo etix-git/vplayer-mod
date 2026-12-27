@@ -120,6 +120,14 @@ TEST("settings_json_bar") {
     CHECK_EQ(settings_from_json("{\"play_colour\":0}").play_colour, 0);
     CHECK_EQ(settings_from_json("{\"play_colour\":7}").play_colour, 2);
     CHECK_EQ(settings_from_json("{\"play_colour\":-1}").play_colour, 0);
+    // The panel's tabs: text by default (as before), icons or both kept, others clamped.
+    CHECK_EQ(s.panel_tabs, 0);
+    s.panel_tabs = 2;
+    CHECK_EQ(settings_from_json(settings_json(s)).panel_tabs, 2);
+    CHECK_EQ(old.panel_tabs, 0);
+    CHECK_EQ(settings_from_json("{\"panel_tabs\":1}").panel_tabs, 1);
+    CHECK_EQ(settings_from_json("{\"panel_tabs\":7}").panel_tabs, 2);
+    CHECK_EQ(settings_from_json("{\"panel_tabs\":-1}").panel_tabs, 0);
 }
 
 TEST("settings_json_focus_colour") {

@@ -125,3 +125,12 @@ shot 37-focus-colour-list "$settings_open,Right,Down,Down,wait@200,Return,wait@7
 # accent (white, the default, is 8).
 SETTINGS='{"play_colour":0}' shot 38-player-play-none "wait@1500,wait@10" "$demo"
 SETTINGS='{"play_colour":2}' shot 39-player-play-theme "wait@1500,wait@10" "$demo"
+# The panel's tabs (its Player tab, "Tabs"): icons alone, the panel narrower (the rows focused: the
+# selected tab's icon in the accent), and icons with text (Up onto the tab: the focused one's icon).
+SETTINGS='{"panel_tabs":1}' shot 40-player-panel-icons "wait@3000,wait@10" "$panel"
+SETTINGS='{"panel_tabs":2}' shot 41-player-panel-icons-text "wait@3000,Up,wait@500,wait@10" "$panel"
+# Changed in the open panel: its last row but Reset ("Tabs", past 27 others), Right to Icons.
+shot 43-player-panel-tabs-row "wait@3000,$(printf 'Down,%.0s' {1..28})wait@300,Right,wait@700,wait@10" "$panel"
+# Previous/next show for a queue of several files (one file, as 8: none).
+queue_bar='{"play":"/demo/Mountain Trip (2025) 2160p.mkv","queue":[{"url":"/demo/Mountain Trip (2025) 2160p.mkv","title":"Mountain Trip"},{"url":"/demo/Second.mkv","title":"Second"}]}'
+shot 42-player-queue-bar "wait@1500,wait@10" "$queue_bar"

@@ -141,6 +141,8 @@ class PlayerScreen : public wnk::ui::Screen {
     void open_panel(wnk::ui::Ui &ui, int tab);
     void close_panel(wnk::ui::Ui &ui);
     void set_toast_span(wnk::ui::Ui &ui, bool panel);
+    // The subtitles and toasts beside the open panel (its width), or back under the whole picture.
+    void place_beside_panel(wnk::ui::Ui &ui, bool open);
     // The picture's aspect mode, zoom and crop (settings()) to the view and the engine.
     void apply_picture();
     void apply_speed();
@@ -211,6 +213,9 @@ class PlayerScreen : public wnk::ui::Screen {
     // accent. Stored as the bar's look.
     int play_colour() const { return play_colour_; }
     void set_play_colour(int colour);
+    // The panel's tabs: 0 text (the default), 1 icons, 2 icons and text. Stored with the bar's look.
+    int panel_tabs() const { return panel_tabs_; }
+    void set_panel_tabs(wnk::ui::Ui &ui, int mode);
     // The bar's size, percent (50..100; 100, the first look, by default): its buttons, text, seek bar
     // and spacing scaled together. Stored as the bar's look.
     int bar_percent() const { return bar_percent_; }
@@ -309,6 +314,7 @@ class PlayerScreen : public wnk::ui::Screen {
     bool skip_buttons_ = false;   // the −10 s / +10 s buttons show (set_skip_buttons)
     int bar_percent_ = 100;       // its size (set_bar_percent)
     int play_colour_ = 1;         // the play button's colour (set_play_colour)
+    int panel_tabs_ = 0;          // the panel's tabs mode (set_panel_tabs)
     std::vector<ui::IconButton *> round_btns_;  // the bar's round buttons, sized with it
     View *back10_btn_ = nullptr, *fwd10_btn_ = nullptr;
     bool bar_dirty_ = false;      // changed since stored

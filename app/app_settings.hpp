@@ -8,6 +8,7 @@
 //   bar_opacity, bar_margin, bar_hide_s, skip_buttons, bar_scale, play_colour   the player's control bar
 //                   (the same tab)
 //   clock           the clock over the playing video (the same tab)
+//   panel_tabs      how the player panel's tabs show: text, icons, or both (the same tab)
 //   slideshow_s     the picture viewer's slideshow: seconds per picture ("Slideshow interval" in
 //                   Settings; one of slideshow_intervals())
 //   ui_clock        the clock in the app's own screens, in a corner ("Clock" in Settings)
@@ -64,6 +65,7 @@ struct AppSettings {
     bool skip_buttons = false;  // its −10 s / +10 s buttons beside play
     int bar_scale = 100;        // its size, percent: 50..100 by 10 (100: as before; kBarScales in player_screen.cpp)
     int play_colour = 1;        // its play button: 0 none (as the other buttons), 1 white, 2 the theme's accent
+    int panel_tabs = 0;         // the player panel's tabs: 0 text, 1 icons, 2 icons and text
     int slideshow_s = 5;        // the picture viewer's slideshow, seconds per picture (slideshow_intervals())
     ClockLook clock;
     UiClock ui_clock;

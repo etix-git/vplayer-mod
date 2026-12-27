@@ -422,7 +422,6 @@ class PlayerPanel : public View {
     enum Tab { TabAudio = 0, TabSubtitles, TabVideo, TabPlayback, TabQueue, TabInfo, TabPlayer };
 
     explicit PlayerPanel(PlayerScreen &screen) : screen_(screen) {
-        set_width(Dim::fixed(kWidth));
         set_align(Align::End, Align::Stretch);
         set_background(kSheet, 32);
         set_focus_scope(true, true);  // arrows stay inside while it is open
@@ -431,13 +430,15 @@ class PlayerPanel : public View {
         row.set_height(Dim::fill());
         // The tabs down the left, on a darker strip; the selected tab's rows to the right.
         auto &strip = row.add<View>();
-        strip.set_width(Dim::fixed(kTabsWidth));
+        strip_ = &strip;
         strip.set_height(Dim::fill());
         strip.set_background(col::background, 32);
         strip.set_padding(Insets{18, 32, 18, 32});
         tabs_ = &strip.add<ui::SideTabs>(std::vector<std::string>{tr("Audio"), tr("Subtitles"), tr("Video"), tr("Playback"),
                                                                   tr("Queue"), tr("Info"), tr("Player")},
-                                         [this](Ui &ui, int t) { show_tab(ui, t, false); });
+                                         [this](Ui &ui, int t) { show_tab(ui, t, false); },
+                                         std::vector<std::string>{"tab-audio", "tab-subtitles", "tab-video", "tab-playback",
+                                                                  "tab-queue", "tab-info", "tab-player"});
         tabs_->set_width(Dim::fill());
         auto &scroll = row.add<ScrollView>();
         scroll.set_width(Dim::fill());
@@ -445,9 +446,20 @@ class PlayerPanel : public View {
         scroll.set_padding(Insets{28, 32, 32, 32});
         scroll_ = &scroll;
         rows_ = &scroll.add<Column>(6);
+        set_tabs_mode(ui::SideTabs::Text);
     }
 
     int tab() const { return tab_; }
+
+    // The tabs as text (the first look), icons or both (the Player tab's "Tabs"): the strip takes the
+    // width they need, the rows keep theirs, so the whole panel narrows or widens.
+    void set_tabs_mode(int mode) {
+        tabs_mode_ = std::clamp(mode, 0, 2);
+        tabs_->set_mode(tabs_mode_);
+        strip_->set_width(Dim::fixed(kTabsWidths[tabs_mode_]));
+        set_width(Dim::fixed(panel_width()));
+    }
+    float panel_width() const { return kRowsWidth + kTabsWidths[tabs_mode_]; }
     void refresh_rows(Ui &ui) { refresh(ui); }  // the tab again (something it shows changed), focus kept
 
     // The Info tab's numbers (frames, bitrate) change while it is open: brought up to date every second,
@@ -499,7 +511,8 @@ class PlayerPanel : public View {
         screen_.set_bar_preview(std::find(bar_rows_.begin(), bar_rows_.end(), focused) != bar_rows_.end());
     }
 
-    static constexpr float kWidth = 1120, kTabsWidth = 240;
+    // The rows' part and the strip's by tabs mode: text, icons (a 76 square tab), icons and text.
+    static constexpr float kRowsWidth = 880, kTabsWidths[] = {240, 112, 292};
 
     bool on_action(Ui &ui, const input::ActionEvent &e) override {
         if (moving_ >= 0 && moving(ui, e)) return true;
@@ -1233,6 +1246,11 @@ class PlayerPanel : public View {
 
         build_clock();
 
+        // This panel's own tabs (not in the reset below: it names the bar, subtitles and clock).
+        section(tr("MENU"));
+        rows_->add<ui::CachedChoice>(tr("Tabs"), std::vector<std::string>{tr("Text"), tr("Icons"), tr("Icons and text")},
+                                     screen_.panel_tabs(), [this](Ui &ui, int i) { screen_.set_panel_tabs(ui, i); });
+
         // The looks back to the defaults, after a question (the dialog goes before its handler runs,
         // so the rebuilt rows keep the focus on this one).
         section(tr("RESET"));
@@ -1333,6 +1351,8 @@ class PlayerPanel : public View {
 
     PlayerScreen &screen_;
     ui::SideTabs *tabs_ = nullptr;
+    View *strip_ = nullptr;  // the tabs' strip, sized by set_tabs_mode
+    int tabs_mode_ = 0;
     ScrollView *scroll_ = nullptr;
     Column *rows_ = nullptr;
     std::vector<View *> bar_rows_;  // the Player tab's control bar rows
@@ -1521,9 +1541,11 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
         skip_buttons_ = s_.settings->skip_buttons;
         bar_percent_ = s_.settings->bar_scale;
         play_colour_ = s_.settings->play_colour;
+        panel_tabs_ = s_.settings->panel_tabs;
         look_ = s_.settings->subtitles;
         clock_ = s_.settings->clock;
     }
+    panel_->set_tabs_mode(panel_tabs_);
     apply_bar_look();
     apply_clock_look();
 }
@@ -1618,6 +1640,16 @@ void PlayerScreen::set_play_colour(int colour) {
     WNK_LOGI(kCat, "play button colour: %d", colour);
 }
 
+void PlayerScreen::set_panel_tabs(Ui &ui, int mode) {
+    mode = std::clamp(mode, 0, 2);
+    if (mode == panel_tabs_) return;
+    panel_tabs_ = mode;
+    bar_dirty_ = true;  // stored when the panel closes, with the bar's look
+    panel_->set_tabs_mode(mode);
+    if (panel_->visible()) place_beside_panel(ui, true);
+    WNK_LOGI(kCat, "panel tabs: %d", mode);
+}
+
 void PlayerScreen::reset_player_look(Ui &ui) {
     const AppSettings defaults;
     bar_opacity_ = defaults.bar_opacity;
@@ -1640,13 +1672,15 @@ void PlayerScreen::store_player_look() {
     if ((!bar_dirty_ && !look_dirty_ && !clock_dirty_) || !s_.update_settings) return;
     bar_dirty_ = look_dirty_ = clock_dirty_ = false;
     s_.update_settings([opacity = bar_opacity_, margin = bar_margin_, hide = bar_hide_s_, skip = skip_buttons_,
-                        size = bar_percent_, play = play_colour_, look = look_, clock = clock_](AppSettings &a) {
+                        size = bar_percent_, play = play_colour_, tabs = panel_tabs_, look = look_,
+                        clock = clock_](AppSettings &a) {
         a.bar_opacity = opacity;
         a.bar_margin = margin;
         a.bar_hide_s = hide;
         a.skip_buttons = skip;
         a.bar_scale = size;
         a.play_colour = play;
+        a.panel_tabs = tabs;
         a.subtitles = look;
         a.clock = clock;
     });
@@ -2411,6 +2445,10 @@ void PlayerScreen::play_at(Ui &ui, size_t index) {
 void PlayerScreen::shuffle_queue() { queue_.set_shuffle(true, std::random_device{}()); }
 
 void PlayerScreen::queue_changed() {
+    // Previous/next only for a queue of several files; at either end of it, greyed out.
+    const bool many = queue_.size() > 1;
+    prev_btn_->set_visible(many);
+    next_btn_->set_visible(many);
     prev_btn_->set_enabled(has_previous());
     next_btn_->set_enabled(has_next());
     if (queue_.empty()) return;
@@ -2468,7 +2506,7 @@ void PlayerScreen::skip(Ui &ui, int64_t delta_ms) {
 // Where toasts show (toast_place.hpp), with the panel open or not: left of it rather than over its rows.
 void PlayerScreen::set_toast_span(Ui &ui, bool panel) {
     const float w = ui.canvas().w;
-    const auto span = toast_span_for(s_.toast_place, w, panel ? w - PlayerPanel::kWidth - ui::metric::screen_y : 0);
+    const auto span = toast_span_for(s_.toast_place, w, panel ? w - panel_->panel_width() - ui::metric::screen_y : 0);
     ui.set_toast_span(span.left, span.right);
 }
 
@@ -2477,10 +2515,7 @@ void PlayerScreen::open_panel(Ui &ui, int tab) {
     overlay_->set_visible(false);
     bar_preview_ = false;
     panel_->set_visible(true);
-    // The subtitles move into the picture left of the panel, rather than under it.
-    subs_->set_translation({-(PlayerPanel::kWidth + ui::metric::screen_y) / 2, 0});
-    // Toasts too: in the picture left of the panel, not over its rows.
-    set_toast_span(ui, true);
+    place_beside_panel(ui, true);
     panel_->show_tab(ui, tab, true);
     controls_ = true;
     catcher_->set_enabled(false);  // the focus is in the panel now
@@ -2490,12 +2525,18 @@ void PlayerScreen::open_panel(Ui &ui, int tab) {
 void PlayerScreen::close_panel(Ui &ui) {
     store_player_look();
     panel_->set_visible(false);
-    subs_->set_translation({0, 0});
-    set_toast_span(ui, false);
+    place_beside_panel(ui, false);
     overlay_->set_visible(true);
     show_controls(ui, false);
     ui.focus(panel_opener_ && panel_opener_ != catcher_ ? panel_opener_ : static_cast<View *>(play_));
     refresh_bar();
+}
+
+// The subtitles move into the picture left of the open panel, rather than under it; toasts too, not
+// over its rows. Back under the whole picture once it closes.
+void PlayerScreen::place_beside_panel(Ui &ui, bool open) {
+    subs_->set_translation({open ? -(panel_->panel_width() + ui::metric::screen_y) / 2 : 0, 0});
+    set_toast_span(ui, open);
 }
 
 void PlayerScreen::refresh_bar() { apply_speed(); }
@@ -2516,7 +2557,7 @@ void PlayerScreen::place_second_subtitle() {
     }
     // Beside the panel: in the part of the picture left of it, the lines wrapped to that width.
     if (panel_->visible()) {
-        const float right = frame().x + frame().w - PlayerPanel::kWidth - ui::metric::screen_y;
+        const float right = frame().x + frame().w - panel_->panel_width() - ui::metric::screen_y;
         subs2_->set_video_rect({video.x, video.y, std::max(1.0f, right - video.x), video.h});
     } else if (size.first <= 0 || size.second <= 0) {
         subs2_->set_video_rect(video);
