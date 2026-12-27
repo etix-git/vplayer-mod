@@ -235,28 +235,28 @@ wnk_add_app_test(NAME e2e.vplayer.panel_player_tab TARGET vplayer PREFIX APP_VPL
 wnk_add_app_test(NAME e2e.vplayer.info_keeps_focus TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"info\",\"onClose\":\"back\"}"
         KEYS "wait@3000,Down,wait@2500" PASS "focus player.info.1" FAIL "focus player.info.1[^~]*focus player.info.1")
-# The subtitles' look on that tab: Down past the bar's five rows and Size to Colour, Right picks the next
+# The subtitles' look on that tab: Down past the bar's six rows and Size to Colour, Right picks the next
 # colour (White → Silver), applied to the playing file at once.
 wnk_add_app_test(NAME e2e.vplayer.subtitle_look TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
-        KEYS "wait@3000,Down,Down,Down,Down,Down,Down,Right,wait@300" PASS "subtitle look: colour C0C0C0")
-# The bar behind that tab shows for its own rows and fades out on the subtitles' (Down five times:
-# Distance, Hide after, Skip buttons, the bar's Size, then the subtitles' Size), to come back on them
-# (Up: the bar's Size again).
+        KEYS "wait@3000,Down,Down,Down,Down,Down,Down,Down,Right,wait@300" PASS "subtitle look: colour C0C0C0")
+# The bar behind that tab shows for its own rows and fades out on the subtitles' (Down six times:
+# Distance, Hide after, Skip buttons, Play button colour, the bar's Size, then the subtitles' Size), to
+# come back on them (Up: the bar's Size again).
 wnk_add_app_test(NAME e2e.vplayer.bar_preview_fades TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
-        KEYS "wait@3000,Down,Down,Down,Down,Down,wait@500,Up,wait@500"
+        KEYS "wait@3000,Down,Down,Down,Down,Down,Down,wait@500,Up,wait@500"
         PASS "control bar behind the panel: hidden[^~]*control bar behind the panel: shown")
 # Only the bar's rows show it: Up from Opacity to the tabs fades it out.
 wnk_add_app_test(NAME e2e.vplayer.bar_preview_not_on_tabs TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
         KEYS "wait@3000,Up,wait@500"
         PASS "control bar behind the panel: shown[^~]*control bar behind the panel: hidden")
-# The clock, off by default: Down past the bar's 5 and the subtitles' 10 rows to Show, OK turns it
+# The clock, off by default: Down past the bar's 6 and the subtitles' 10 rows to Show, OK turns it
 # on; Down to Corner, Right picks the next one (Top right → Bottom left). Applied at once.
 wnk_add_app_test(NAME e2e.vplayer.clock_look TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
-        KEYS "wait@3000,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Return,wait@300,Down,Right,wait@300"
+        KEYS "wait@3000,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Return,wait@300,Down,Right,wait@300"
         PASS "clock look: on, corner top-right[^~]*clock look: on, corner bottom-left")
 # It starts from the stored defaults: the look a previous run stored is removed first.
 if (WNK_HOST)
@@ -277,10 +277,10 @@ if (WNK_HOST)
     set_tests_properties(e2e.vplayer.bar_hide_after.reset PROPERTIES FIXTURES_SETUP vplayer_bar_hide_fresh)
     set_tests_properties(e2e.vplayer.bar_hide_after PROPERTIES FIXTURES_REQUIRED vplayer_bar_hide_fresh)
 endif ()
-# The bar's size: Down four times to Size, Left picks the one before (100 % → 90 %), applied at once.
+# The bar's size: Down five times to Size, Left picks the one before (100 % → 90 %), applied at once.
 wnk_add_app_test(NAME e2e.vplayer.bar_size TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
-        KEYS "wait@3000,Down,Down,Down,Down,Left,wait@300" PASS "control bar size: 90 %")
+        KEYS "wait@3000,Down,Down,Down,Down,Down,Left,wait@300" PASS "control bar size: 90 %")
 # The −10 s / +10 s buttons, hidden by default: Down three times to Skip buttons, OK shows them.
 wnk_add_app_test(NAME e2e.vplayer.skip_buttons_toggle TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
@@ -291,6 +291,17 @@ if (WNK_HOST)
             COMMAND "${CMAKE_COMMAND}" -E rm -rf "${CMAKE_CURRENT_BINARY_DIR}/test-data/e2e.vplayer.skip_buttons_toggle")
     set_tests_properties(e2e.vplayer.skip_buttons_toggle.reset PROPERTIES FIXTURES_SETUP vplayer_skip_fresh)
     set_tests_properties(e2e.vplayer.skip_buttons_toggle PROPERTIES FIXTURES_REQUIRED vplayer_skip_fresh)
+endif ()
+# The play button's colour, white by default: Down four times to it, Right picks the theme's accent.
+wnk_add_app_test(NAME e2e.vplayer.play_colour TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
+        KEYS "wait@3000,Down,Down,Down,Down,Right,wait@300" PASS "play button colour: 2")
+# From the default: the colour a previous run stored is removed first.
+if (WNK_HOST)
+    add_test(NAME e2e.vplayer.play_colour.reset
+            COMMAND "${CMAKE_COMMAND}" -E rm -rf "${CMAKE_CURRENT_BINARY_DIR}/test-data/e2e.vplayer.play_colour")
+    set_tests_properties(e2e.vplayer.play_colour.reset PROPERTIES FIXTURES_SETUP vplayer_play_colour_fresh)
+    set_tests_properties(e2e.vplayer.play_colour PROPERTIES FIXTURES_REQUIRED vplayer_play_colour_fresh)
 endif ()
 # One file: previous/next are off and the skip buttons hidden (their default), so play is the leftmost
 # button; Left from it stays there

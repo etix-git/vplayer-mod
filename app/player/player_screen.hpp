@@ -207,6 +207,10 @@ class PlayerScreen : public wnk::ui::Screen {
     // The −10 s / +10 s buttons beside play (off by default): stored as the bar's look.
     bool skip_buttons() const { return skip_buttons_; }
     void set_skip_buttons(bool on);
+    // The play button's colour: 0 none (as the other buttons), 1 white (the default), 2 the theme's
+    // accent. Stored as the bar's look.
+    int play_colour() const { return play_colour_; }
+    void set_play_colour(int colour);
     // The bar's size, percent (50..100; 100, the first look, by default): its buttons, text, seek bar
     // and spacing scaled together. Stored as the bar's look.
     int bar_percent() const { return bar_percent_; }
@@ -304,6 +308,7 @@ class PlayerScreen : public wnk::ui::Screen {
     int bar_hide_s_ = 4;          // idle seconds before the bar hides (set_bar_hide_s)
     bool skip_buttons_ = false;   // the −10 s / +10 s buttons show (set_skip_buttons)
     int bar_percent_ = 100;       // its size (set_bar_percent)
+    int play_colour_ = 1;         // the play button's colour (set_play_colour)
     std::vector<ui::IconButton *> round_btns_;  // the bar's round buttons, sized with it
     View *back10_btn_ = nullptr, *fwd10_btn_ = nullptr;
     bool bar_dirty_ = false;      // changed since stored

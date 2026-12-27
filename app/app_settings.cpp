@@ -182,7 +182,7 @@ std::string settings_json(const AppSettings &s) {
                           {"audio_language", s.audio_language}, {"subtitle_language", s.subtitle_language},
                           {"subtitle_encoding", s.subtitle_encoding},
                           {"views", views}, {"bar_opacity", s.bar_opacity}, {"bar_margin", s.bar_margin},
-                          {"bar_hide_s", s.bar_hide_s}, {"skip_buttons", s.skip_buttons}, {"bar_scale", s.bar_scale}, {"slideshow_s", s.slideshow_s},
+                          {"bar_hide_s", s.bar_hide_s}, {"skip_buttons", s.skip_buttons}, {"bar_scale", s.bar_scale}, {"play_colour", s.play_colour}, {"slideshow_s", s.slideshow_s},
                           {"clock", clock_json(s.clock)}, {"ui_clock", ui_clock_json(s.ui_clock)},
                           {"root_usb_share", s.root_usb_share}, {"replace_tv_player", s.replace_tv_player},
                           {"ui_language", s.ui_language}, {"theme", s.theme}, {"toast_place", s.toast_place}, {"focus_colour", s.focus_colour}, {"focus_transparency", s.focus_transparency}}
@@ -221,6 +221,7 @@ AppSettings settings_from_json(const std::string &text) {
     if (auto it = j.find("skip_buttons"); it != j.end() && it->is_boolean()) s.skip_buttons = it->get<bool>();
     if (auto it = j.find("bar_scale"); it != j.end() && it->is_number_integer())
         s.bar_scale = (std::clamp(it->get<int>(), 50, 100) + 5) / 10 * 10;
+    read_int(j, "play_colour", 0, 2, &s.play_colour);
     if (auto it = j.find("slideshow_s"); it != j.end() && it->is_number_integer())
         s.slideshow_s = slideshow_intervals()[static_cast<size_t>(nearest_index(slideshow_intervals(), it->get<int>()))];
     s.clock = clock_from_json(j);

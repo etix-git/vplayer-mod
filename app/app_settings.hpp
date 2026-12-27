@@ -5,7 +5,8 @@
 //   resume          start files where they stopped ("Continue where I stopped")
 //   subtitles       how text subtitles look, on both decoding paths (the player panel's "Player" tab)
 //   views           each screen's list or grid view and sort order ("browse", "network", ...)
-//   bar_opacity, bar_margin, bar_hide_s, skip_buttons, bar_scale   the player's control bar (the same tab)
+//   bar_opacity, bar_margin, bar_hide_s, skip_buttons, bar_scale, play_colour   the player's control bar
+//                   (the same tab)
 //   clock           the clock over the playing video (the same tab)
 //   slideshow_s     the picture viewer's slideshow: seconds per picture ("Slideshow interval" in
 //                   Settings; one of slideshow_intervals())
@@ -62,6 +63,7 @@ struct AppSettings {
     int bar_hide_s = 4;    // it hides after this many idle seconds of playing video (1..10)
     bool skip_buttons = false;  // its −10 s / +10 s buttons beside play
     int bar_scale = 100;        // its size, percent: 50..100 by 10 (100: as before; kBarScales in player_screen.cpp)
+    int play_colour = 1;        // its play button: 0 none (as the other buttons), 1 white, 2 the theme's accent
     int slideshow_s = 5;        // the picture viewer's slideshow, seconds per picture (slideshow_intervals())
     ClockLook clock;
     UiClock ui_clock;
