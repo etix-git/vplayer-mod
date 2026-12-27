@@ -270,14 +270,35 @@ void PillTabs::select(Ui &ui, int index) {
 
 class SideTabs::Tab : public View {
  public:
-    Tab(std::string text, std::function<void(Ui &)> on_pick) : text_(std::move(text)), on_pick_(std::move(on_pick)) {
+    Tab(std::string text, std::string icon, std::function<void(Ui &)> on_pick)
+        : text_(std::move(text)), icon_(std::move(icon)), on_pick_(std::move(on_pick)) {
         set_height(Dim::fixed(76));
         set_width(Dim::fill());
         set_focusable(true);
         set_focus_ring(false);  // the white fill is the focus
         accessible_label = text_;
+        if (!icon_.empty()) {
+            img_ = &add<ImageView>("");
+            img_->set_fit(ImageFit::Contain);
+        }
+        set_mode(Text);
     }
-    bool selected = false;
+
+    void set_selected(bool on) {
+        selected_ = on;
+        restyle();
+    }
+    // Text alone (as before), the icon centred alone, or the icon with the text after it.
+    void set_mode(int mode) {
+        mode_ = img_ == nullptr ? Text : mode;
+        if (img_ == nullptr) return;
+        img_->set_visible(mode_ != Text);
+        const float size = mode_ == Icons ? 40 : 36;
+        img_->set_size(size, size);
+        img_->set_align(mode_ == Icons ? Align::Center : Align::Start, Align::Center);
+        set_padding(Insets{mode_ == Icons ? 0.0f : 22.0f, 0, 0, 0});
+        restyle();
+    }
 
     bool on_action(Ui &ui, const input::ActionEvent &e) override {
         if (e.action != input::Action::Confirm) return false;
@@ -288,6 +309,7 @@ class SideTabs::Tab : public View {
  protected:
     void on_focus_changed(Ui &ui, bool focused) override {
         focused_ = focused;
+        restyle();
         if (focused && ui.focus_source() != FocusSource::Pointer) on_pick_(ui);
     }
     void draw(Ui &ui) override {
@@ -299,40 +321,56 @@ class SideTabs::Tab : public View {
         if (focused_) {
             r.fill_rect(f, ui.fade(col::focus), 20);
             st.color = col::on_focus;
-        } else if (selected) {
+        } else if (selected_) {
             r.fill_rect(f, ui.fade(col::raised_focused), 20);
             r.fill_rect({f.x, f.y + 14, 6, f.h - 28}, ui.fade(col::accent), 3);
             st.color = col::text;
         } else {
             st.color = col::text_soft;
         }
+        if (mode_ == Icons) return;  // the icon only (a child, drawn over this)
         st.color = ui.fade(st.color);
-        r.draw_text(st, {f.x + 26, f.y + (f.h - r.line_height(st)) / 2 + r.ascent(st)}, text_);
+        r.draw_text(st, {f.x + (mode_ == IconsText ? 76.0f : 26.0f), f.y + (f.h - r.line_height(st)) / 2 + r.ascent(st)},
+                    text_);
     }
 
  private:
-    std::string text_;
+    // The icon's colour follows the text's: dark on the focus's fill, the accent when selected.
+    void restyle() {
+        if (img_ == nullptr || mode_ == Text) return;
+        const char *shade = focused_ ? on_focus_icons() : selected_ ? "-accent" : "";
+        img_->set_url(icon((icon_ + shade).c_str()));
+    }
+
+    std::string text_, icon_;
     std::function<void(Ui &)> on_pick_;
-    bool focused_ = false;
+    ImageView *img_ = nullptr;
+    int mode_ = Text;
+    bool selected_ = false, focused_ = false;
 };
 
-SideTabs::SideTabs(std::vector<std::string> titles, Handler on_select) : Column(10), on_select_(std::move(on_select)) {
+SideTabs::SideTabs(std::vector<std::string> titles, Handler on_select, std::vector<std::string> icons)
+    : Column(10), on_select_(std::move(on_select)) {
     set_focus_scope(false, true);
     for (size_t i = 0; i < titles.size(); ++i) {
         const int index = static_cast<int>(i);
-        auto &t = add<Tab>(titles[i], [this, index](Ui &ui) { select(ui, index); });
+        auto &t = add<Tab>(titles[i], i < icons.size() ? icons[i] : std::string(), [this, index](Ui &ui) { select(ui, index); });
         t.name = "tab." + titles[i];
         tabs_.push_back(&t);
     }
-    if (!tabs_.empty()) tabs_[0]->selected = true;
+    if (!tabs_.empty()) tabs_[0]->set_selected(true);
 }
 
 View &SideTabs::tab(int index) { return *tabs_.at(static_cast<size_t>(index)); }
 
 void SideTabs::set_selected(int index) {
     if (index < 0 || index >= static_cast<int>(tabs_.size())) return;
-    for (size_t i = 0; i < tabs_.size(); ++i) tabs_[i]->selected = static_cast<int>(i) == index;
+    for (size_t i = 0; i < tabs_.size(); ++i) tabs_[i]->set_selected(static_cast<int>(i) == index);
     selected_ = index;
+}
+
+void SideTabs::set_mode(int mode) {
+    for (Tab *t : tabs_) t->set_mode(mode);
 }
 
 void SideTabs::select(Ui &ui, int index) {

@@ -127,13 +127,17 @@ class PillTabs : public wnk::ui::Row {
 
 // Tabs down the side of a panel (the player's): the selected one has a dark fill and an accent bar on
 // its edge, the focused one is solid white. Moving focus onto a tab selects it; OK does too.
+// With `icons` (one per tab, "tab-audio": tab-audio.svg, -dark and -accent, as NavRail's), set_mode
+// shows them beside the titles or instead of them.
 class SideTabs : public wnk::ui::Column {
  public:
     using Handler = std::function<void(wnk::ui::Ui &, int)>;
-    SideTabs(std::vector<std::string> titles, Handler on_select);
+    enum Mode { Text = 0, Icons, IconsText };
+    SideTabs(std::vector<std::string> titles, Handler on_select, std::vector<std::string> icons = {});
     void set_selected(int index);  // no handler call
     int selected() const { return selected_; }
     View &tab(int index);
+    void set_mode(int mode);  // a Mode; Text without icons
 
  private:
     class Tab;
