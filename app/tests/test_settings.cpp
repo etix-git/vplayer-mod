@@ -112,6 +112,14 @@ TEST("settings_json_bar") {
     CHECK_EQ(settings_from_json("{\"bar_scale\":10}").bar_scale, 50);
     CHECK_EQ(settings_from_json("{\"bar_scale\":74}").bar_scale, 70);
     CHECK_EQ(settings_from_json("{\"bar_scale\":76}").bar_scale, 80);
+    // The play button: white by default (as before), none or the theme's accent kept, others clamped.
+    CHECK_EQ(s.play_colour, 1);
+    s.play_colour = 2;
+    CHECK_EQ(settings_from_json(settings_json(s)).play_colour, 2);
+    CHECK_EQ(old.play_colour, 1);
+    CHECK_EQ(settings_from_json("{\"play_colour\":0}").play_colour, 0);
+    CHECK_EQ(settings_from_json("{\"play_colour\":7}").play_colour, 2);
+    CHECK_EQ(settings_from_json("{\"play_colour\":-1}").play_colour, 0);
 }
 
 TEST("settings_json_focus_colour") {

@@ -224,21 +224,18 @@ class SeekBar : public View {
     Clock::time_point flash_until_{};  // the arrows' balloon shows until then
 };
 
-// The big white play/pause button.
+// The big play/pause button, white by default (PlayerScreen::play_colour).
 class PlayPauseButton : public View {
  public:
     explicit PlayPauseButton(PlayerScreen &screen) : screen_(screen) {
-        set_size(120, 120);
-        set_background(render::kWhite, 60);
         set_focusable(true);
-        set_focus_ring(true, 60);
         play_ = &add<ImageView>(ui::icon("play-dark"));
         pause_ = &add<ImageView>(ui::icon("pause-dark"));
         for (ImageView *i : {play_, pause_}) {
-            i->set_size(50, 50);
             i->set_fit(ImageFit::Contain);
             i->set_align(Align::Center, Align::Center);
         }
+        set_look(1, 1);
         set_paused(false);
     }
     void set_paused(bool paused) {
@@ -246,11 +243,14 @@ class PlayPauseButton : public View {
         pause_->set_visible(!paused);
         accessible_label = paused ? tr("Play") : tr("Pause");
     }
-    // The bar's size (PlayerScreen::bar_scale): 120 across at 1.
-    void set_scale(float k) {
+    // The bar's size (PlayerScreen::bar_scale): 120 across at 1. Its colour: 0 none (the other
+    // buttons' dark one, a light icon), 1 white, 2 the theme's accent (a dark icon on both).
+    void set_look(float k, int colour) {
         set_size(120 * k, 120 * k);
-        set_background(render::kWhite, 60 * k);
+        set_background(colour == 0 ? kButton : colour == 2 ? col::accent : render::kWhite, 60 * k);
         set_focus_ring(true, 60 * k);
+        play_->set_url(ui::icon(colour == 0 ? "play" : "play-dark"));
+        pause_->set_url(ui::icon(colour == 0 ? "pause" : "pause-dark"));
         for (ImageView *i : {play_, pause_}) i->set_size(50 * k, 50 * k);
     }
     bool on_action(Ui &ui, const input::ActionEvent &e) override {
@@ -1183,6 +1183,9 @@ class PlayerPanel : public View {
         auto &skips = rows_->add<Toggle>(tr("Skip buttons"), screen_.skip_buttons(),
                                          [this](Ui &, bool on) { screen_.set_skip_buttons(on); });
         skips.set_description(tr("−10 s and +10 s beside play"));
+        auto &play = rows_->add<ui::CachedChoice>(tr("Play button colour"),
+                                                  std::vector<std::string>{tr("None"), tr("White"), tr("Theme colour")},
+                                                  screen_.play_colour(), [this](Ui &, int i) { screen_.set_play_colour(i); });
         std::vector<std::string> sizes;
         int size_at = 0;
         for (size_t i = 0; i < std::size(kBarPercents); ++i) {
@@ -1193,7 +1196,7 @@ class PlayerPanel : public View {
             screen_.set_bar_percent(kBarPercents[static_cast<size_t>(i)]);
         });
         bar_size.set_description(tr("Buttons, text and the seek bar"));
-        bar_rows_ = {&opacity, &margin, &hide, &skips, &bar_size};
+        bar_rows_ = {&opacity, &margin, &hide, &skips, &play, &bar_size};
 
         const SubtitleLook &l = screen_.subtitle_look();
         section(tr("SUBTITLES"));
@@ -1517,6 +1520,7 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
         bar_hide_s_ = s_.settings->bar_hide_s;
         skip_buttons_ = s_.settings->skip_buttons;
         bar_percent_ = s_.settings->bar_scale;
+        play_colour_ = s_.settings->play_colour;
         look_ = s_.settings->subtitles;
         clock_ = s_.settings->clock;
     }
@@ -1557,7 +1561,7 @@ void PlayerScreen::apply_bar_look() {
         b->set_button_size(88 * k);
         b->set_background(kButton, 44 * k);
     }
-    play_->set_scale(k);
+    play_->set_look(k, play_colour_);
     speed_btn_->set_scale(k);
     // The −10 s / +10 s buttons (play stays centred: the rows either side fill the rest).
     back10_btn_->set_visible(skip_buttons_);
@@ -1605,6 +1609,15 @@ void PlayerScreen::set_skip_buttons(bool on) {
     WNK_LOGI(kCat, "skip buttons: %s", on ? "on" : "off");
 }
 
+void PlayerScreen::set_play_colour(int colour) {
+    colour = std::clamp(colour, 0, 2);
+    if (colour == play_colour_) return;
+    play_colour_ = colour;
+    bar_dirty_ = true;  // stored when the panel closes, with the bar's look
+    apply_bar_look();
+    WNK_LOGI(kCat, "play button colour: %d", colour);
+}
+
 void PlayerScreen::reset_player_look(Ui &ui) {
     const AppSettings defaults;
     bar_opacity_ = defaults.bar_opacity;
@@ -1612,6 +1625,7 @@ void PlayerScreen::reset_player_look(Ui &ui) {
     bar_hide_s_ = defaults.bar_hide_s;
     skip_buttons_ = defaults.skip_buttons;
     bar_percent_ = defaults.bar_scale;
+    play_colour_ = defaults.play_colour;
     look_ = defaults.subtitles;
     clock_ = defaults.clock;
     bar_dirty_ = look_dirty_ = clock_dirty_ = true;
@@ -1626,12 +1640,13 @@ void PlayerScreen::store_player_look() {
     if ((!bar_dirty_ && !look_dirty_ && !clock_dirty_) || !s_.update_settings) return;
     bar_dirty_ = look_dirty_ = clock_dirty_ = false;
     s_.update_settings([opacity = bar_opacity_, margin = bar_margin_, hide = bar_hide_s_, skip = skip_buttons_,
-                        size = bar_percent_, look = look_, clock = clock_](AppSettings &a) {
+                        size = bar_percent_, play = play_colour_, look = look_, clock = clock_](AppSettings &a) {
         a.bar_opacity = opacity;
         a.bar_margin = margin;
         a.bar_hide_s = hide;
         a.skip_buttons = skip;
         a.bar_scale = size;
+        a.play_colour = play;
         a.subtitles = look;
         a.clock = clock;
     });

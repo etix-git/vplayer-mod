@@ -72,13 +72,13 @@ SETTINGS='{"clock":{"show":true,"corner":1,"margin_x":20,"margin_y":20,"size":2}
 SETTINGS='{"clock":{"show":true,"corner":0,"margin_x":20,"margin_y":20,"size":2},"bar_opacity":70,"bar_margin":48}' \
     shot 22-player-bar-float "wait@1500,wait@10" "$demo"
 # The panel's Player tab (opened by launch parameter, focus on its first row, Opacity): the control bar
-# rows, then (Down past the bar's 5 and the subtitles' 10) the clock's 5, down to Size.
+# rows, then (Down past the bar's 6 and the subtitles' 10) the clock's 5, down to Size.
 panel='{"play":"/demo/Mountain Trip (2025) 2160p.mkv","panel":"player"}'
 shot 23-player-panel-bar "wait@3000,wait@10" "$panel"
-# The subtitles' Colour list (Down past the bar's 5 and Size, then OK): the video shows behind it.
-shot 28-player-dialog-scrim "wait@3000,$(printf 'Down,%.0s' {1..6})wait@300,Return,wait@700,wait@10" "$panel"
+# The subtitles' Colour list (Down past the bar's 6 and Size, then OK): the video shows behind it.
+shot 28-player-dialog-scrim "wait@3000,$(printf 'Down,%.0s' {1..7})wait@300,Return,wait@700,wait@10" "$panel"
 SETTINGS='{"clock":{"show":true,"corner":0,"margin_x":20,"margin_y":20,"size":2}}' \
-    shot 24-player-panel-clock "wait@3000,$(printf 'Down,%.0s' {1..19})wait@700,wait@10" "$panel"
+    shot 24-player-panel-clock "wait@3000,$(printf 'Down,%.0s' {1..20})wait@700,wait@10" "$panel"
 # The picture viewer's panel (Down shows it), as the player's bar: a band at the screen's edge.
 pics="$out/pictures"
 mkdir -p "$pics"
@@ -121,3 +121,7 @@ SETTINGS='{"focus_colour":"dark-blue"}' shot 35-focus-dark-blue "wait@1500,wait@
 SETTINGS='{"focus_transparency":40}' shot 36-focus-transparent "$settings_open,Right,Down,Down,wait@500,wait@10"
 # The 24 focus colours (Settings → Focus colour, OK): a list that scrolls.
 shot 37-focus-colour-list "$settings_open,Right,Down,Down,wait@200,Return,wait@700,wait@10"
+# The play button's colour (the player panel's Player tab): none, as the other buttons, and the theme's
+# accent (white, the default, is 8).
+SETTINGS='{"play_colour":0}' shot 38-player-play-none "wait@1500,wait@10" "$demo"
+SETTINGS='{"play_colour":2}' shot 39-player-play-theme "wait@1500,wait@10" "$demo"
