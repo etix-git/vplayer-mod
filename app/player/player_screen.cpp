@@ -2411,6 +2411,10 @@ void PlayerScreen::play_at(Ui &ui, size_t index) {
 void PlayerScreen::shuffle_queue() { queue_.set_shuffle(true, std::random_device{}()); }
 
 void PlayerScreen::queue_changed() {
+    // Previous/next only for a queue of several files; at either end of it, greyed out.
+    const bool many = queue_.size() > 1;
+    prev_btn_->set_visible(many);
+    next_btn_->set_visible(many);
     prev_btn_->set_enabled(has_previous());
     next_btn_->set_enabled(has_next());
     if (queue_.empty()) return;
