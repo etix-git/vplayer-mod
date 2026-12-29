@@ -82,6 +82,9 @@ class PlayHistory {
     // The list as it is now, stored when the returned job runs (on a worker; never over a newer
     // save). Empty without a store. For saving in a known order (before the app quits).
     std::function<void()> save_job();
+    // The list emptied now, and its stored copy removed when the returned job runs, no save made before
+    // it written after it (Settings → Reset all settings). Empty without a store.
+    std::function<void()> clear_job();
 
  private:
     void save(wnk::async::WorkerPool &pool);

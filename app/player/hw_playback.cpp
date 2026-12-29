@@ -254,7 +254,7 @@ class HwPlayback final : public Playback {
         if (!controller_) return {};
         const int track = subtitle_track();
         // Text without a script of its own: libass draws it in the viewer's look.
-        if (in_look(track)) return ::vplayer::subtitle_ass_header(look_, lift_);
+        if (in_look(track)) return ::vplayer::subtitle_ass_header(look_, lift_, font_name_);
         return source_->ass_header(track);
     }
     bool set_picture_area(int mode, float zoom, float crop) override {
@@ -267,6 +267,11 @@ class HwPlayback final : public Playback {
     bool set_subtitle_look(const SubtitleLook &look) override {
         if (look == look_) return false;
         look_ = look;
+        return controller_ && in_look(subtitle_track());
+    }
+    bool set_subtitle_font(const std::string &, const std::string &ass_name) override {
+        if (ass_name == font_name_) return false;
+        font_name_ = ass_name;
         return controller_ && in_look(subtitle_track());
     }
     bool set_subtitle_lift(float fraction) override {
@@ -383,6 +388,7 @@ class HwPlayback final : public Playback {
     bool cc_selected_ = false;
     int cc_track_ = -1;  // which caption track, while cc_selected_
     float lift_ = 0;  // the controls' room at the subtitles' edge (set_subtitle_lift)
+    std::string font_name_;  // the text subtitles' font in their ASS style (set_subtitle_font); empty: Inter
     int area_mode_ = 0;  // AspectMode: Fit
     float area_zoom_ = 1;
     float area_crop_ = 0;

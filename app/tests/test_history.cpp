@@ -171,3 +171,23 @@ TEST("save_job") {
     h.save_job()();
     CHECK_EQ(store.puts.load(), 2);
 }
+
+// Settings → Reset all settings: the list goes at once, its stored copy when the job runs, and a save
+// taken before it does not bring it back.
+TEST("clear_job") {
+    MemStore store;
+    PlayHistory h;
+    CHECK(!h.clear_job());  // no store
+    h.adopt(&store, {entry("/usb/a.mkv", 600'000, 7'200'000)});
+    auto before = h.save_job();
+    const uint64_t gen = h.generation();
+    auto clear = h.clear_job();
+    CHECK(static_cast<bool>(clear));
+    CHECK(h.entries().empty());
+    CHECK(h.generation() > gen);
+    store.put("play.history", "[]", 0);  // something stored
+    clear();
+    CHECK(store.data.find("play.history") == store.data.end());
+    before();  // older than the clear: writes nothing
+    CHECK(store.data.find("play.history") == store.data.end());
+}

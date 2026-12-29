@@ -44,8 +44,10 @@ std::shared_ptr<const wnk::media::SubtitleCue> text_subtitle_cue(uint32_t vlc_fo
 // The script header text subtitles without one of their own are drawn with (all but styled ASS):
 // one "Default" style from the viewer's look. `room`: what the player's controls take at that edge
 // while they show, a fraction of the height (the bar under Bottom, the title line over Top); the
-// distance from the edge is at least that.
-std::string subtitle_ass_header(const SubtitleLook &look = {}, float room = 0);
+// distance from the edge is at least that. `font`: the style's font, a face attached to the track by its
+// full name (Settings → Subtitle font), drawn as it is; empty: Inter, bold (Pylon Default, which
+// libass finds as the bundled Fallback-Latin, Inter SemiBold).
+std::string subtitle_ass_header(const SubtitleLook &look = {}, float room = 0, const std::string &font = {});
 // The script the player's clock is drawn with: one "Default" style from its look, `font_px` high on
 // a 1920x1080 script, top-left aligned 100 pixels in (the caller places the drawn text; the margin
 // keeps the outline from being cut). No box.

@@ -194,6 +194,22 @@ std::function<void()> PlayHistory::save_job() {
     };
 }
 
+std::function<void()> PlayHistory::clear_job() {
+    list_.clear();
+    const uint64_t gen = ++generation_;
+    if (store_ == nullptr) return {};
+    return [store = store_, gen, state = save_state_] {
+        std::lock_guard<std::mutex> lock(state->mu);
+        if (gen <= state->written) return;
+        const auto st = store->remove(kKey);
+        if (st != wnk::storage::Status::Ok && st != wnk::storage::Status::NotFound) {
+            WNK_LOGW(kCat, "history not removed");
+            return;
+        }
+        state->written = gen;
+    };
+}
+
 void PlayHistory::save(wnk::async::WorkerPool &pool) {
     auto job = save_job();
     if (job) pool.submit([job = std::move(job)](const wnk::async::CancellationToken &) { job(); });

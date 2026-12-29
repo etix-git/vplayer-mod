@@ -20,7 +20,7 @@ using namespace vplayer::ui;
 TEST("palettes_listed") {
     const auto &l = palettes();
     CHECK(l.size() >= 2);
-    CHECK(l.size() <= 10);
+    CHECK(l.size() <= 12);
     CHECK_EQ(std::string(l.front().id), std::string("graphite"));  // the default: the look before themes
     CHECK_EQ(l.front().accent, kIconAccent);
     std::set<std::string> ids;
@@ -147,4 +147,66 @@ TEST("focus_cache_round_trip") {
     CHECK_EQ(f.id, std::string("yellow"));
     CHECK_EQ(f.transparency, 0);
     std::filesystem::remove_all(dir);
+}
+
+// The text's colours: white first (the default, the text before the setting), all light, and readable
+// on every theme's rows.
+TEST("text_colours_read") {
+    const auto &l = text_colours();
+    REQUIRE(l.size() >= 2);
+    CHECK_EQ(std::string(l.front().id), std::string("white"));
+    CHECK_EQ(l.front().rgb, kText);
+    CHECK_EQ(l.front().soft, kTextSoft);
+    CHECK_EQ(l.front().muted, kMuted);
+    std::set<std::string> ids;
+    for (const auto &t : l) {
+        CHECK(ids.insert(t.id).second);
+        CHECK(std::string(t.name).size() > 0);
+        CHECK(relative_luminance(t.soft) <= relative_luminance(t.rgb));
+        CHECK(relative_luminance(t.muted) < relative_luminance(t.soft));
+        for (const auto &p : palettes()) {
+            CHECK(contrast_ratio(t.rgb, p.raised_focused) >= 7.0f);
+            CHECK(contrast_ratio(t.soft, p.raised_focused) >= 7.0f);
+            CHECK(contrast_ratio(t.muted, p.raised) >= 4.5f);
+        }
+    }
+    CHECK_EQ(std::string(find_text_colour("cream").id), std::string("cream"));
+    CHECK_EQ(std::string(find_text_colour("").id), std::string("white"));
+    CHECK_EQ(std::string(find_text_colour("nope").id), std::string("white"));
+    CHECK_EQ(text_colour_index("nope"), 0);
+    CHECK_EQ(text_colour_index(l.back().id), static_cast<int>(l.size() - 1));
+}
+
+TEST("text_colour_and_background_caches") {
+    const std::string dir = "test-look-cache";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    CHECK(read_text_colour_cache(dir).empty());
+    CHECK(read_solid_background_cache(dir));  // none: solid, the default
+    CHECK(write_text_colour_cache(dir, "mint"));
+    CHECK_EQ(read_text_colour_cache(dir), std::string("mint"));
+    CHECK(write_solid_background_cache(dir, false));
+    CHECK(!read_solid_background_cache(dir));
+    CHECK(write_solid_background_cache(dir, true));
+    CHECK(read_solid_background_cache(dir));
+    {
+        std::ofstream o(dir + "/background", std::ios::trunc);
+        o << "something else\n";  // anything but "accents": solid
+    }
+    CHECK(read_solid_background_cache(dir));
+    CHECK(read_solid_background_cache(""));
+    std::filesystem::remove_all(dir);
+}
+
+TEST("recolor_svg_text") {
+    const std::string svg = R"(<path stroke="#F5F5F7"/><path fill="#ffffff"/><path fill="#0B0B0F"/><path stroke="#FF8A00"/>)";
+    CHECK_EQ(recolor_svg_text(svg, 0xFFEBC2),
+             std::string(R"(<path stroke="#FFEBC2"/><path fill="#FFEBC2"/><path fill="#0B0B0F"/><path stroke="#FF8A00"/>)"));
+    CHECK_EQ(recolor_svg_text(svg, 0xFFFFFF), svg);  // white text: the icons as drawn
+    CHECK(icon_in_text_colour("nav-home.svg"));
+    CHECK(icon_in_text_colour("usb-white.svg"));
+    CHECK(!icon_in_text_colour("nav-home-dark.svg"));
+    CHECK(!icon_in_text_colour("nav-home-accent.svg"));
+    CHECK(!icon_in_text_colour("logo-pylon.svg"));
+    CHECK(!icon_in_text_colour("notes.txt"));
 }

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "app_settings.hpp"
+#include "font_catalog.hpp"
 #include "history.hpp"
 #include "opensubtitles.hpp"
 #include "playlist.hpp"
@@ -36,6 +37,12 @@ struct Services {
     wnk::storage::KeyValueStore *store = nullptr;
     PlayHistory *history = nullptr;  // resume points, "Continue watching" (main thread)
     const AppSettings *settings = nullptr;
+    // The interface's font this start draws with (empty: Pylon Default): subtitles "As the interface"
+    // take it (font_catalog.hpp subtitle_font_for).
+    FontChoice ui_font_in_use;
+    // The font families to offer (font_catalog.hpp): Pylon's and the TV's once found, Pylon's own until
+    // then (the TV's are looked for meanwhile). Main thread.
+    std::function<std::vector<FontFamily>()> font_families;
     // Where toasts show in this run (toast_place.hpp): the place picked in Settings, from the next start.
     int toast_place = 0;
     // Keeps where the player's control bar reaches up to (PlayerScreen::bar_top) for the toasts'

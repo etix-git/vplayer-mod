@@ -128,6 +128,12 @@ TEST("settings_json_bar") {
     CHECK_EQ(settings_from_json("{\"panel_tabs\":1}").panel_tabs, 1);
     CHECK_EQ(settings_from_json("{\"panel_tabs\":7}").panel_tabs, 2);
     CHECK_EQ(settings_from_json("{\"panel_tabs\":-1}").panel_tabs, 0);
+    // Closing the player on a second Back: on by default, off kept.
+    CHECK(s.double_back);
+    s.double_back = false;
+    CHECK(!settings_from_json(settings_json(s)).double_back);
+    CHECK(old.double_back);
+    CHECK(!settings_from_json("{\"double_back\":false}").double_back);
 }
 
 TEST("settings_json_focus_colour") {
@@ -323,6 +329,42 @@ TEST("settings_json_theme") {
     s.theme = "midnight";
     CHECK_EQ(settings_from_json(settings_json(s)).theme, std::string("midnight"));
     CHECK(settings_from_json("{\"theme\":7}").theme.empty());  // not a string
+}
+
+// The look (Settings → Appearance): the background, the text's colour and the font.
+TEST("settings_json_look") {
+    const AppSettings d;
+    CHECK(d.solid_background);  // the default: as before the setting
+    CHECK(d.text_colour.empty());
+    CHECK(d.ui_font.empty());
+    const AppSettings old = settings_from_json("{\"resume\":true}");  // saved before they existed
+    CHECK(old.solid_background);
+    CHECK(old.text_colour.empty());
+    CHECK(old.ui_font.empty());
+    AppSettings s;
+    s.solid_background = false;
+    s.text_colour = "cream";
+    s.ui_font = "fonts/Ubuntu-M.ttf|fonts/Ubuntu-B.ttf";
+    const AppSettings r = settings_from_json(settings_json(s));
+    CHECK(!r.solid_background);
+    CHECK_EQ(r.text_colour, std::string("cream"));
+    CHECK_EQ(r.ui_font, s.ui_font);
+    const AppSettings bad = settings_from_json("{\"solid_background\":0,\"text_colour\":1,\"ui_font\":[]}");
+    CHECK(bad.solid_background);  // not a boolean, not strings: the defaults
+    CHECK(bad.text_colour.empty());
+    CHECK(bad.ui_font.empty());
+}
+
+// Settings → Subtitles → Subtitle font: empty (Pylon Default) unless chosen; "ui" or a family's files.
+TEST("settings_json_subtitle_font") {
+    CHECK(AppSettings{}.subtitle_font.empty());
+    CHECK(settings_from_json("{\"resume\":true}").subtitle_font.empty());  // saved before it existed
+    AppSettings s;
+    s.subtitle_font = "ui";
+    CHECK_EQ(settings_from_json(settings_json(s)).subtitle_font, std::string("ui"));
+    s.subtitle_font = "fonts/Ubuntu-M.ttf|fonts/Ubuntu-B.ttf";
+    CHECK_EQ(settings_from_json(settings_json(s)).subtitle_font, s.subtitle_font);
+    CHECK(settings_from_json("{\"subtitle_font\":5}").subtitle_font.empty());
 }
 
 TEST("settings_json_toast_place") {

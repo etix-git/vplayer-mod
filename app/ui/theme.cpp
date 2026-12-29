@@ -98,16 +98,21 @@ void apply_focus(Ui &ui) {
     t.on_focus_fill_muted = col::on_focus_soft;
 }
 
-void set_palette(const std::string &id) {
-    const Palette &p = find_palette(id);
-    g_palette = &p;
+namespace {
+const TextColour *g_text = nullptr;  // set_text_colour; null: white
+bool g_glass = false;                // set_backdrop(false): the accents, glass surfaces
+
+// The tokens from the theme, the text's colour and the background together.
+void apply_look() {
+    const Palette &p = palette();
+    const TextColour &t = text_colour();
     col::background = rgba(p.background);
     col::surface = rgba(p.surface);
     col::raised = rgba(p.raised);
     col::raised_focused = rgba(p.raised_focused);
-    col::text = rgba(kText);
-    col::text_soft = rgba(kTextSoft);
-    col::muted = rgba(kMuted);
+    col::text = rgba(t.rgb);
+    col::text_soft = rgba(t.soft);
+    col::muted = rgba(t.muted);
     col::text_disabled = rgba(kTextDisabled);
     col::accent = rgba(p.accent);
     col::on_accent = rgba(p.on_accent);
@@ -121,14 +126,64 @@ void set_palette(const std::string &id) {
     col::panel = rgba(p.panel);
     col::sheet = rgba(p.surface);
     col::panel_mark = rgba(p.panel);
+    col::rail = rgba(p.panel);
+    col::glass_border = rgba(0xFFFFFF, 0);
+    if (!g_glass) return;
+    // The accents: the app's own cards, rows, tabs and rail are glass over them (palette.hpp kGlass*).
+    // The player's panel and band (sheet, panel), the badges over pictures and the scrim stay as they are.
+    col::surface = rgba_f(0xFFFFFF, kGlassSurface);
+    col::raised = rgba_f(0xFFFFFF, kGlassRaised);
+    col::raised_focused = rgba_f(0xFFFFFF, kGlassRaisedFocused);
+    col::crumb = col::raised_focused;
+    col::accent_tint = rgba_f(p.accent, 0.2f);
+    col::rail = rgba(0x000000, 0);
+    col::glass_border = rgba_f(0xFFFFFF, kGlassBorder);
+}
+
+// The accents' picture, and the texture made from it at the first Backdrop's draw.
+std::vector<uint8_t> g_backdrop_rgba;
+int g_backdrop_w = 0, g_backdrop_h = 0;
+render::TextureId g_backdrop_tex = render::kNoTexture;
+}  // namespace
+
+void set_palette(const std::string &id) {
+    g_palette = &find_palette(id);
+    apply_look();
 }
 
 const Palette &palette() { return g_palette != nullptr ? *g_palette : palettes().front(); }
 
+void set_text_colour(const std::string &id) {
+    g_text = &find_text_colour(id);
+    apply_look();
+}
+
+const TextColour &text_colour() { return g_text != nullptr ? *g_text : text_colours().front(); }
+
+void set_backdrop(bool solid) {
+    g_glass = !solid;
+    apply_look();
+}
+
+bool glass_look() { return g_glass; }
+
+void draw_glass_edge(Ui &ui, const Rect &frame, float radius) {
+    if (!g_glass) return;
+    ui.renderer().stroke_rect(frame, ui.fade(col::glass_border), 1.5f, radius);
+}
+
+void set_backdrop_picture(std::vector<uint8_t> rgba, int w, int h) {
+    if (w <= 0 || h <= 0 || rgba.size() != static_cast<size_t>(w) * static_cast<size_t>(h) * 4) return;
+    g_backdrop_rgba = std::move(rgba);
+    g_backdrop_w = w;
+    g_backdrop_h = h;
+}
+
 Theme make_theme() {
     Theme t;
     t.background = col::background;
-    t.surface = col::surface;
+    // Solid even with the accents: the dialogs' panel and the disabled rows (a dialog can be over a video).
+    t.surface = rgba(palette().surface);
     t.raised = col::raised;
     t.raised_focused = col::raised_focused;
     t.text = col::text;
@@ -140,7 +195,7 @@ Theme make_theme() {
     t.on_focus_fill = col::on_focus;  // dark on a light focus, white on a dark one
     t.on_focus_fill_muted = col::on_focus_soft;
     t.scrim = col::scrim;
-    t.toast = col::raised_focused;  // toasts: a solid pill
+    t.toast = rgba(palette().raised_focused);  // toasts: a solid pill, over a video too
     t.toast_text = col::text;
     t.toast_bottom = 440;  // above the player's control band, never over its buttons
     t.focus_fill = true;  // form rows (Settings, the player panel): solid white when focused, as lists are
@@ -517,6 +572,11 @@ void HeroCard::set_texts(const std::string &kicker, const std::string &title, co
 
 std::string HeroCard::accessible_text() const { return title_->text() + ". " + detail_->text(); }
 
+void HeroCard::draw_over(Ui &ui) {
+    View::draw_over(ui);
+    draw_glass_edge(ui, frame(), radius_);
+}
+
 bool HeroCard::on_action(Ui &ui, const input::ActionEvent &e) {
     if (e.action != input::Action::Confirm || !on_click_) return false;
     if (e.phase == input::Phase::Press) {
@@ -641,7 +701,13 @@ bool SourceCard::on_action(Ui &ui, const input::ActionEvent &e) {
     return true;
 }
 
+void SourceCard::draw_over(Ui &ui) {
+    Row::draw_over(ui);
+    if (!focused_) draw_glass_edge(ui, frame(), radius_);
+}
+
 void SourceCard::on_focus_changed(Ui &, bool focused) {
+    focused_ = focused;
     set_background(focused ? col::focus : col::surface, 28);
     title_->set_color(focused ? col::on_focus : col::text);
     detail_->set_color(focused ? col::on_focus_soft : col::muted);
@@ -723,7 +789,13 @@ ListRow::ListRow(const TileSpec &spec)
     }
 }
 
+void ListRow::draw_over(Ui &ui) {
+    Row::draw_over(ui);
+    if (!focused_) draw_glass_edge(ui, frame(), radius_);
+}
+
 void ListRow::on_focus_changed(Ui &, bool focused) {
+    focused_ = focused;
     const Color ink = col::on_focus, ink_soft = col::on_focus_soft;
     set_background(focused ? col::focus : col::surface, kRowRadius);
     if (title_label_ != nullptr) title_label_->set_color(focused ? ink : col::text);
@@ -970,6 +1042,55 @@ bool MenuGrid::on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) {
 
 // ---- SplashCover ------------------------------------------------------------------------------------
 
+namespace {
+float g_digit_height = 0.727f;  // set_digit_height
+}  // namespace
+
+void set_digit_height(float share) {
+    if (share > 0.4f && share < 1.0f) g_digit_height = share;
+}
+
+// ---- Backdrop ---------------------------------------------------------------------------------------
+
+Backdrop::Backdrop() {
+    set_width(Dim::fill());
+    set_height(Dim::fill());
+    shown_.rate = 12;  // about 0.4 s
+    if (g_backdrop_tex != render::kNoTexture) shown_.snap(100);  // a screen opened later: at once
+}
+
+void Backdrop::update(Ui &ui, float dt) {
+    View::update(ui, dt);
+    shown_.target = g_glass && (g_backdrop_tex != render::kNoTexture || !g_backdrop_rgba.empty()) ? 100 : 0;
+    shown_.step(dt);
+}
+
+void GlassPanel::draw_over(Ui &ui) {
+    View::draw_over(ui);
+    draw_glass_edge(ui, frame(), radius_);
+}
+
+void Backdrop::draw(Ui &ui) {
+    View::draw(ui);
+    if (!g_glass) return;
+    render::Renderer &r = ui.renderer();
+    if (g_backdrop_tex == render::kNoTexture) {
+        if (g_backdrop_rgba.empty()) return;
+        // Made once and kept for the app's life: every screen's Backdrop draws the same texture.
+        g_backdrop_tex = r.create_texture(g_backdrop_w, g_backdrop_h, g_backdrop_rgba.data());
+        if (g_backdrop_tex == render::kNoTexture) {
+            WNK_LOGW("vplayer", "backdrop: texture not made, the solid background shows");
+            g_backdrop_rgba.clear();
+            return;
+        }
+        g_backdrop_rgba.clear();
+        g_backdrop_rgba.shrink_to_fit();
+    }
+    if (shown_.value <= 0) return;
+    const wnk::Size screen = ui.canvas();
+    r.draw_image(g_backdrop_tex, Rect{0, 0, screen.w, screen.h}, ui.fade(Color::hex(0xFFFFFFFF).with_alpha(shown_.value / 100)));
+}
+
 SplashCover::SplashCover() {
     set_width(Dim::fill());
     set_height(Dim::fill());
@@ -1038,8 +1159,9 @@ void ScreenClock::draw(Ui &ui) {
     ts.size = ui_clock_px(look_.size);
     const Color colour = look_.mode == UiClock::Accent ? col::accent : col::text;
     ts.color = ui.fade(colour.with_alpha(colour.a * std::clamp(look_.opacity(), 0.1f, 1.0f)));
-    // Inter's digits stand 0.727 em above the baseline; the free band at the top or bottom keeps them.
-    const float cap_h = ts.size * 0.727f;
+    // The digits stand this high above the baseline (Inter's 0.727 em); the free band at the top or
+    // bottom keeps them.
+    const float cap_h = ts.size * g_digit_height;
     // From the screen's corner, whatever padding the screen holding it has.
     const Rect a = ui.root().frame();
     // Every corner the same way, the default top right too: the distances from the screen's edges, not

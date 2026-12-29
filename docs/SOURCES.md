@@ -37,3 +37,35 @@ If one of the places above goes away:
 
 `make source-tarball TAG=vX.Y.Z` packs the repository at the tag and `third_party/` into one archive
 (about 400 MB), for an offline copy.
+
+## Interface fonts
+
+Settings → Font offers Pylon Default (Inter, the font Pylon always had: `Inter-SemiBold.ttf` for the text,
+`Inter-ExtraBold.ttf` for the bold, OFL 1.1, notice in `app/assets/fonts/OFL.txt`), the Ubuntu font
+family and Roboto Condensed. Each has the letters of every language Pylon speaks.
+
+Ubuntu's files are in `app/assets/fonts/` as Canonical published them in
+<https://assets.ubuntu.com/v1/0cef8205-ubuntu-font-family-0.83.zip> (version 0.83, SHA-256
+`61a2b342526fd552f19fef438bb9211a8212de19ad96e32a1209c039f1d68ecf`), unchanged and under their own names,
+under the Ubuntu Font Licence 1.0 (`app/assets/fonts/UFL.txt`: the archive's `copyright.txt`, then its
+`LICENCE.txt`). They are separate works shipped next to the program, not part of it.
+
+| File | Face | SHA-256 |
+|---|---|---|
+| `Ubuntu-M.ttf` | Ubuntu Medium: the text | `e801a0867295367000c6dd3c337622ae4aaff85786ddbfbdb985ce774fe3cd62` |
+| `Ubuntu-B.ttf` | Ubuntu Bold: the bold | `c90e629e932f768909bdce1481ccd259d8aff1490a4bc1cf94d5413492317336` |
+| `Ubuntu-C.ttf` | Ubuntu Condensed (one weight: text and bold) | `6c1f68d2e85832feae9ea30d2a6c0ea71ea623e8ea342bf00a414f6493ccf720` |
+
+Roboto Condensed is version 2.001 as Google Fonts first published it: <https://github.com/google/fonts>,
+`apache/robotocondensed/` at `90abd17b4f97671435798b6147b698aa9087612f`, unchanged, under the Apache
+License 2.0 (`app/assets/fonts/Apache-2.0.txt`, notice in `OFL.txt`):
+
+| File | Face | SHA-256 |
+|---|---|---|
+| `RobotoCondensed-Regular.ttf` | Regular: the text | `d5cbe10cfb954e6d580525bd05536b21447ce29ab8a84e21da8a58b588190326` |
+| `RobotoCondensed-Bold.ttf` | Bold: the bold | `0312269650316e083b0c6d006daef09fbb56b6d172e5c65c31e23f1c25dcd28c` |
+
+Ubuntu's other faces (Light, Regular, Thin, italics, Mono) and Roboto Condensed's Light and italics are
+left out: Pylon would never pick them (the text takes the face nearest SemiBold that leaves a heavier one
+for the bold; italics are not offered). Static faces only: the kit's font code draws a variable font in
+its default instance alone.

@@ -6,16 +6,107 @@
 #include "wnk/render/renderer.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <utility>
+#include <vector>
 
 namespace vplayer::ui {
 
 using namespace wnk::ui;
 namespace input = wnk::input;
+namespace render = wnk::render;
 
 namespace {
 constexpr float kItemH = 84, kRadius = 22, kBar = 6, kIcon = 38, kLabel = 30;
+
+// The app's mark: its rounded square (logo-pylon.svg: rx 26 of 120) and the glow around it.
+constexpr float kMark = 64, kMarkCorner = kMark * 26 / 120, kGlow = 22, kGlowAlpha = 0.75f;
+constexpr float kHalo = 28;  // how much farther a click's halo spreads
+// The middle of the mark's gradient (#FFA62B to #FF7A00). Not the theme's accent: the mark keeps
+// its own orange in every theme.
+constexpr Color kMarkOrange = Color::hex(0xFF8A00FF);
+
+// A white square, `px` pixels a side, with the mark's rounded square opaque in the middle and the alpha
+// falling off outside it to nothing at kGlow.
+std::vector<uint8_t> glow_mask(int px) {
+    std::vector<uint8_t> rgba(static_cast<size_t>(px) * px * 4);
+    const float side = kMark + 2 * kGlow, per_px = side / px, half = kMark / 2;
+    for (int y = 0; y < px; ++y) {
+        for (int x = 0; x < px; ++x) {
+            // The distance outside the rounded square, in logical units (negative inside).
+            const float qx = std::fabs((x + 0.5f) * per_px - side / 2) - half + kMarkCorner;
+            const float qy = std::fabs((y + 0.5f) * per_px - side / 2) - half + kMarkCorner;
+            const float d = std::hypot(std::max(qx, 0.0f), std::max(qy, 0.0f)) + std::min(std::max(qx, qy), 0.0f) -
+                            kMarkCorner;
+            const float t = std::clamp(1 - d / kGlow, 0.0f, 1.0f);
+            uint8_t *p = &rgba[(static_cast<size_t>(y) * px + x) * 4];
+            p[0] = p[1] = p[2] = 255;
+            p[3] = static_cast<uint8_t>(std::lround(t * t * 255));
+        }
+    }
+    return rgba;
+}
 }  // namespace
+
+// The mark at the top of the rail. It glows in its orange while the pointer is over it, fading in and
+// out, and a click (NavRail::logo_pointer) flashes the glow and sends a halo out from it. It never takes
+// focus: the pointer's hover focuses only focusable views.
+class NavRail::Logo : public View {
+ public:
+    Logo() {
+        set_size(kMark, kMark);
+        set_align(Align::Start, Align::Center);
+        auto &img = add<ImageView>(icon("logo-pylon"));
+        img.set_size(kMark, kMark);
+        img.set_fit(ImageFit::Contain);
+        glow_.rate = 14;  // about a third of a second each way
+    }
+    ~Logo() override {
+        if (renderer_ != nullptr && glow_tex_ != render::kNoTexture) renderer_->destroy_texture(glow_tex_);
+    }
+
+    void flash() { flash_ = 1; }
+
+    void update(Ui &ui, float dt) override {
+        View::update(ui, dt);
+        const bool over =
+            ui.pointer_active() && ui.top_dialog() == nullptr && screen_rect().contains(ui.pointer_position());
+        glow_.target = over ? 100 : 0;  // percent: Smoothed settles within 0.05 of it
+        glow_.step(dt);
+        flash_ *= std::exp(-6 * dt);  // about half a second
+        if (flash_ < 0.01f) flash_ = 0;
+    }
+
+ protected:
+    void draw(Ui &ui) override {
+        View::draw(ui);
+        if (glow_.value <= 0 && flash_ <= 0) return;
+        render::Renderer &r = ui.renderer();
+        if (glow_tex_ == render::kNoTexture) {
+            const float scale = std::clamp(r.mapping().scale, 1.0f, 2.0f);
+            const int px = static_cast<int>(std::ceil((kMark + 2 * kGlow) * scale));
+            const std::vector<uint8_t> mask = glow_mask(px);
+            glow_tex_ = r.create_texture(px, px, mask.data());
+            if (glow_tex_ == render::kNoTexture) return;
+            renderer_ = &r;
+        }
+        const wnk::Rect f = frame();
+        const auto grown = [&f](float by) { return wnk::Rect{f.x - by, f.y - by, f.w + 2 * by, f.h + 2 * by}; };
+        // A click's halo: the glow spreading out and fading, under the glow itself.
+        if (flash_ > 0)
+            r.draw_image(glow_tex_, grown(kGlow + kHalo * (1 - flash_)), ui.fade(kMarkOrange.with_alpha(0.6f * flash_)));
+        // The glow, at full strength while a click flashes.
+        const float a = kGlowAlpha * glow_.value / 100;
+        r.draw_image(glow_tex_, grown(kGlow), ui.fade(kMarkOrange.with_alpha(a + (1 - a) * flash_)));
+    }
+
+ private:
+    Smoothed glow_;
+    float flash_ = 0;  // a click's flash: 1 on the click, decaying to 0
+    render::TextureId glow_tex_ = render::kNoTexture;
+    render::Renderer *renderer_ = nullptr;  // the texture's owner
+};
 
 class NavRail::NavItem : public Row {
  public:
@@ -145,17 +236,14 @@ NavRail::NavRail(std::vector<Item> items, Item bottom, Handler on_pick, std::fun
     : Column(10), on_right_(std::move(on_right)) {
     set_width(Dim::fixed(metric::rail_w));
     set_height(Dim::fill());
-    set_background(col::panel);
+    set_background(col::rail);  // clear over the accents (Solid background off)
     set_padding(Insets{48, 56, 28, 56});
     // Coming back into the rail lands on the item focused last (the current section, after a pick).
     set_focus_scope(false, true);
 
     auto &brand = add<Row>(18);
     brand.set_padding(Insets{12, 0, 0, 36});
-    auto &mark = brand.add<ImageView>(icon("logo-pylon"));
-    mark.set_size(64, 64);
-    mark.set_fit(ImageFit::Contain);
-    mark.set_align(Align::Start, Align::Center);
+    logo_ = &brand.add<Logo>();
     auto &word = brand.add<Label>("Pylon");
     word.set_font_size(40);
     word.set_bold(true);
@@ -178,6 +266,19 @@ void NavRail::set_now_playing(const std::string &title, const std::string &detai
 }
 
 View *NavRail::now_playing() const { return now_; }
+
+void NavRail::logo_pointer(Ui &ui, bool press, wnk::Point logical) {
+    const bool over = logo_->screen_rect().contains(logical);
+    if (press) {
+        logo_pressed_ = over;
+        return;
+    }
+    const bool click = logo_pressed_ && over;
+    logo_pressed_ = false;
+    if (!click) return;
+    logo_->flash();
+    if (on_logo_click) on_logo_click(ui);
+}
 
 std::vector<View *> NavRail::order() const {
     std::vector<View *> out(items_.begin(), items_.end() - 1);

@@ -12,6 +12,7 @@
 #include "kit_compat/key_filter.hpp"
 #include "kit_compat/kit_compat.hpp"
 #include "kit_compat/ui_private.hpp"
+#include "player/fonted_subtitle_view.hpp"
 #include "still_encode.hpp"
 
 #include "wnk/image/image.hpp"
@@ -281,6 +282,7 @@ class Recorder : public wnk::render::Renderer {
         wnk::render::Color colour;
     };
     std::vector<Stroke> strokes;  // the focus ring
+    std::vector<wnk::render::FontId> text_fonts;  // the font of each text drawn
     mutable int measured = 0;     // measure_text calls, draw_text's included
 
     bool filled(const Rect &r) const {
@@ -292,6 +294,7 @@ class Recorder : public wnk::render::Renderer {
         fills.clear();
         images.clear();
         strokes.clear();
+        text_fonts.clear();
     }
     const wnk::render::CanvasMapping &mapping() const override { return map_; }
     void clear(wnk::render::Color) override {}
@@ -311,7 +314,10 @@ class Recorder : public wnk::render::Renderer {
     void draw_image(wnk::render::TextureId, const Rect &dst, wnk::render::Color tint, const Rect &) override {
         images.push_back({shift(dst), tint.a});
     }
-    float draw_text(const wnk::render::TextStyle &s, wnk::Point, std::string_view t) override { return measure_text(s, t); }
+    float draw_text(const wnk::render::TextStyle &s, wnk::Point, std::string_view t) override {
+        text_fonts.push_back(s.font);
+        return measure_text(s, t);
+    }
     float measure_text(const wnk::render::TextStyle &s, std::string_view t) const override {
         ++measured;
         return static_cast<float>(t.size()) * s.size * 0.5f;
@@ -539,6 +545,30 @@ TEST("live-theme: the ring is drawn in the colour put into live_theme") {
     const auto c = s.r.strokes.back().colour;
     CHECK(c.r > 0.99f && c.g > 0.8f && c.g < 0.86f && c.b < 0.05f);
     CHECK_EQ(s.ui.theme().focus_ring.g, c.g);
+}
+
+// Settings → Subtitle font: the kit's SubtitleView draws plain text in the theme's bold; FontedSubtitleView
+// swaps its own font in for its draw only (the Recorder loads every file as font 1).
+TEST("live-theme: subtitles drawn in their own font, the theme's bold put back") {
+    Screen s;
+    compat::live_theme(s.ui).bold = 2;
+    auto &v = s.ui.root().add<vplayer::FontedSubtitleView>();
+    v.set_size(1920, 1080).set_align(kui::Align::Start, kui::Align::Start);
+    auto cue = std::make_shared<wnk::media::SubtitleCue>();
+    cue->text = "Hello";
+    v.set_provider([cue] { return wnk::media::SubtitleView::Cues{cue}; });
+    s.frame();
+    REQUIRE(!s.r.text_fonts.empty());
+    CHECK(std::all_of(s.r.text_fonts.begin(), s.r.text_fonts.end(), [](wnk::render::FontId f) { return f == 2; }));
+    CHECK(v.set_font_file(s.ui, "/fonts/Subtitles.ttf"));
+    s.frame();
+    REQUIRE(!s.r.text_fonts.empty());
+    CHECK(std::all_of(s.r.text_fonts.begin(), s.r.text_fonts.end(), [](wnk::render::FontId f) { return f == 1; }));
+    CHECK_EQ(s.ui.theme().bold, wnk::render::FontId{2});
+    CHECK(v.set_font_file(s.ui, ""));  // the theme's bold again
+    s.frame();
+    REQUIRE(!s.r.text_fonts.empty());
+    CHECK_EQ(s.r.text_fonts.back(), wnk::render::FontId{2});
 }
 
 TEST("canary live-theme: the kit's Ui has no theme setter (else delete live_theme in kit_compat/ui_private.*)") {

@@ -78,7 +78,7 @@ std::vector<TrackOption> to_options(libvlc_track_description_t *list) {
 class VlcPlayback final : public Playback {
  public:
     VlcPlayback(libvlc_instance_t *vlc, const std::string &mrl, const std::vector<std::string> &options,
-                const AudioEffects &effects)
+                const AudioEffects &effects, const std::string &subtitle_font)
         : sink_(std::make_shared<FrameSink>()), opened_(effects) {
         const bool url = mrl.find("://") != std::string::npos;
         libvlc_media_t *m = url ? libvlc_media_new_location(vlc, mrl.c_str()) : libvlc_media_new_path(vlc, mrl.c_str());
@@ -112,6 +112,12 @@ class VlcPlayback final : public Playback {
             if (effects.pitch != 0 && !set_player_option(mp_, "pitch-shift", static_cast<float>(effects.pitch)))
                 WNK_LOGW(kCat, "vlc: pitch not set");
             if (!set_stereo_options(mp_, effects)) WNK_LOGW(kCat, "vlc: stereo mode not set");
+        }
+        // The subtitles' font before play, for the first lines too (Settings: the panel's Player tab).
+        if (!subtitle_font.empty()) {
+            font_ = subtitle_font;
+            if (!set_player_string(mp_, "freetype-font", subtitle_font))
+                WNK_LOGW(kCat, "vlc: subtitle font %s not set", subtitle_font.c_str());
         }
         if (libvlc_media_player_play(mp_) != 0) error_ = tr("libVLC refused to play it");
         WNK_LOGI(kCat, "vlc: play %s", loggable(mrl).c_str());
@@ -158,6 +164,15 @@ class VlcPlayback final : public Playback {
             return e ? std::string(e) : tr("VLC could not play this file");
         }
         return {};
+    }
+    // The text renderer reads the font for each new line (libvlc/patches/vlc/0021), as the look; its
+    // fallback fonts for other scripts are Pylon's whatever the font (beside the engine's
+    // --freetype-font).
+    bool set_subtitle_font(const std::string &file, const std::string &) override {
+        if (file.empty() || file == font_) return false;
+        font_ = file;
+        if (!set_player_string(mp_, "freetype-font", file)) WNK_LOGW(kCat, "vlc: subtitle font %s not set", file.c_str());
+        return false;  // nothing of the app's to make again
     }
     // VLC draws the subtitles into the picture: its text renderer and subpicture unit read the look
     // from the player (libvlc/patches/vlc/0011, 0012). A change shows from the next line (VLC keeps
@@ -594,6 +609,7 @@ class VlcPlayback final : public Playback {
     std::string error_, describe_;
     bool started_ = false;
     SubtitleLook look_;
+    std::string font_;  // the file given to "freetype-font" (set_subtitle_font)
     bool has_look_ = false;
     std::atomic<int> video_h_{0};  // the picture's height (setup_cb, VLC's thread)
     int placed_h_ = -1;            // the height the subtitles were placed for
@@ -606,15 +622,16 @@ class VlcPlayback final : public Playback {
 }  // namespace
 
 std::unique_ptr<Playback> open_vlc_playback(libvlc_instance_t *vlc, const std::string &mrl,
-                                            const std::vector<std::string> &options, const AudioEffects &effects) {
+                                            const std::vector<std::string> &options, const AudioEffects &effects,
+                                            const std::string &subtitle_font) {
     if (vlc == nullptr) return nullptr;
-    return std::make_unique<VlcPlayback>(vlc, mrl, options, effects);
+    return std::make_unique<VlcPlayback>(vlc, mrl, options, effects, subtitle_font);
 }
 
 #else
 
 std::unique_ptr<Playback> open_vlc_playback(libvlc_instance_t *, const std::string &, const std::vector<std::string> &,
-                                            const AudioEffects &) {
+                                            const AudioEffects &, const std::string &) {
     return nullptr;
 }
 

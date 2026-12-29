@@ -29,6 +29,9 @@ bool set_player_option(libvlc_media_player_t *mp, const char *name, float value)
 // unit, VLC's text renderer, which reads "freetype-color", "sub-text-scale"... for each new line:
 // libvlc/patches/vlc/0011). Any time.
 bool set_player_int(libvlc_media_player_t *mp, const char *name, int64_t value);
+// A string the same way: "freetype-font", which VLC's text renderer reads for each new line
+// (libvlc/patches/vlc/0021). Any time.
+bool set_player_string(libvlc_media_player_t *mp, const char *name, const std::string &value);
 // An integer on the player's video outputs ("sub-margin", "sub-position": libvlc/patches/vlc/0012),
 // which hold their own copy: it applies at once. How many outputs took it.
 int set_vout_int(libvlc_media_player_t *mp, const char *name, int64_t value);

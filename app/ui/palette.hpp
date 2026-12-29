@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The colour themes (Settings → Appearance → Theme): built-in, all dark. A theme gives the screens'
-// backgrounds and surfaces, the accent and the player's panel; the text colours are the same in all of
-// them. The id picked is kept in AppSettings::theme and, for the next start, copied into a file read
-// before the UI exists (the kit takes its Theme once, before the app's settings can be read).
+// backgrounds and surfaces, the accent and the player's panel; the text has its own colour (Text colour),
+// the same in every theme. The ids picked are kept in AppSettings and, for the next start, copied into
+// files read before the UI exists (the kit takes its Theme once, before the app's settings can be read).
 // No UI dependencies, for the tests.
 #pragma once
 
@@ -27,9 +27,33 @@ struct Palette {
     uint32_t panel;           // the player's control bar and panel (their alpha is the player's)
 };
 
-// The text, the same in every theme.
-// Bright on purpose (read from across a room): pure white, and secondary text only a step down.
+// The text's colours (Settings → Appearance → Text colour), the same in every theme. Bright on purpose
+// (read from across a room): white by default, and secondary text only a step down.
+struct TextColour {
+    const char *id;    // stored ("cream")
+    const char *name;  // English, N_() marked: shown as tr(name)
+    uint32_t rgb;      // titles and rows
+    uint32_t soft;     // idle navigation items
+    uint32_t muted;    // secondary lines
+};
+const std::vector<TextColour> &text_colours();  // the first, white, is the default
+const TextColour &find_text_colour(const std::string &id);
+int text_colour_index(const std::string &id);  // 0 for an unknown id
+// The default's (white) and the disabled text's, which is the same for every colour.
 inline constexpr uint32_t kText = 0xFFFFFF, kTextSoft = 0xECECF2, kMuted = 0xD4D4DE, kTextDisabled = 0x6A6A78;
+// Its copy for the next start: `dir`/text-colour, the id on one line.
+std::string read_text_colour_cache(const std::string &dir);
+bool write_text_colour_cache(const std::string &dir, const std::string &id);
+
+// The background (Settings → Appearance → Solid background): the theme's solid colour, or with its
+// accents glowing behind the screens (ui/backdrop.hpp). With the accents the app's own cards, rows and
+// rail are glass: white at these opacities over the glow. The player's panels, dialogs and toasts stay
+// solid: they can be over a video.
+inline constexpr float kGlassSurface = 0.06f, kGlassRaised = 0.09f, kGlassRaisedFocused = 0.13f;
+inline constexpr float kGlassBorder = 0.10f;  // the hairline round glass cards
+// Its copy for the next start: `dir`/background, "solid" or "accents". Solid when there is none.
+bool read_solid_background_cache(const std::string &dir);
+bool write_solid_background_cache(const std::string &dir, bool solid);
 // The accent the SVG icons are drawn in (their two shades).
 inline constexpr uint32_t kIconAccent = 0xFF8A00, kIconAccentDim = 0xE86A00;
 
@@ -51,6 +75,11 @@ uint32_t accent_dim(uint32_t accent);
 // An SVG with the icons' accent shades (kIconAccent, kIconAccentDim, either case) in `accent` and
 // `dim` instead.
 std::string recolor_svg(std::string svg, uint32_t accent, uint32_t dim);
+// The same for the icons' white (#FFFFFF and #F5F5F7, either case), in the text's colour `text`.
+std::string recolor_svg_text(std::string svg, uint32_t text);
+// Whether the icon file `name` ("nav-home.svg") is drawn in the text's colour: not its "-dark" (on the
+// focus) and "-accent" forms, nor the app's mark.
+bool icon_in_text_colour(const std::string &name);
 
 // The theme's copy for the next start: `dir`/theme, its id on one line. Empty when there is none.
 std::string read_theme_cache(const std::string &dir);

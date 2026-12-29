@@ -223,6 +223,15 @@ class Playback {
         (void)look;
         return false;
     }
+    // The subtitles' font (Settings → Subtitle font, font_catalog.hpp subtitle_font_for): `file` the text
+    // face, `ass_name` its full name, both empty for Pylon Default. True when subtitle_ass_header()
+    // changed with it (the app attaches the face to its libass track, made again); the software path
+    // gives the file to VLC's text renderer (a new line shows it).
+    virtual bool set_subtitle_font(const std::string &file, const std::string &ass_name) {
+        (void)file;
+        (void)ass_name;
+        return false;
+    }
     // The room the player's controls take at the subtitles' edge while they show, a fraction of the
     // height (0 when hidden): text subtitles in the viewer's look keep at least that far from it.
     // True when subtitle_ass_header() changes with it (styled ASS keeps its own margins).
@@ -285,9 +294,11 @@ class Playback {
 // libVLC software playback of a local path or URL; nullptr if libVLC is not in this build.
 // `options` are per-media libVLC options (":no-audio", ":avcodec-threads=4"), for experiments.
 // `effects`: all set before play; equalizer and volume then change live (the equalizer by reopening
-// while normalise or widen is on).
+// while normalise or widen is on). `subtitle_font`: the file VLC draws text subtitles in (font_catalog.hpp
+// subtitle_font_for); empty: the engine's (Inter SemiBold).
 std::unique_ptr<Playback> open_vlc_playback(libvlc_instance_t *vlc, const std::string &mrl,
-                                            const std::vector<std::string> &options = {}, const AudioEffects &effects = {});
+                                            const std::vector<std::string> &options = {}, const AudioEffects &effects = {},
+                                            const std::string &subtitle_font = {});
 // A test pattern with a two-hour fake clock.
 std::unique_ptr<Playback> open_demo_playback();
 
