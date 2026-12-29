@@ -15,11 +15,13 @@
 #include "wnk/render/color.hpp"
 #include "wnk/render/renderer.hpp"
 #include "wnk/ui/collection.hpp"
+#include "wnk/ui/anim.hpp"
 #include "wnk/ui/forms.hpp"
 #include "wnk/ui/ui.hpp"
 #include "wnk/ui/widgets.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -28,9 +30,13 @@ namespace vplayer::ui {
 
 using wnk::render::Color;
 
+// Back twice within this long leaves: the app from its home screen, playback from the player (as the
+// kit's shell has it). The first Back says so in a toast shown this long.
+inline constexpr uint32_t kDoubleBackMs = 1500;
+
 // ---- design tokens ---------------------------------------------------------------------------------
-// The colour theme's (ui/palette.hpp), set once by set_palette before the UI is built: views take
-// them when they are made. The defaults are the default theme's.
+// The colour theme's (ui/palette.hpp), set once by set_palette, set_text_colour and set_backdrop before
+// the UI is built: views take them when they are made. The defaults are the default theme's.
 namespace col {
 inline Color background = Color::hex(0x0B0B0FFF);
 inline Color surface = Color::hex(0x17171FFF);      // cards, the navigation rail, icon buttons
@@ -54,6 +60,8 @@ inline Color focus = Color::hex(0xFFFFFFFF);        // the focus's fill, at its 
 inline Color focus_ring = Color::hex(0xFFFFFFFF);   // the ring round buttons: at least half opaque
 inline Color on_focus = Color::hex(0x0B0B0FFF);     // text and marks on the focus's fill
 inline Color on_focus_soft = Color::hex(0x3A3A46FF);  // second lines on it
+inline Color rail = Color::hex(0x121216FF);         // the navigation rail (clear with the accents)
+inline Color glass_border = Color::hex(0xFFFFFF00);  // the hairline round glass cards (accents only)
 }  // namespace col
 
 // Sets the colours above from the theme with that id (the default for an unknown one). Before the UI
@@ -61,6 +69,18 @@ inline Color on_focus_soft = Color::hex(0x3A3A46FF);  // second lines on it
 void set_palette(const std::string &id);
 // The theme set.
 const Palette &palette();
+// The text's colour (palette.hpp text_colours; white for an unknown id): col::text and its shades.
+void set_text_colour(const std::string &id);
+const TextColour &text_colour();
+// The background: solid, or the theme's accents behind the screens (Backdrop) with glass cards, rows
+// and rail. The player's panels, dialogs and toasts stay solid either way.
+void set_backdrop(bool solid);
+bool glass_look();  // the accents are on
+// A glass card's hairline, round `frame` (nothing with a solid background).
+void draw_glass_edge(wnk::ui::Ui &ui, const wnk::Rect &frame, float radius);
+// The accents' picture (ui/backdrop.hpp render_backdrop: w×h RGBA), made on a worker. Main thread:
+// the Backdrops show it from the next frame.
+void set_backdrop_picture(std::vector<uint8_t> rgba, int w, int h);
 // The focus's colour (palette.hpp focus_colours; white for an unknown id) and transparency (0..90 %):
 // col::focus and the text on it. After set_palette (the text is picked against its surface). Before the
 // UI is made, for make_theme; later, apply_focus puts them into the running UI.
@@ -234,8 +254,10 @@ class ListRow : public wnk::ui::Row {
 
  protected:
     void on_focus_changed(wnk::ui::Ui &ui, bool focused) override;
+    void draw_over(wnk::ui::Ui &ui) override;  // the glass edge, when not focused
 
  private:
+    bool focused_ = false;
     View *icon_layer_ = nullptr, *image_slot_ = nullptr;
     std::string image_url_;
     std::string title_, subtitle_, meta_;
@@ -325,6 +347,9 @@ class HeroCard : public wnk::ui::View {
     std::string accessible_text() const override;
     bool on_action(wnk::ui::Ui &ui, const wnk::input::ActionEvent &e) override;
 
+ protected:
+    void draw_over(wnk::ui::Ui &ui) override;  // the glass edge
+
  private:
     wnk::ui::Label *kicker_, *title_, *detail_;
     wnk::ui::ClickHandler on_click_;
@@ -360,10 +385,12 @@ class SourceCard : public wnk::ui::Row {
 
  protected:
     void on_focus_changed(wnk::ui::Ui &ui, bool focused) override;
+    void draw_over(wnk::ui::Ui &ui) override;  // the glass edge, when not focused
 
  private:
     wnk::ui::Label *title_ = nullptr, *detail_ = nullptr;
     wnk::ui::ClickHandler on_click_;
+    bool focused_ = false;
 };
 
 // A page's header: the title row (the crumbs: the way to here, then where you are as a large title) and
@@ -414,6 +441,32 @@ class ScreenClock : public wnk::ui::View {
     std::string text_;
     int minute_ = -1;  // the minute of the year text_ was made for; -1: make it again
 };
+
+// A view with the glass hairline round it (Settings' panel), when the accents are on.
+class GlassPanel : public wnk::ui::View {
+ protected:
+    void draw_over(wnk::ui::Ui &ui) override;
+};
+
+// The theme's accents behind a screen (Solid background off), under everything else on it: the picture
+// set_backdrop_picture got, stretched over the whole screen (whatever the screen's padding) and fading
+// in when it first comes. Until then, and with a solid background, it draws nothing.
+class Backdrop : public wnk::ui::View {
+ public:
+    Backdrop();
+    void update(wnk::ui::Ui &ui, float dt) override;
+
+ protected:
+    void draw(wnk::ui::Ui &ui) override;
+
+ private:
+    wnk::ui::Smoothed shown_;  // percent
+};
+
+// How high the interface font's digits stand above the baseline, as a share of the text size
+// (font_catalog.hpp clock_digit_height): ScreenClock places them by it. Inter's 0.727 until set;
+// before the UI is made.
+void set_digit_height(float share);
 
 // A static black screen (no logo) over the whole screen, for a player another app started: before it
 // opens (instead of Pylon's home) and after it closes, until the app quits. Focused, it takes every key

@@ -1,8 +1,8 @@
 diff --git a/modules/text_renderer/freetype/platform_fonts.c b/modules/text_renderer/freetype/platform_fonts.c
-index 92bda68..1932d8b 100644
+index 92bda68..49816e4 100644
 --- a/modules/text_renderer/freetype/platform_fonts.c
 +++ b/modules/text_renderer/freetype/platform_fonts.c
-@@ -588,12 +588,41 @@ char* Dummy_Select( filter_t *p_filter, const char* psz_font,
+@@ -588,12 +588,42 @@ char* Dummy_Select( filter_t *p_filter, const char* psz_font,
                      bool b_bold, bool b_italic,
                      int *i_idx, uni_char_t codepoint )
  {
@@ -13,7 +13,8 @@ index 92bda68..1932d8b 100644
      VLC_UNUSED(i_idx);
  
 +    /* A code point the earlier faces lack: the Fallback-*.ttf beside --freetype-font that has it,
-+     * else none. */
++     * else none. The engine's option (a variable of the libvlc object): a player's own font may be
++     * elsewhere (one of the TV's). */
 +    if( codepoint )
 +    {
 +        static const char *const ppsz_scripts[] =
@@ -21,7 +22,7 @@ index 92bda68..1932d8b 100644
 +              "Gujarati", "Oriya", "Tamil", "Telugu", "Kannada", "Malayalam",
 +              "Armenian", "Sinhala", "Georgian", "Lao", "Khmer", "Myanmar",
 +              "Ethiopic", "Thaana", "Tibetan", "CJK", "Korean" };
-+        char *psz_default = var_InheritString( p_filter, "freetype-font" );
++        char *psz_default = var_InheritString( VLC_OBJECT( p_filter->obj.libvlc ), "freetype-font" );
 +        const char *psz_sep = psz_default ? strrchr( psz_default, '/' ) : NULL;
 +        char *psz_found = NULL;
 +

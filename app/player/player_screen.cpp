@@ -2,6 +2,8 @@
 #include "player/player_screen.hpp"
 
 #include <fstream>
+#include <iterator>
+#include <map>
 #include <sstream>
 
 #include "ui/dialogs.hpp"
@@ -1217,6 +1219,15 @@ class PlayerPanel : public View {
                                         [this](Ui &ui, int i) { look(ui, [i](SubtitleLook &s) { s.size = i; }); });
         // Where VLC draws them (its own decoders), a change shows from the next line.
         size.set_description(tr("Text subtitles; styled (ASS) and picture ones keep their own look"));
+        {
+            int font_at = 0;
+            auto fonts = screen_.subtitle_font_options(&font_at);
+            std::vector<std::string> names;
+            for (const auto &f : fonts) names.push_back(f.name);
+            rows_->add<ui::CachedChoice>(tr("Font"), names, font_at, [this, fonts](Ui &ui, int i) {
+                     screen_.change_subtitle_font(ui, fonts[static_cast<size_t>(i)].value);
+                 }).set_description(tr("Text subtitles; styled (ASS) and picture ones keep their own look"));
+        }
         rows_->add<SubtitleColourChoice>(tr("Colour"), l.colour,
                                  [this](Ui &ui, uint32_t c) { look(ui, [c](SubtitleLook &s) { s.colour = c; }); });
         rows_->add<Slider>(tr("Transparency"), 0, 90, 10, static_cast<float>(l.transparency), [this](Ui &ui, float v) {
@@ -1250,6 +1261,12 @@ class PlayerPanel : public View {
         section(tr("MENU"));
         rows_->add<ui::CachedChoice>(tr("Tabs"), std::vector<std::string>{tr("Text"), tr("Icons"), tr("Icons and text")},
                                      screen_.panel_tabs(), [this](Ui &ui, int i) { screen_.set_panel_tabs(ui, i); });
+
+        // How the player closes (not in the reset either).
+        section(tr("BACK BUTTON"));
+        rows_->add<Toggle>(tr("Press twice to close"), screen_.double_back(), [this](Ui &, bool on) {
+                 screen_.set_double_back(on);
+             }).set_description(tr("The first press asks, so a stray one does not stop the video"));
 
         // The looks back to the defaults, after a question (the dialog goes before its handler runs,
         // so the rebuilt rows keep the focus on this one).
@@ -1384,7 +1401,7 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
     art_->set_align(Align::Center, Align::Center);
     art_->set_visible(false);
 
-    subs_ = &add<wnk::media::SubtitleView>();
+    subs_ = &add<FontedSubtitleView>();
     subs_->name = "player.subtitles";
     subs_->set_visible(false);
     subs_->set_provider([this] {
@@ -1393,7 +1410,7 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
     subs_->set_clock([this] {
         return playback_ ? (playback_->time_ms() - settings_.subtitle_delay_ms) * 1000 : int64_t{0};
     });
-    subs2_ = &add<wnk::media::SubtitleView>();
+    subs2_ = &add<FontedSubtitleView>();
     subs2_->name = "player.subtitles2";
     subs2_->set_visible(false);
     subs2_->set_provider([this] {
@@ -1542,6 +1559,7 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
         bar_percent_ = s_.settings->bar_scale;
         play_colour_ = s_.settings->play_colour;
         panel_tabs_ = s_.settings->panel_tabs;
+        double_back_ = s_.settings->double_back;
         look_ = s_.settings->subtitles;
         clock_ = s_.settings->clock;
     }
@@ -1650,6 +1668,14 @@ void PlayerScreen::set_panel_tabs(Ui &ui, int mode) {
     WNK_LOGI(kCat, "panel tabs: %d", mode);
 }
 
+void PlayerScreen::set_double_back(bool on) {
+    if (on == double_back_) return;
+    double_back_ = on;
+    back_at_ = -1;
+    bar_dirty_ = true;  // stored when the panel closes, with the bar's look
+    WNK_LOGI(kCat, "player: double Back %s", on ? "on" : "off");
+}
+
 void PlayerScreen::reset_player_look(Ui &ui) {
     const AppSettings defaults;
     bar_opacity_ = defaults.bar_opacity;
@@ -1672,8 +1698,8 @@ void PlayerScreen::store_player_look() {
     if ((!bar_dirty_ && !look_dirty_ && !clock_dirty_) || !s_.update_settings) return;
     bar_dirty_ = look_dirty_ = clock_dirty_ = false;
     s_.update_settings([opacity = bar_opacity_, margin = bar_margin_, hide = bar_hide_s_, skip = skip_buttons_,
-                        size = bar_percent_, play = play_colour_, tabs = panel_tabs_, look = look_,
-                        clock = clock_](AppSettings &a) {
+                        size = bar_percent_, play = play_colour_, tabs = panel_tabs_, back = double_back_,
+                        look = look_, clock = clock_](AppSettings &a) {
         a.bar_opacity = opacity;
         a.bar_margin = margin;
         a.bar_hide_s = hide;
@@ -1681,6 +1707,7 @@ void PlayerScreen::store_player_look() {
         a.bar_scale = size;
         a.play_colour = play;
         a.panel_tabs = tabs;
+        a.double_back = back;
         a.subtitles = look;
         a.clock = clock;
     });
@@ -1777,6 +1804,48 @@ void PlayerScreen::on_hide(Ui &ui) {
     set_toast_span(ui, false);  // the panel may have been open
 }
 
+// The subtitles' font (the panel's Player tab), as each file opens and when it is changed: the kit draws
+// plain text in its bold (swapped unless it is the interface's own); the TV decoder's path draws text with
+// libass in a style naming the text face, attached to the track (update_subtitles); the software path
+// gives VLC the file, which its text renderer takes for the next line (libvlc/patches/vlc/0021).
+void PlayerScreen::apply_subtitle_font(Ui &ui) {
+    const std::string app_dir = s_.ctx->launch().app_dir;
+    const auto font = subtitle_font_for(s_.settings != nullptr ? s_.settings->subtitle_font : std::string(), s_.ui_font_in_use, app_dir);
+    if (!font.missing.empty()) WNK_LOGW(kCat, "subtitles: font %s is not there: %s instead", font.missing.c_str(), font.name.c_str());
+    const FontChoice &ui_font = s_.ui_font_in_use;
+    const std::string ui_bold = font_file(app_dir, ui_font.empty() ? kDefaultFontBold : ui_font.bold);
+    const std::string bold = font.bold == ui_bold ? std::string() : font.bold;
+    subs_->set_font_file(ui, bold);
+    subs2_->set_font_file(ui, bold);
+    subs_font_ = font.ass_name.empty() ? std::string() : font.text;
+    if (playback_ && playback_->set_subtitle_font(font.text, font.ass_name)) subs_track_ = -2;
+    WNK_LOGI(kCat, "subtitles: font %s (%s | %s)", font.name.c_str(), font.text.c_str(), font.bold.c_str());
+}
+
+std::vector<PlayerScreen::FontOption> PlayerScreen::subtitle_font_options(int *current) const {
+    const std::string app_dir = s_.ctx->launch().app_dir;
+    const std::string stored = s_.settings != nullptr ? s_.settings->subtitle_font : std::string();
+    std::vector<FontOption> out{{tr("As the interface"), kSubtitleFontAsInterface}};
+    for (const auto &f : s_.font_families ? s_.font_families() : std::vector<FontFamily>{}) {
+        const bool twin = std::any_of(out.begin(), out.end(), [&f](const FontOption &o) { return o.name == f.name; });
+        out.push_back({twin ? f.name + " · " + tr("On the TV") : f.name, font_choice_text(font_choice_for(f, app_dir))});
+    }
+    if (out.size() == 1) out.push_back({kPylonDefaultName, std::string()});
+    auto it = std::find_if(out.begin(), out.end(), [&stored](const FontOption &o) { return o.value == stored; });
+    if (it == out.end()) {  // a TV font not found yet (or gone): offered as it is
+        out.push_back({font_choice_name(app_dir, parse_font_choice(stored)), stored});
+        it = out.end() - 1;
+    }
+    *current = static_cast<int>(it - out.begin());
+    return out;
+}
+
+void PlayerScreen::change_subtitle_font(Ui &ui, const std::string &value) {
+    if (s_.settings != nullptr && s_.settings->subtitle_font == value) return;
+    if (s_.update_settings) s_.update_settings([value](AppSettings &a) { a.subtitle_font = value; });
+    apply_subtitle_font(ui);
+}
+
 void PlayerScreen::start(Ui &ui) {
     if (queue_.empty()) return;
     leave_notice_.clear();  // an earlier file's error is not this one's
@@ -1793,6 +1862,7 @@ void PlayerScreen::start(Ui &ui) {
     video_->set_sink(plane ? nullptr : playback_->frames());
     subs_->set_visible(plane);
     subs_->clear_ass_track();
+    apply_subtitle_font(ui);
     if (second_for_ != e.path) clear_second_subtitle();  // another video (a reopen keeps it)
     // Teletext: shown again after a reopen of this file; another file starts without.
     teletext_pending_ = reopen_ && teletext_ > 0 ? teletext_ : reopen_ ? teletext_pending_ : 0;
@@ -2605,9 +2675,19 @@ void PlayerScreen::update_subtitles(float dt) {
     const std::string header = playback_->subtitle_ass_header();
     if (header.empty()) return;
     subs_ass_done_ = true;
-    const std::string font = s_.ctx->launch().app_dir + "/fonts/Inter-SemiBold.ttf";
+    const std::string font = s_.ctx->launch().app_dir + "/" + kDefaultFontRegular;
     auto fonts = playback_->subtitle_fonts();
     const size_t attached = fonts.size();
+    // The subtitles' own font, which the style made for text subtitles names (apply_subtitle_font).
+    if (!subs_font_.empty()) {
+        static std::map<std::string, std::shared_ptr<const std::vector<uint8_t>>> read;  // kept: a few hundred kB each
+        auto &data = read[subs_font_];
+        if (!data) {
+            std::ifstream in(subs_font_, std::ios::binary);
+            data = std::make_shared<const std::vector<uint8_t>>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        if (!data->empty()) fonts.push_back({subs_font_.substr(subs_font_.find_last_of('/') + 1), data});
+    }
     for (auto &f : fallback_fonts(s_.ctx->launch().app_dir + "/fonts")) fonts.push_back(std::move(f));
     const bool styled = subs_->set_ass_track(header, fonts, font, size.first > 0 ? size.first : 1920,
                                              size.second > 0 ? size.second : 1080);
@@ -2708,10 +2788,12 @@ void PlayerScreen::apply_picture() {
 // one leaves, or Back would only show and hide them.
 bool PlayerScreen::on_back(Ui &ui) {
     if (panel_->visible()) {
+        back_at_ = -1;
         close_panel(ui);
         return true;
     }
     if (controls_ && !in_menu_) {
+        back_at_ = -1;
         hide_controls(ui, "Back");
         return true;
     }
@@ -2719,6 +2801,17 @@ bool PlayerScreen::on_back(Ui &ui) {
         to_background(ui);
         return true;
     }
+    // Closing takes a second Back, as leaving the app does (a stray press would end the film); the first
+    // one says so. Unless turned off (the panel's Player tab). The Ui's clock: on_back gets no event time.
+    const double now = ui.now_ms();
+    if (double_back_ && (back_at_ < 0 || now - back_at_ > vplayer::ui::kDoubleBackMs)) {
+        back_at_ = now;
+        WNK_LOGI(kCat, "player: Back once, asking for a second Back");
+        ui.toast(on_leave_ ? tr("Press Back again to exit") : tr("Press Back again to stop playback"),
+                 vplayer::ui::kDoubleBackMs);
+        return true;
+    }
+    back_at_ = -1;
     close(ui);
     return true;
 }

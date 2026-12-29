@@ -91,6 +91,7 @@ class SettingsScreen::Body : public Column {
 
 SettingsScreen::SettingsScreen() : Screen("settings") {
     set_background(col::background);
+    add<Backdrop>();  // the accents, with a solid background nothing
     auto &root = add<Column>(40);
     root.set_width(Dim::fill());
     root.set_height(Dim::fill());
@@ -116,7 +117,7 @@ SettingsScreen::SettingsScreen() : Screen("settings") {
     list_->set_width(Dim::fill());
     nav_->add<View>().set_height(Dim::fill());  // the links sit at the bottom
 
-    auto &panel = content.add<View>();
+    auto &panel = content.add<GlassPanel>();
     panel.set_width(Dim::fill());
     panel.set_height(Dim::fill());
     panel.set_background(col::surface, 32);

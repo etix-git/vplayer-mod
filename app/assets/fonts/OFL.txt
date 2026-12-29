@@ -11,6 +11,8 @@ Fallback-Korean.ttf is made from Nanum Gothic Bold, Copyright (c) 2010, NAVER Co
 Naver NanumGothic.
 Fallback-CJK.ttf is made from Droid Sans Fallback, Copyright (c) 2006-2010 Google Corp., under the
 Apache License 2.0 (Apache-2.0.txt), changed by tools/make-fallback-fonts.py.
+RobotoCondensed-Regular.ttf and RobotoCondensed-Bold.ttf (offered in Settings → Font, as published,
+unchanged): Copyright 2011 Google Inc., under the Apache License 2.0 (Apache-2.0.txt).
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

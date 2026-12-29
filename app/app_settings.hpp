@@ -9,6 +9,7 @@
 //                   (the same tab)
 //   clock           the clock over the playing video (the same tab)
 //   panel_tabs      how the player panel's tabs show: text, icons, or both (the same tab)
+//   double_back     closing the player takes a second Back, the first one asks (the same tab)
 //   slideshow_s     the picture viewer's slideshow: seconds per picture ("Slideshow interval" in
 //                   Settings; one of slideshow_intervals())
 //   ui_clock        the clock in the app's own screens, in a corner ("Clock" in Settings)
@@ -24,6 +25,15 @@
 //   focus_colour, focus_transparency   the focus's colour ("yellow"; empty: white) and transparency
 //                   (0..90 %) picked in Settings (ui/palette.hpp). Applied at once, and copied into a file
 //                   for the next start's first frame (read_focus_cache)
+//   solid_background  the screens' background is the theme's solid colour; false: its accents glow behind
+//                   them, with glass cards ("Solid background" in Settings; ui/backdrop.hpp). The next start,
+//                   from its copy in a file (read_solid_background_cache)
+//   text_colour     the interface's text colour ("cream"); empty: white (ui/palette.hpp text_colours). The
+//                   next start, from its copy (read_text_colour_cache)
+//   ui_font         the interface's font: its two files, "<regular>|<bold>" (font_catalog.hpp); empty:
+//                   Pylon Default (Inter). The next start, from its copy (read_font_cache)
+//   subtitle_font   the subtitles' font (Settings → Subtitles): "<regular>|<bold>" like ui_font, "ui" for the
+//                   interface's, empty: Pylon Default (subtitle_font_for). From the next file opened
 #pragma once
 
 #include "clock_look.hpp"
@@ -66,6 +76,7 @@ struct AppSettings {
     int bar_scale = 100;        // its size, percent: 50..100 by 10 (100: as before; kBarScales in player_screen.cpp)
     int play_colour = 1;        // its play button: 0 none (as the other buttons), 1 white, 2 the theme's accent
     int panel_tabs = 0;         // the player panel's tabs: 0 text, 1 icons, 2 icons and text
+    bool double_back = true;    // the player closes on a second Back (false: on the first)
     int slideshow_s = 5;        // the picture viewer's slideshow, seconds per picture (slideshow_intervals())
     ClockLook clock;
     UiClock ui_clock;
@@ -76,6 +87,10 @@ struct AppSettings {
     int toast_place = 0;      // ToastPlace (toast_place.hpp): 0 the default, above the player's controls
     std::string focus_colour;  // the focus's colour id ("yellow"); empty: white (ui/palette.hpp)
     int focus_transparency = 0;  // percent, 0..90 by 10 (clamp_focus_transparency)
+    bool solid_background = true;  // false: the theme's accents behind the screens (ui/backdrop.hpp)
+    std::string text_colour;       // the text's colour id ("cream"); empty: white (ui/palette.hpp)
+    std::string ui_font;           // "<regular>|<bold>" files (font_catalog.hpp); empty: Pylon Default
+    std::string subtitle_font;     // the same, or kSubtitleFontAsInterface ("ui"); empty: Pylon Default
 };
 
 // The slideshow intervals offered in Settings, in seconds: 2, 5, 10, 20, 30, 60.

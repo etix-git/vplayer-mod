@@ -19,9 +19,11 @@ const std::vector<Palette> &palettes() {
         //  id          name                          background surface   raised    focused   accent    on accent panel
         {"graphite", N_("Graphite"),          0x0B0B0F, 0x17171F, 0x22222C, 0x2B2B37, 0xFF8A00, 0x121212, 0x121216},
         {"midnight", N_("Midnight"),          0x090D16, 0x121928, 0x1B2438, 0x26324B, 0x4DA3FF, 0x0A1220, 0x0E1524},
+        {"indigo", N_("Indigo"),              0x0A0A1C, 0x13142E, 0x1C1E40, 0x272A55, 0x8C9BFF, 0x0C0E2C, 0x0E0F24},
         {"emerald", N_("Emerald"),            0x07100C, 0x101C16, 0x182920, 0x22382C, 0x34D399, 0x06140D, 0x0C1712},
         {"amethyst", N_("Amethyst"),          0x0D0A14, 0x181325, 0x221B33, 0x2E2544, 0xB98CFF, 0x140A24, 0x141020},
         {"crimson", N_("Crimson"),            0x110A0B, 0x1D1214, 0x291A1D, 0x372428, 0xFF5A67, 0x1A0608, 0x180F11},
+        {"scarlet", N_("Scarlet"),            0x0C0B0B, 0x181616, 0x232020, 0x2E2A2A, 0xFF5246, 0x170404, 0x131111},
         {"ocean", N_("Ocean"),                0x061114, 0x0E1D21, 0x16292E, 0x1F373D, 0x2DD4BF, 0x041613, 0x0B181C},
         {"gold", N_("Gold"),                  0x0F0D08, 0x1B1811, 0x262218, 0x332D21, 0xF5C542, 0x1A1405, 0x17140D},
         {"sakura", N_("Sakura"),              0x110A0F, 0x1E121A, 0x2A1A25, 0x382331, 0xFF7EB6, 0x1E0814, 0x190F16},
@@ -93,8 +95,61 @@ std::string recolor_svg(std::string svg, uint32_t accent, uint32_t dim) {
     return svg;
 }
 
+std::string recolor_svg_text(std::string svg, uint32_t text) {
+    if ((text & 0xFFFFFF) == 0xFFFFFF) return svg;
+    replace_colour(svg, "#FFFFFF", hex_rgb(text));
+    replace_colour(svg, "#F5F5F7", hex_rgb(text));
+    return svg;
+}
+
+bool icon_in_text_colour(const std::string &name) {
+    auto ends = [&name](const char *suffix) {
+        const std::string s = suffix;
+        return name.size() >= s.size() && name.compare(name.size() - s.size(), s.size(), s) == 0;
+    };
+    return ends(".svg") && !ends("-dark.svg") && !ends("-accent.svg") && name != "logo-pylon.svg";
+}
+
 std::string read_theme_cache(const std::string &dir) { return read_prefs_line(dir, "theme"); }
 bool write_theme_cache(const std::string &dir, const std::string &id) { return write_prefs_line(dir, "theme", id); }
+
+const std::vector<TextColour> &text_colours() {
+    // All light: each 7:1 or more on every theme's focused row, its muted shade 4.5:1 on the raised
+    // colour, and on the accents' glow under glass too (tests/test_theme.cpp checks the floors).
+    static const std::vector<TextColour> list = {
+        //  id            name                    text      soft      muted
+        {"white", N_("White"),              0xFFFFFF, 0xECECF2, 0xD4D4DE},
+        {"warm", N_("Warm white"),          0xFFF4E0, 0xF0E6D3, 0xDAD0BD},
+        {"cool", N_("Cool white"),          0xEAF2FF, 0xDDE6F5, 0xC5D0E2},
+        {"cream", N_("Cream"),              0xFFEBC2, 0xF2DFB8, 0xDCC9A2},
+        {"yellow", N_("Light yellow"),      0xFFF3A0, 0xF3E798, 0xDCD086},
+        {"cyan", N_("Light cyan"),          0xD4F5FF, 0xC8E9F3, 0xB2D3DF},
+        {"mint", N_("Mint"),                0xD4FAE6, 0xC8EEDA, 0xB2D8C4},
+        {"lavender", N_("Lavender"),        0xE9DFFF, 0xDDD3F3, 0xC6BCDE},
+    };
+    return list;
+}
+
+int text_colour_index(const std::string &id) {
+    const auto &l = text_colours();
+    for (size_t i = 0; i < l.size(); ++i)
+        if (id == l[i].id) return static_cast<int>(i);
+    return 0;
+}
+
+const TextColour &find_text_colour(const std::string &id) {
+    return text_colours()[static_cast<size_t>(text_colour_index(id))];
+}
+
+std::string read_text_colour_cache(const std::string &dir) { return read_prefs_line(dir, "text-colour"); }
+bool write_text_colour_cache(const std::string &dir, const std::string &id) {
+    return write_prefs_line(dir, "text-colour", id);
+}
+
+bool read_solid_background_cache(const std::string &dir) { return read_prefs_line(dir, "background") != "accents"; }
+bool write_solid_background_cache(const std::string &dir, bool solid) {
+    return write_prefs_line(dir, "background", solid ? "solid" : "accents");
+}
 
 const std::vector<FocusColour> &focus_colours() {
     // Light ones first, round the colour wheel (dark text on them, 6:1 or more), then five deep ones

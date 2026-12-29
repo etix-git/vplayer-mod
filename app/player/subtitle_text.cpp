@@ -200,7 +200,7 @@ std::string ass_colour(uint32_t rgb, float opacity) {
 }
 }  // namespace
 
-std::string subtitle_ass_header(const SubtitleLook &look, float room) {
+std::string subtitle_ass_header(const SubtitleLook &look, float room, const std::string &font) {
     const int size = static_cast<int>(1080 * subtitle_scale(look.size) + 0.5f);
     // The outline's width in script pixels (one decimal); none when it would not show.
     const float outline = look.outline_opacity() > 0 ? std::round(size * outline_fraction(look.outline) * 10) / 10 : 0;
@@ -225,9 +225,10 @@ std::string subtitle_ass_header(const SubtitleLook &look, float room) {
            "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
            "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
            "MarginL, MarginR, MarginV, Encoding\n"
-           "Style: Default,Inter," + std::to_string(size) + "," + ass_colour(look.colour, look.text_opacity()) +
-           ",&H000000FF," + ass_colour(look.outline_colour, look.outline_opacity()) + "," +
-           ass_colour(look.box_colour, box ? look.box_opacity() : 0) + ",-1,0,0,0,100,100,0,0," + (box ? "4," : "1,") +
+           "Style: Default," + (font.empty() ? std::string("Inter") : font) + "," + std::to_string(size) + "," +
+           ass_colour(look.colour, look.text_opacity()) + ",&H000000FF," + ass_colour(look.outline_colour, look.outline_opacity()) +
+           "," + ass_colour(look.box_colour, box ? look.box_opacity() : 0) + (font.empty() ? ",-1" : ",0") +
+           ",0,0,0,100,100,0,0," + (box ? "4," : "1,") +
            outline_text + "," + std::to_string(pad) + "," + std::to_string(align) + "," + std::to_string(ml) + "," +
            std::to_string(mr) + "," + std::to_string(mv) +
            // Encoding -1 (libass): each line's direction from its own text, so Arabic and Hebrew

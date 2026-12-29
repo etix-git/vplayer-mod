@@ -14,7 +14,9 @@
 #include "videos_page.hpp"
 #include "network_page.hpp"
 #include "playlists_page.hpp"
+#include "prefs_copy.hpp"
 #include "default_player.hpp"
+#include "font_catalog.hpp"
 #include "image_viewer.hpp"
 #include "kit_compat/key_filter.hpp"
 #include "kit_compat/ui_private.hpp"
@@ -27,6 +29,8 @@
 #include "pages.hpp"
 #include "player/hw_playback.hpp"
 #include "player/player_screen.hpp"
+#include "ui/backdrop.hpp"
+#include "ui/font_screen.hpp"
 #include "ui/nav_rail.hpp"
 #include "ui/settings_screen.hpp"
 #include "ui/theme.hpp"
@@ -70,7 +74,6 @@ namespace vui = vplayer::ui;
 namespace input = wnk::input;
 
 constexpr const char *kCat = "vplayer";
-constexpr uint32_t kDoubleBackMs = 1500;  // as the shell's
 
 // Core dumps: off unless a launch asks for them. The TV's core_pattern is "core": the file goes into
 // the process's folder, the app's own, where four crashes left 1.5 GB (sparse, 233 MB on the disk)
@@ -147,13 +150,16 @@ std::string read_file(const std::string &path) {
     return ss.str();
 }
 
-// The icons in the theme's accent: the app's SVGs with its orange replaced, in a folder of the app's
-// own (written where they differ). The app's own folder for the default theme, or when that fails.
+// The icons in the theme's accent and the text's colour: the app's SVGs with its orange and white
+// replaced, in a folder of the app's own (written where they differ). The app's own folder for the
+// default theme in white, or when that fails.
 std::string themed_icon_dir(const std::string &app_dir, const std::string &app_id) {
     const std::string src = app_dir + "/icons";
     const vui::Palette &p = vui::palette();
-    if (p.accent == vui::kIconAccent) return src;
-    const std::string dst = app_dir_for(app_dir, app_id, std::string("icons/") + p.id);
+    const vui::TextColour &text = vui::text_colour();
+    const bool white = text.rgb == vui::kText;
+    if (p.accent == vui::kIconAccent && white) return src;
+    const std::string dst = app_dir_for(app_dir, app_id, std::string("icons/") + p.id + (white ? "" : std::string("-") + text.id));
     if (dst.empty()) return src;
     DIR *d = ::opendir(src.c_str());
     if (d == nullptr) return src;
@@ -168,7 +174,8 @@ std::string themed_icon_dir(const std::string &app_dir, const std::string &app_i
             break;
         }
         // The app's mark keeps its own orange (the brand, as on the launcher).
-        const std::string out = name == "logo-pylon.svg" ? svg : vui::recolor_svg(svg, p.accent, vui::accent_dim(p.accent));
+        std::string out = name == "logo-pylon.svg" ? svg : vui::recolor_svg(svg, p.accent, vui::accent_dim(p.accent));
+        if (vui::icon_in_text_colour(name)) out = vui::recolor_svg_text(std::move(out), text.rgb);
         const std::string path = dst + "/" + name;
         if (read_file(path) == out) continue;
         std::ofstream f(path, std::ios::binary | std::ios::trunc);
@@ -180,11 +187,44 @@ std::string themed_icon_dir(const std::string &app_dir, const std::string &app_i
     }
     ::closedir(d);
     if (!ok) {
-        WNK_LOGW(kCat, "theme %s: icons not written to %s, the default ones show", p.id, dst.c_str());
+        WNK_LOGW(kCat, "theme %s, text %s: icons not written to %s, the default ones show", p.id, text.id, dst.c_str());
         return src;
     }
-    if (written > 0) WNK_LOGI(kCat, "theme %s: %d icons written to %s", p.id, written, dst.c_str());
+    if (written > 0) WNK_LOGI(kCat, "theme %s, text %s: %d icons written to %s", p.id, text.id, written, dst.c_str());
     return dst;
+}
+
+// The interface's font this start, as main() read and checked its copy: for the log, Settings and a
+// note when the one picked had to be left out.
+struct StartFont {
+    vplayer::FontChoice used;     // empty: Pylon Default (Inter)
+    vplayer::FontChoice dropped;  // the one picked, left out: the last start with it died, or it cannot be used
+    std::string dropped_name, why;
+    bool trial = false;           // its trial copy was written: emptied once the first frames are drawn
+};
+
+// The font for this start (font_catalog.hpp): the copy's, unless the last start with it did not get
+// through its first frames (its trial is still there) or the kit could not start with it (a font it
+// cannot load stops its start). A left-out font's copy is emptied.
+StartFont start_font(const std::string &app_dir, const std::string &prefs) {
+    StartFont s;
+    const vplayer::FontChoice c = vplayer::read_font_cache(prefs);
+    const bool trial_left = !vplayer::read_font_trial(prefs).empty();
+    if (vplayer::is_default_font(c)) {
+        if (trial_left) vplayer::write_font_trial(prefs, {});
+        return s;
+    }
+    if (trial_left || !vplayer::font_choice_usable(app_dir, c, &s.why)) {
+        if (trial_left) s.why = "the last start with it did not get through";
+        s.dropped = c;
+        s.dropped_name = vplayer::font_choice_name(app_dir, c);
+        vplayer::write_font_cache(prefs, {});
+        vplayer::write_font_trial(prefs, {});
+        return s;
+    }
+    s.used = c;
+    s.trial = vplayer::write_font_trial(prefs, c);
+    return s;
 }
 
 struct EngineResult {
@@ -239,6 +279,7 @@ class MainScreen : public Screen {
  public:
     MainScreen(vplayer::Services &services, std::function<void(Ui &)> on_settings, std::function<void(Ui &)> on_search)
         : Screen("main"), s_(services), open_search_(std::move(on_search)), open_settings_(std::move(on_settings)) {
+        add<vui::Backdrop>();  // the theme's accents under it all (Solid background off)
         auto &row = add<Row>(0);
         col_ = &row;
         row.set_width(Dim::fill());
@@ -395,14 +436,14 @@ class MainScreen : public Screen {
         if (e.action == input::Action::Back) {
             if (e.phase != input::Phase::Press) return true;
             const uint32_t now = e.source.time_ms;
-            if (last_back_ != 0 && now - last_back_ <= kDoubleBackMs) {
+            if (last_back_ != 0 && now - last_back_ <= vui::kDoubleBackMs) {
                 WNK_LOGI(kCat, "Back twice at root: quitting");
                 s_.ctx->quit("double Back");
                 return true;
             }
             last_back_ = now;
             WNK_LOGI(kCat, "Back at root: asking for a second Back");
-            ui.toast(tr("Press Back again to exit"), kDoubleBackMs);
+            ui.toast(tr("Press Back again to exit"), vui::kDoubleBackMs);
             return true;
         }
         return Screen::on_action(ui, e);
@@ -423,13 +464,14 @@ class MainScreen : public Screen {
     std::function<void(Ui &)> open_search_;
     std::function<void(Ui &)> open_settings_;
     Tab current_ = Tab::Video;
-    uint32_t last_back_ = 0;  // the first Back at the root (the second within kDoubleBackMs quits)
+    uint32_t last_back_ = 0;  // the first Back at the root (the second within vui::kDoubleBackMs quits)
 };
 
 class App : public wnk::app::Delegate {
  public:
-    // `toast_place`: where toasts show in this run, as main() put them in the theme (toast_place.hpp).
-    explicit App(int toast_place) { services_.toast_place = toast_place; }
+    // `toast_place`: where toasts show in this run, as main() put them in the theme (toast_place.hpp);
+    // `font`: the interface's font main() gave the kit.
+    App(int toast_place, StartFont font) : start_font_(std::move(font)) { services_.toast_place = toast_place; }
 
     bool on_action(wnk::app::Context &ctx, const input::ActionEvent &e) override {
         // The remote's play keys pause and resume the music in the background, from any screen.
@@ -477,6 +519,32 @@ class App : public wnk::app::Delegate {
         }
         // The copies' folder (prefs_copy.hpp), found once: app_dir_for makes and probes it.
         prefs_dir_ = theme_cache_dir(ctx.launch().app_dir, ctx.launch().app_id);
+        // The text's colour and the background: from their copies, as the theme; the stored ones win from
+        // the next start.
+        WNK_LOGI(kCat, "text colour %s, %s background", vui::text_colour().id, vui::glass_look() ? "accents" : "solid");
+        if (stored && vui::find_text_colour(stored->text_colour).id != std::string(vui::text_colour().id)) {
+            const bool ok = vui::write_text_colour_cache(prefs_dir_, vui::find_text_colour(stored->text_colour).id);
+            WNK_LOGI(kCat, "text colour stored: %s for the next start", ok ? "copied" : "not copied");
+        }
+        if (stored && stored->solid_background == vui::glass_look()) {
+            const bool ok = vui::write_solid_background_cache(prefs_dir_, stored->solid_background);
+            WNK_LOGI(kCat, "background stored: %s for the next start", ok ? "copied" : "not copied");
+        }
+        // The accents' picture, on a worker; the screens' Backdrops show it once it is in.
+        if (vui::glass_look()) {
+            const vui::Palette *palette = &vui::palette();
+            wnk::async::run_then_post<std::vector<uint8_t>>(
+                ctx.pool(), ctx.dispatcher(), lifetime_.weak(), cancel_.token(),
+                [palette](const wnk::async::CancellationToken &) {
+                    const auto t0 = std::chrono::steady_clock::now();
+                    auto rgba = vui::render_backdrop(*palette);
+                    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0);
+                    WNK_LOGI(kCat, "backdrop %dx%d made in %lld ms", vui::kBackdropW, vui::kBackdropH,
+                             static_cast<long long>(ms.count()));
+                    return rgba;
+                },
+                [](std::vector<uint8_t> rgba) { vui::set_backdrop_picture(std::move(rgba), vui::kBackdropW, vui::kBackdropH); });
+        }
         // The focus: from its copy too (the first frame); the stored one, when it differs, at once.
         WNK_LOGI(kCat, "focus colour %s, %d %% transparent", vui::focus_colour().id, vui::focus_transparency());
         if (stored) {
@@ -510,6 +578,13 @@ class App : public wnk::app::Delegate {
         services_.history = &history_;
         if (const std::string d = app_dir_for(ctx, "tags"); !d.empty()) services_.tags_file = d + "/tags.json";
         services_.settings = &settings_;
+        services_.ui_font_in_use = start_font_.used;
+        // The player panel's subtitle fonts: all once found, Pylon's own until then (read here, a few files).
+        services_.font_families = [this]() {
+            if (font_families_) return *font_families_;
+            scan_fonts();
+            return vplayer::scan_font_families(services_.ctx->launch().app_dir, vplayer::catalog().locale().language, "");
+        };
         services_.update_settings = [this](const std::function<void(vplayer::AppSettings &)> &change) {
             change(settings_);
             // Before the stored settings are read, saving would overwrite them with the defaults:
@@ -520,6 +595,24 @@ class App : public wnk::app::Delegate {
             }
             vplayer::save_settings(store_, settings_, services_.ctx->pool());
         };
+        // The interface's font (main() gave it to the kit, font_catalog.hpp). One left out stays out:
+        // dropped from the stored settings too, or their copy would bring it back at the next start.
+        // Otherwise the stored one wins from the next start, as the theme.
+        {
+            const std::string app_dir = ctx.launch().app_dir;
+            const std::string files = start_font_.used.empty() ? std::string() : " (" + vplayer::font_choice_text(start_font_.used) + ")";
+            WNK_LOGI(kCat, "font %s%s", vplayer::font_choice_name(app_dir, start_font_.used).c_str(), files.c_str());
+            if (!start_font_.dropped.empty())
+                WNK_LOGW(kCat, "font %s left out: %s", start_font_.dropped_name.c_str(), start_font_.why.c_str());
+            const vplayer::FontChoice want = stored ? vplayer::parse_font_choice(stored->ui_font) : vplayer::FontChoice{};
+            if (stored && !start_font_.dropped.empty() && want == start_font_.dropped) {
+                services_.update_settings([](vplayer::AppSettings &a) { a.ui_font.clear(); });
+            } else if (stored && !(want == vplayer::read_font_cache(prefs_dir_))) {
+                const bool ok = vplayer::write_font_cache(prefs_dir_, want);
+                WNK_LOGI(kCat, "font stored: %s for the next start", ok ? "copied" : "not copied");
+            }
+            font_trial_since_ = std::chrono::steady_clock::now();
+        }
         services_.store_bar_top = [this](float top) {
             if (std::lround(top) == std::lround(vplayer::read_bar_top_cache(prefs_dir_))) return;
             const bool ok = vplayer::write_bar_top_cache(prefs_dir_, top);
@@ -598,9 +691,12 @@ class App : public wnk::app::Delegate {
             [this](Ui &u) { nav_->push(u, std::make_unique<vplayer::SearchScreen>(services_)); });
         main_ = main.get();
         main_->rail().on_open_now_playing = open_background;
+        main_->rail().on_logo_click = [this](Ui &u) { show_version(u); };
         nav_->push(ui, std::move(main));
         main_->focus_page(ui);  // start in the page (Resume, or the first source), not in the rail
         apply_launch_params(ctx, ctx.launch().params_json);
+        if (!start_font_.dropped.empty())
+            ui.toast(tr("The font {name} could not be used: back to Pylon Default.", {{"name", start_font_.dropped_name}}));
 
         const std::string app_dir = ctx.launch().app_dir;
         auto *store = store_;
@@ -769,11 +865,17 @@ class App : public wnk::app::Delegate {
     }
 
     // The pointer (Magic Remote, mouse) and game controllers count as input for pace_frame, like keys.
-    // The kit handles them as before.
-    bool on_pointer(wnk::app::Context &, const wnk::input::PointerEvent &e) override {
+    // The kit handles them as before. The left button also goes to the rail's mark, which the kit does not
+    // click (not focusable), while the main screen is on top with no dialog over it.
+    bool on_pointer(wnk::app::Context &ctx, const wnk::input::PointerEvent &e) override {
         using T = wnk::input::PointerEvent::Type;
         if (e.type == T::Move || e.type == T::Press || e.type == T::Release || e.type == T::Wheel)
             last_input_ = std::chrono::steady_clock::now();
+        if ((e.type == T::Press || e.type == T::Release) && e.button == 1 && main_ != nullptr && nav_ != nullptr &&
+            nav_->top() == main_ && ctx.ui().top_dialog() == nullptr) {
+            main_->rail().logo_pointer(ctx.ui(), e.type == T::Press,
+                                       ctx.ui().renderer().mapping().to_logical({e.x, e.y}));
+        }
         return false;
     }
     bool on_gamepad(wnk::app::Context &ctx, const wnk::input::GamepadEvent &e) override {
@@ -811,6 +913,18 @@ class App : public wnk::app::Delegate {
 
     void on_frame(wnk::app::Context &ctx, float dt) override {
         pace_frame(ctx);
+        if (quit_at_ && std::chrono::steady_clock::now() >= *quit_at_) {  // reset_everything
+            quit_at_.reset();
+            WNK_LOGI(kCat, "reset: quitting");
+            ctx.quit("reset");
+            return;
+        }
+        // The font's trial: this start got through its first frames with it (font_catalog.hpp).
+        if (start_font_.trial && std::chrono::steady_clock::now() - font_trial_since_ >= std::chrono::seconds(10)) {
+            start_font_.trial = false;
+            const bool ok = vplayer::write_font_trial(prefs_dir_, {});
+            WNK_LOGI(kCat, "font trial over: %s", ok ? "the font stays" : "trial copy not emptied");
+        }
         key_filter_.new_frame();
         // The press came before this iteration's frame hook; by the next one its frame was swapped.
         if (press_frames_ >= 0 && ++press_frames_ == 2) {
@@ -834,6 +948,60 @@ class App : public wnk::app::Delegate {
     }
 
     // Settings → Focus colour / Focus transparency: stored, shown at once, copied for the next start.
+    // Settings → Font: the families, found on a worker the first time (the TV's take a few seconds).
+    // Picking one stores it for the next start and names it on the Settings row.
+    void show_fonts(Ui &ui, wnk::ui::ValueRow &row) {
+        const std::string app_dir = services_.ctx->launch().app_dir;
+        const vplayer::FontChoice chosen = vplayer::parse_font_choice(settings_.ui_font);
+        const std::string current = vplayer::font_file(app_dir, chosen.empty() ? vplayer::kDefaultFontRegular : chosen.regular);
+        auto screen = std::make_unique<vui::FontScreen>(current, app_dir + "/fonts", [this, &row, app_dir](Ui &u, const vplayer::FontFamily &f) {
+            const vplayer::FontChoice c = vplayer::font_choice_for(f, app_dir);
+            if (vplayer::font_choice_text(c) == settings_.ui_font) return;
+            settings_.ui_font = vplayer::font_choice_text(c);
+            vplayer::save_settings(store_, settings_, services_.ctx->pool());
+            const bool copied = vplayer::write_font_cache(prefs_dir_, c);
+            WNK_LOGI(kCat, "font %s: %s | %s (%s)", f.name.c_str(), f.regular.c_str(), f.bold.c_str(),
+                     copied ? "copied for the next start" : "copy not written");
+            row.set_value(f.name);
+            if (u.toast_visible()) return;
+            u.toast(c == start_font_.used ? tr("Pylon shows this now.") : tr("The change shows the next time Pylon starts."));
+        });
+        auto *fonts = screen.get();
+        nav_->push(ui, std::move(screen));
+        if (font_families_) {
+            fonts->set_families(ui, *font_families_);
+            return;
+        }
+        scan_fonts();
+    }
+
+    // The font families, Pylon's and the TV's, on a worker once (the TV's take a few seconds); an open
+    // Font screen gets them as they come.
+    void scan_fonts() {
+        if (font_families_ || font_scan_running_) return;
+        font_scan_running_ = true;
+        const std::string app_dir = services_.ctx->launch().app_dir;
+        const std::string language = vplayer::catalog().locale().language;
+        auto &ctx = *services_.ctx;
+        wnk::async::run_then_post<std::vector<vplayer::FontFamily>>(
+            ctx.pool(), ctx.dispatcher(), lifetime_.weak(), cancel_.token(),
+            [app_dir, language](const wnk::async::CancellationToken &) {
+                const auto t0 = std::chrono::steady_clock::now();
+                auto families = vplayer::scan_font_families(app_dir, language);
+                const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0);
+                size_t tv = 0;
+                for (const auto &f : families) tv += f.system ? 1 : 0;
+                WNK_LOGI(kCat, "fonts: %zu families for %s (%zu the TV's) in %lld ms", families.size(), language.c_str(), tv,
+                         static_cast<long long>(ms.count()));
+                return families;
+            },
+            [this](std::vector<vplayer::FontFamily> families) {
+                font_scan_running_ = false;
+                font_families_ = std::move(families);
+                if (auto *open = dynamic_cast<vui::FontScreen *>(nav_->top())) open->set_families(services_.ctx->ui(), *font_families_);
+            });
+    }
+
     void set_focus(Ui &ui) {
         const vui::FocusChoice f{vui::find_focus_colour(settings_.focus_colour).id, settings_.focus_transparency};
         vplayer::save_settings(store_, settings_, services_.ctx->pool());
@@ -908,8 +1076,11 @@ class App : public wnk::app::Delegate {
         if (engine_) {
             WNK_LOGI(kCat, "engine: software (libVLC) for %s", e.name.c_str());
             // The subtitles' look is the player's, not this file's (VLC's text renderer does not see
-            // a media's options): the player screen sets it on the playback (set_subtitle_look).
-            return vplayer::open_vlc_playback(engine_->instance(), e.path, base, effects);
+            // a media's options): the player screen sets it on the playback (set_subtitle_look). Their
+            // font (Settings → Subtitles) goes on the player before play.
+            const std::string app_dir = services_.ctx->launch().app_dir;
+            const auto font = vplayer::subtitle_font_for(settings_.subtitle_font, start_font_.used, app_dir);
+            return vplayer::open_vlc_playback(engine_->instance(), e.path, base, effects, font.text);
         }
         if (vlc_info_ && !vlc_info_->available) return vplayer::open_demo_playback();
         return nullptr;
@@ -1280,6 +1451,43 @@ class App : public wnk::app::Delegate {
                                                 : tr("The new theme shows the next time Pylon starts."));
             }).set_description(tr("The colours of the screens and the player's panel"));
         }
+        // The background and the text's colour (ui/palette.hpp): from the next start, as the theme.
+        body.add<wnk::ui::Toggle>(tr("Solid background"), settings_.solid_background, [this](Ui &u, bool on) {
+                if (on == settings_.solid_background) return;
+                settings_.solid_background = on;
+                vplayer::save_settings(store_, settings_, services_.ctx->pool());
+                const bool copied = vui::write_solid_background_cache(prefs_dir_, on);
+                WNK_LOGI(kCat, "background %s (%s)", on ? "solid" : "accents", copied ? "copied for the next start" : "copy not written");
+                if (u.toast_visible()) return;
+                u.toast(on != vui::glass_look() ? tr("Pylon shows this now.") : tr("The change shows the next time Pylon starts."));
+            }).set_description(tr("Off: the theme's colours glow behind the screens"));
+        {
+            std::vector<std::string> names;
+            std::vector<uint32_t> rgbs;
+            for (const auto &c : vui::text_colours()) {
+                names.push_back(tr(c.name));
+                rgbs.push_back(c.rgb);
+            }
+            body.add<vui::ColourChoice>(tr("Text colour"), names, rgbs, vui::text_colour_index(settings_.text_colour),
+                                        [this](Ui &u, int i) {
+                const std::string id = vui::text_colours()[static_cast<size_t>(i)].id;
+                if (id == vui::find_text_colour(settings_.text_colour).id) return;
+                settings_.text_colour = id;
+                vplayer::save_settings(store_, settings_, services_.ctx->pool());
+                const bool copied = vui::write_text_colour_cache(prefs_dir_, id);
+                WNK_LOGI(kCat, "text colour %s (%s)", id.c_str(), copied ? "copied for the next start" : "copy not written");
+                if (u.toast_visible()) return;
+                u.toast(id == vui::text_colour().id ? tr("Pylon shows this now.") : tr("The change shows the next time Pylon starts."));
+            }).set_description(tr("The interface's text; subtitles keep their own"));
+        }
+        // The interface's font: a screen of its own (Pylon's fonts and the TV's), from the next start.
+        {
+            const std::string app_dir = services_.ctx->launch().app_dir;
+            auto &row = body.add<wnk::ui::ValueRow>(
+                tr("Font"), vplayer::font_choice_name(app_dir, vplayer::parse_font_choice(settings_.ui_font)));
+            row.set_description(tr("The interface's text: Pylon's fonts or the TV's own"));
+            row.set_on_click([this, r = &row](Ui &u) { show_fonts(u, *r); });
+        }
         // The focus's colour and transparency (the fill of what is focused, the ring round buttons): at
         // once (KIT-GAP(live-theme)), and copied for the next start's first frame.
         {
@@ -1465,8 +1673,67 @@ class App : public wnk::app::Delegate {
                                       run_tv_player_script(*services_.ctx, on);
                                   })
             .set_description(tr("Runs scripts/default-player.sh"));
+        // Pylon as it was when installed (reset_everything), after a question.
+        section(N_("Clean start"));
+        body.add<wnk::ui::ValueRow>(tr("Reset all settings"), std::string(), [this](Ui &u) { confirm_reset(u); })
+            .set_description(tr("Settings, the player, Root, history, network shares, playlists and saved passwords"));
         settings_screen.add_link(tr("About Pylon"), [this](Ui &u) { show_about(u); });
         nav_->push(ui, std::move(screen));
+    }
+
+    void confirm_reset(Ui &ui) {
+        auto d = std::make_unique<Dialog>(
+            tr("Reset all settings"),
+            tr("Pylon goes back to how it was when installed: every setting and the player's look, the Root "
+               "changes (the TV's own Media Player comes back), play history, saved network shares, "
+               "playlists and saved passwords. Then Pylon closes."));
+        d->add_button(tr("Reset"), [this](Ui &u) { reset_everything(u); });
+        d->add_button(tr("Cancel"));
+        vplayer::ui::show_dialog(ui, std::move(d));
+    }
+
+    // Settings → Reset all settings: every setting (the player's too) back to its default, the TV's
+    // Media Player back if Pylon stands in for it, and what Pylon kept gone: history, network shares,
+    // playlists, saved passwords, the copies for the next start and the caches. Then Pylon closes:
+    // default-player.sh closes it itself when it runs, else it quits a moment after saying so. Fonts a
+    // user put in fonts/ stay, as the app's own files do.
+    void reset_everything(Ui &ui) {
+        if (reset_running_) return;
+        reset_running_ = true;
+        auto &ctx = *services_.ctx;
+        WNK_LOGI(kCat, "reset: everything, as after install");
+        if (background_) background_->close(ui);  // its last position is recorded before the history goes
+        const bool tv_player = settings_.replace_tv_player || vplayer::tv_player_replaced(read_file("/proc/1/mounts"));
+        settings_ = vplayer::AppSettings{};  // USB sharing off too: drives shared already stay mounted
+        std::vector<std::string> dirs;
+        for (const char *name : {"prefs", "thumbs", "stills", "subtitles", "tags"})
+            if (const std::string d = app_dir_for(ctx, name); !d.empty()) dirs.push_back(d);
+        wnk::async::run_then_post<std::string>(
+            ctx.pool(), ctx.dispatcher(), lifetime_.weak(), cancel_.token(),
+            [store = store_, history = history_.clear_job(), dirs](const wnk::async::CancellationToken &) {
+                if (history) history();
+                int keys = 0;
+                if (store != nullptr) {
+                    for (const char *key : {"settings", "net.places", "playlists.saved", "playlists.mine"})
+                        if (store->remove(key) == wnk::storage::Status::Ok) ++keys;
+                    wnk::storage::SecretStore secrets(*store, wnk::storage::luna_keymanager3(), kSecretsKey);
+                    for (const char *name : {kSubtitlesAccount, "vlc.signins"})
+                        if (secrets.remove(name) == wnk::storage::SecretStatus::Ok) ++keys;
+                }
+                size_t files = 0;
+                for (const auto &d : dirs) files += vplayer::empty_folder(d);
+                return std::to_string(keys) + " stored entries and " + std::to_string(files) + " files removed";
+            },
+            [this, tv_player](std::string what) {
+                WNK_LOGI(kCat, "reset: %s", what.c_str());
+                if (tv_player) {
+                    WNK_LOGI(kCat, "reset: the TV's Media Player back");
+                    run_tv_player_script(*services_.ctx, false);  // closes Pylon
+                    return;
+                }
+                services_.ctx->ui().toast(tr("Pylon is reset and closes now."));
+                quit_at_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
+            });
     }
 
     void show_about(Ui &ui) {
@@ -1486,6 +1753,16 @@ class App : public wnk::app::Delegate {
         vplayer::ui::show_dialog(ui, std::move(d));
     }
 
+    // A click on the rail's mark: the version, and libVLC's once it has started. Only names and numbers,
+    // so not translated. Not again while a toast shows (clicks would queue them).
+    void show_version(Ui &ui) {
+        if (ui.toast_visible()) return;
+        std::string text = "Pylon " VPLAYER_VERSION " (etix mod)";
+        if (vlc_info_ && vlc_info_->available && !vlc_info_->version.empty())
+            text += " · libVLC " + vlc_info_->version.substr(0, vlc_info_->version.find(' '));  // no code name
+        ui.toast(text);
+    }
+
     wnk::async::Lifetime lifetime_;
     wnk::async::CancellationSource cancel_;
     std::unique_ptr<wnk::storage::KeyValueStore> pylon_store_;  // Pylon's own, under another ID
@@ -1502,6 +1779,12 @@ class App : public wnk::app::Delegate {
     vplayer::RootUsbShare root_usb_;
     vplayer::AppSettings settings_;
     bool settings_loaded_ = false;
+    StartFont start_font_;
+    std::chrono::steady_clock::time_point font_trial_since_;
+    std::optional<std::vector<vplayer::FontFamily>> font_families_;  // Settings → Font, the player's panel: found once
+    bool font_scan_running_ = false;
+    bool reset_running_ = false;                                    // reset_everything
+    std::optional<std::chrono::steady_clock::time_point> quit_at_;  // and when it quits
     std::string prefs_dir_;  // the copies for the next start (prefs_copy.hpp), from on_start
     vplayer::compat::RepeatFilter key_filter_;  // on_key, KIT-GAP(late-release)
     int dropped_released_ = 0, dropped_frame_ = 0;  // on_key: repeats dropped since the last key-up
@@ -1538,27 +1821,41 @@ int main(int argc, char **argv) {
     // Where toasts show: the same, the theme takes their height (toast_place.hpp).
     int toast_place = vplayer::kToastDefault;
     float bar_top = 0;  // where the player's bar reaches (its size): the default place keeps above it
+    // The interface's font: the kit loads it once too (font_catalog.hpp).
+    StartFont font;
+    std::string app_dir;
     {
         const auto launch = wnk::platform::read_launch_info(argc, argv, config.fallback_app_id);
         const std::string prefs = theme_cache_dir(launch.app_dir, launch.app_id);
         vplayer::ui::set_palette(vplayer::ui::read_theme_cache(prefs));
+        vplayer::ui::set_text_colour(vplayer::ui::read_text_colour_cache(prefs));
+        vplayer::ui::set_backdrop(vplayer::ui::read_solid_background_cache(prefs));
         const auto focus = vplayer::ui::read_focus_cache(prefs);
         vplayer::ui::set_focus(focus.id, focus.transparency);
         toast_place = vplayer::read_toast_place_cache(prefs);
         bar_top = vplayer::read_bar_top_cache(prefs);
+        app_dir = launch.app_dir;
+        font = start_font(app_dir, prefs);
     }
     config.theme = vplayer::ui::make_theme();
     config.theme.toast_bottom = vplayer::toast_bottom_for(
         toast_place, vplayer::toast_default_bottom(bar_top, config.theme.toast_bottom), 1080);  // the kit's canvas
     config.storage = true;
     config.http = true;     // IPTV and playlist addresses, channel logos  // saved servers and addresses, resume points (DB8 on the TV)
-    config.font_regular = "fonts/Inter-SemiBold.ttf";
-    config.font_bold = "fonts/Inter-ExtraBold.ttf";
+    config.font_regular = vplayer::kDefaultFontRegular;
+    config.font_bold = vplayer::kDefaultFontBold;
+    if (!font.used.empty()) {
+        // The kit puts the app's folder before them: the TV's fonts climb out of it (kit_font_path).
+        config.font_regular = vplayer::kit_font_path(app_dir, font.used.regular);
+        config.font_bold = vplayer::kit_font_path(app_dir, font.used.bold);
+        vplayer::ui::set_digit_height(vplayer::clock_digit_height(vplayer::font_file(app_dir, font.used.bold),
+                                                                  app_dir + "/" + vplayer::kDefaultFontBold));
+    }
     config.double_back_exit = false;  // MainScreen asks for the second Back itself, in the app's language
     // Every frame presented, not only changed ones. On the webOS Hub (.98) a still menu made the next
     // frames block in the swap for 0.2-0.6 s (and the TV handed keys over late), while the player,
     // presenting every frame as video plays, swapped in 15-50 ms. At rest about 30 a second
     // (App::pace_frame).
     config.redraw_on_change = false;
-    return wnk::app::run(argc, argv, config, [toast_place] { return std::make_unique<App>(toast_place); });
+    return wnk::app::run(argc, argv, config, [toast_place, font] { return std::make_unique<App>(toast_place, font); });
 }

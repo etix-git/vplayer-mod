@@ -32,13 +32,13 @@ add_library(vplayer_tr STATIC tr.cpp "${VPLAYER_I18N_CPP}")
 target_include_directories(vplayer_tr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(vplayer_tr PUBLIC wnk_i18n wnk_logging)
 
-add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cpp ui/nav_rail.cpp ui/settings_screen.cpp ui/palette.cpp ui/fit.cpp ui/dialogs.cpp network.cpp network_page.cpp vlc_dialogs.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp playlist.cpp playlists_page.cpp music.cpp music_page.cpp search.cpp thumbnails.cpp opensubtitles.cpp root_usb.cpp subtitle_encoding.cpp play_queue.cpp video_library.cpp videos_page.cpp
+add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cpp ui/nav_rail.cpp ui/settings_screen.cpp ui/palette.cpp ui/backdrop.cpp ui/font_screen.cpp font_catalog.cpp ui/fit.cpp ui/dialogs.cpp network.cpp network_page.cpp vlc_dialogs.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp playlist.cpp playlists_page.cpp music.cpp music_page.cpp search.cpp thumbnails.cpp opensubtitles.cpp root_usb.cpp subtitle_encoding.cpp play_queue.cpp video_library.cpp videos_page.cpp
         default_player.cpp bounded_cache.cpp images.cpp still_encode.cpp vlc_still.cpp image_loader.cpp image_viewer.cpp toast_place.cpp prefs_copy.cpp
         kit_compat/image_kinds.cpp kit_compat/exif.cpp kit_compat/jpeg_prepare.cpp kit_compat/image_fade.cpp kit_compat/ui_private.cpp
         kit_compat/key_filter.cpp kit_compat/dialog_buttons.cpp
         player/frame_sink.cpp player/vlc_playback.cpp player/vlc_vars.cpp player/demo_playback.cpp player/video_view.cpp
         player/player_screen.cpp player/vlc_source.cpp player/hw_playback.cpp player/subtitle_text.cpp player/text_subtitles.cpp
-        player/subtitle_bitmap.cpp player/dovi_detect.cpp player/clock_view.cpp player/fallback_fonts.cpp
+        player/subtitle_bitmap.cpp player/dovi_detect.cpp player/clock_view.cpp player/fallback_fonts.cpp player/fonted_subtitle_view.cpp
         player/ebml.cpp player/mkv_attachments.cpp player/teletext.cpp player/cea608.cpp player/cea708.cpp)
 # ../modules: the wnk_bridge contract (wnk_bridge/wnk_bridge.h) shared with our VLC stream output.
 target_include_directories(vplayer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../modules")
@@ -120,7 +120,8 @@ elseif (WNK_WEBOS)
     message(WARNING "vplayer: no CD/DVD programs (missing ${_dvd_missing}: make contribs); building without them")
 endif ()
 
-# Fonts (Inter and the Fallback-* ones from Noto, OFL: assets/fonts/OFL.txt) and the SVG icons live in
+# Fonts (Inter and the Fallback-* ones from Noto, OFL: assets/fonts/OFL.txt; Ubuntu, UFL:
+# assets/fonts/UFL.txt) and the SVG icons live in
 # fonts/ and icons/ next to the executable, on the host and in the ipk. scripts/ (usb-mount.sh and default-player.sh, run
 # as root through Homebrew Channel: root_usb.hpp, default_player.hpp) goes into the ipk only, as
 # does dvd/ (above).
@@ -128,14 +129,18 @@ set(VPLAYER_FONT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts")
 set(VPLAYER_SCRIPT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/scripts")
 set(VPLAYER_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons")
 set(VPLAYER_SPLASH "${CMAKE_CURRENT_SOURCE_DIR}/splash.png")
+# fonts/ is made again each time: a font taken out of assets/fonts leaves the host's list too (the ipk's
+# stage starts empty anyway).
 add_custom_command(TARGET vplayer POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "$<TARGET_FILE_DIR:vplayer>/fonts"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${VPLAYER_FONT_DIR}" "$<TARGET_FILE_DIR:vplayer>/fonts"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${VPLAYER_ICON_DIR}" "$<TARGET_FILE_DIR:vplayer>/icons"
         VERBATIM)
 
 set(VPLAYER_APPID com.sostk.vplayer)
 set(VPLAYER_TITLE "Pylon")
-set(VPLAYER_VERSION 0.2.1)
+set(VPLAYER_VERSION 0.2.2)
+target_compile_definitions(vplayer PRIVATE VPLAYER_VERSION="${VPLAYER_VERSION}")  # shown by a click on the mark
 # Named in the package's licenses/SOURCE.txt: where this build's corresponding source is published
 # (-DVPLAYER_SOURCE_URL=... for another release).
 if (NOT VPLAYER_SOURCE_URL)
@@ -194,26 +199,37 @@ if (TARGET vplayer-dvd)
 endif ()
 
 # Host: the player opens (demo engine), shows its first frame and closes with Back: the first hides the
-# controls, the second leaves ("onClose": "back": back to Pylon's screens, not out of the app as after
-# another app's launch), and two more at the home screen quit.
+# controls, the next two leave (one asks for the other; "onClose": "back": back to Pylon's screens, not
+# out of the app as after another app's launch), and two more at the home screen quit.
 wnk_add_app_test(NAME e2e.vplayer.player_opens TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"onClose\":\"back\"}"
-        KEYS "wait@1500,Escape,wait@300,Escape,wait@300,Escape,Escape" PASS "first frame shown")
+        KEYS "wait@1500,Escape,wait@300,Escape,wait@300,Escape,wait@300,Escape,Escape" PASS "first frame shown")
 # A launch with a list ("queue", as Lampa's plugin gives a series' episodes): the player opens on
 # "play" in it, the list its queue (previous/next, the next one played on).
 wnk_add_app_test(NAME e2e.vplayer.launch_queue TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/B.mkv\",\"queue\":[{\"url\":\"/nonexistent/A.mkv\",\"title\":\"A\"},{\"url\":\"/nonexistent/B.mkv\",\"title\":\"B\"}],\"group\":\"Show\",\"onClose\":\"back\"}"
-        KEYS "wait@1500,Escape,wait@300,Escape,wait@300,Escape,Escape" PASS "open 2/2: ")
+        KEYS "wait@1500,Escape,wait@300,Escape,wait@300,Escape,wait@300,Escape,Escape" PASS "open 2/2: ")
 # The TV's own player's parameters ({"payload": [...]}, Lampa's "WebOS" player, the TV's DLNA
 # renderer): the files in it as the queue, "startIndex" the one that plays.
 wnk_add_app_test(NAME e2e.vplayer.launch_payload TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"startIndex\":1,\"payload\":[{\"fullPath\":\"/nonexistent/A.mkv\",\"mediaType\":\"VIDEO\"},{\"fullPath\":\"/nonexistent/B.mkv\",\"fileName\":\"B.mkv\",\"mediaType\":\"VIDEO\",\"lastPlayPosition\":-1}],\"onClose\":\"back\"}"
-        KEYS "wait@1500,Escape,wait@300,Escape,wait@300,Escape,Escape" PASS "payload, 2 files[^~]*open 2/2: ")
-# A player started by launch parameters (another app, as Lampa's plugin does): Back (the second: the
-# first hides the controls) quits the app, after the playback is released and the history stored.
+        KEYS "wait@1500,Escape,wait@300,Escape,wait@300,Escape,wait@300,Escape,Escape" PASS "payload, 2 files[^~]*open 2/2: ")
+# A player started by launch parameters (another app, as Lampa's plugin does): Back twice (after the
+# first, which hides the controls) quits the app, after the playback is released and the history stored.
 wnk_add_app_test(NAME e2e.vplayer.launch_back_quits TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\"}"
-        KEYS "wait@1500,Escape,wait@300,Escape,wait@1500" PASS "player closed .launched by another app.: quitting")
+        KEYS "wait@1500,Escape,wait@300,Escape,wait@300,Escape,wait@1500"
+        PASS "asking for a second Back[^~]*player closed .launched by another app.: quitting")
+# With the controls hidden, one Back only asks for a second one (a toast): the player stays.
+wnk_add_app_test(NAME e2e.vplayer.back_once_asks TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\"}"
+        KEYS "wait@1500,Escape,wait@300,Escape,wait@300" PASS "asking for a second Back" FAIL "player closed")
+# Turned off in the panel's Player tab (Back button, the row after Tabs): after the panel and the
+# controls, the first Back closes the player.
+wnk_add_app_test(NAME e2e.vplayer.back_once_closes TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\"}"
+        KEYS "wait@3000,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Return,wait@300,Escape,wait@300,Escape,wait@300,Escape,wait@500"
+        PASS "player: double Back off[^~]*controls hidden by Back[^~]*player closed" FAIL "asking for a second Back")
 # The first Back with the controls showing only hides them: the player stays.
 wnk_add_app_test(NAME e2e.vplayer.back_hides_controls TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\"}"
@@ -235,11 +251,17 @@ wnk_add_app_test(NAME e2e.vplayer.panel_player_tab TARGET vplayer PREFIX APP_VPL
 wnk_add_app_test(NAME e2e.vplayer.info_keeps_focus TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"info\",\"onClose\":\"back\"}"
         KEYS "wait@3000,Down,wait@2500" PASS "focus player.info.1" FAIL "focus player.info.1[^~]*focus player.info.1")
-# The subtitles' look on that tab: Down past the bar's six rows and Size to Colour, Right picks the next
-# colour (White → Silver), applied to the playing file at once.
+# The subtitles' look on that tab: Down past the bar's six rows, Size and Font to Colour, Right picks the
+# next colour (White → Silver), applied to the playing file at once.
 wnk_add_app_test(NAME e2e.vplayer.subtitle_look TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
-        KEYS "wait@3000,Down,Down,Down,Down,Down,Down,Down,Right,wait@300" PASS "subtitle look: colour C0C0C0")
+        KEYS "wait@3000,Down,Down,Down,Down,Down,Down,Down,Down,Right,wait@300" PASS "subtitle look: colour C0C0C0")
+# Their font, below Size: Right from Pylon Default to Roboto Condensed, stored and given to the playing
+# file at once.
+wnk_add_app_test(NAME e2e.vplayer.subtitle_font TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
+        KEYS "wait@3000,Down,Down,Down,Down,Down,Down,Down,Right,wait@300"
+        PASS "subtitles: font Pylon Default[^~]*subtitles: font Roboto Condensed .[^)]*RobotoCondensed-Regular.ttf")
 # The bar behind that tab shows for its own rows and fades out on the subtitles' (Down six times:
 # Distance, Hide after, Skip buttons, Play button colour, the bar's Size, then the subtitles' Size), to
 # come back on them (Up: the bar's Size again).
@@ -252,11 +274,11 @@ wnk_add_app_test(NAME e2e.vplayer.bar_preview_not_on_tabs TARGET vplayer PREFIX 
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
         KEYS "wait@3000,Up,wait@500"
         PASS "control bar behind the panel: shown[^~]*control bar behind the panel: hidden")
-# The clock, off by default: Down past the bar's 6 and the subtitles' 10 rows to Show, OK turns it
+# The clock, off by default: Down past the bar's 6 and the subtitles' 11 rows to Show, OK turns it
 # on; Down to Corner, Right picks the next one (Top right → Bottom left). Applied at once.
 wnk_add_app_test(NAME e2e.vplayer.clock_look TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"panel\":\"player\",\"onClose\":\"back\"}"
-        KEYS "wait@3000,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Return,wait@300,Down,Right,wait@300"
+        KEYS "wait@3000,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Down,Return,wait@300,Down,Right,wait@300"
         PASS "clock look: on, corner top-right[^~]*clock look: on, corner bottom-left")
 # It starts from the stored defaults: the look a previous run stored is removed first.
 if (WNK_HOST)
@@ -362,7 +384,7 @@ wnk_add_app_test(NAME e2e.vplayer.settings_clock TARGET vplayer PREFIX APP_VPLAY
 # Its Close button is unnamed (focus #<id>).
 wnk_add_app_test(NAME e2e.vplayer.about_right_stays TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"settings\":true}"
-        KEYS "wait@1000,Down,Down,Down,Down,Down,Down,wait@200,Right,wait@500"
+        KEYS "wait@1000,Down,Down,Down,Down,Down,Down,Down,wait@200,Right,wait@500"
         PASS "focus settings.link.0" FAIL "focus settings.link.0[^~]*focus #")
 # An empty Videos or Music tab (the host has no drives) keeps the focus on the rail when opened: it went
 # to the header's view button.
@@ -373,7 +395,7 @@ wnk_add_app_test(NAME e2e.vplayer.music_empty_keeps_rail TARGET vplayer PREFIX A
         KEYS "wait@1000,Left,wait@200,Down,Down,Return,wait@800"
         PASS "focus nav.music" FAIL "focus music.view")
 wnk_add_app_test(NAME e2e.vplayer.toast_place TARGET vplayer PREFIX APP_VPLAYER
-        KEYS "wait@1000,Left,wait@200,Down,Down,Down,Down,Down,Down,wait@200,Return,wait@900,Right,Down,Down,Down,Down,Right,wait@300"
+        KEYS "wait@1000,Left,wait@200,Down,Down,Down,Down,Down,Down,wait@200,Return,wait@900,Right,Down,Down,Down,Down,Down,Down,Down,Right,wait@300"
         PASS "toast place: default[^~]*toast place: bottom-centre from the next start .copied.")
 # From the default: the place a previous run stored (and its copy) is removed first. The copy goes to
 # the test's own folder too (XDG_CACHE_HOME), not the shared one the other runs start from.
@@ -386,12 +408,12 @@ if (WNK_HOST)
     set_tests_properties(e2e.vplayer.toast_place PROPERTIES FIXTURES_REQUIRED vplayer_toast_fresh)
 endif ()
 
-# The focus's colour, white and solid by default: Settings → Appearance, Down twice to Focus colour, Right
+# The focus's colour, white and solid by default: Settings → Appearance, Down five times to Focus colour, Right
 # picks the next one (silver), then Down and Right make it 10 % transparent; each shown at once and copied
 # for the next start. Its copy goes to the test's own folder.
 wnk_add_app_test(NAME e2e.vplayer.focus_colour TARGET vplayer PREFIX APP_VPLAYER
         ARGS "{\"settings\":true}"
-        KEYS "wait@1000,Right,wait@200,Down,Down,Right,wait@300,Down,Right,wait@300"
+        KEYS "wait@1000,Right,wait@200,Down,Down,Down,Down,Down,Right,wait@300,Down,Right,wait@300"
         PASS "focus colour white, 0 % transparent[^~]*focus colour set to silver, 0 % transparent .copied for the next start.[^~]*focus colour set to silver, 10 % transparent .copied")
 if (WNK_HOST)
     set_property(TEST e2e.vplayer.focus_colour APPEND PROPERTY
@@ -400,6 +422,76 @@ if (WNK_HOST)
             COMMAND "${CMAKE_COMMAND}" -E rm -rf "${CMAKE_CURRENT_BINARY_DIR}/test-data/e2e.vplayer.focus_colour")
     set_tests_properties(e2e.vplayer.focus_colour.reset PROPERTIES FIXTURES_SETUP vplayer_focus_fresh)
     set_tests_properties(e2e.vplayer.focus_colour PROPERTIES FIXTURES_REQUIRED vplayer_focus_fresh)
+endif ()
+
+# The look (Settings → Appearance, under Theme): Solid background off, the next text colour, the Font
+# screen with Pylon Default (Inter) in use. Each copy goes to the test's own folder.
+wnk_add_app_test(NAME e2e.vplayer.solid_background TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"settings\":true}"
+        KEYS "wait@1000,Right,wait@200,Down,Down,Return,wait@300"
+        PASS "text colour white, solid background[^~]*background accents .copied for the next start.")
+wnk_add_app_test(NAME e2e.vplayer.text_colour TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"settings\":true}"
+        KEYS "wait@1000,Right,wait@200,Down,Down,Down,Right,wait@300"
+        PASS "text colour warm .copied for the next start.")
+wnk_add_app_test(NAME e2e.vplayer.font_screen TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"settings\":true}"
+        KEYS "wait@1000,Right,wait@200,Down,Down,Down,Down,Return,wait@1500"
+        PASS "fonts: [0-9]+ families[^~]*focus fonts.default")
+# A file opens with the subtitles' font: Pylon Default unless one was chosen.
+wnk_add_app_test(NAME e2e.vplayer.subtitle_font_default TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"play\":\"/nonexistent/Demo.mkv\",\"onClose\":\"back\"}"
+        KEYS "wait@2000" PASS "subtitles: font Pylon Default .[^)]*Inter-SemiBold.ttf . [^)]*Inter-ExtraBold.ttf.")
+# Starts from copies made for them: the accents and a text colour; a font by an absolute path (as the
+# TV's are), which climbs out of the app's folder (kit_font_path); a font whose trial a start that died
+# left behind, which Inter replaces.
+set(_vplayer_fx "${CMAKE_CURRENT_BINARY_DIR}/test-fixtures")
+file(WRITE "${_vplayer_fx}/look_accents/com.sostk.vplayer/prefs/background" "accents\n")
+file(WRITE "${_vplayer_fx}/look_accents/com.sostk.vplayer/prefs/text-colour" "cream\n")
+file(WRITE "${_vplayer_fx}/font_absolute/com.sostk.vplayer/prefs/font"
+        "${VPLAYER_FONT_DIR}/Inter-Regular.ttf|${VPLAYER_FONT_DIR}/Inter-SemiBold.ttf\n")
+file(WRITE "${_vplayer_fx}/font_trial/com.sostk.vplayer/prefs/font" "fonts/Inter-Regular.ttf|fonts/Inter-SemiBold.ttf\n")
+file(WRITE "${_vplayer_fx}/font_trial/com.sostk.vplayer/prefs/font-trial" "fonts/Inter-Regular.ttf|fonts/Inter-SemiBold.ttf\n")
+wnk_add_app_test(NAME e2e.vplayer.look_accents TARGET vplayer PREFIX APP_VPLAYER
+        KEYS "wait@1200,Escape,Escape"
+        PASS "text cream: [0-9]+ icons written[^~]*text colour cream, accents background[^~]*backdrop 320x180 made in")
+wnk_add_app_test(NAME e2e.vplayer.font_absolute TARGET vplayer PREFIX APP_VPLAYER
+        KEYS "wait@1000,Escape,Escape"
+        PASS "font Inter .[^)]*/Inter-Regular.ttf[^~]*home ready")
+wnk_add_app_test(NAME e2e.vplayer.font_trial TARGET vplayer PREFIX APP_VPLAYER
+        KEYS "wait@1000,Escape,Escape"
+        PASS "font Inter left out: the last start with it did not get through")
+# Settings → Clean start → Reset all settings, confirmed: what this test's own store and folders hold goes
+# (a theme's copy here), and Pylon quits by itself.
+file(WRITE "${_vplayer_fx}/reset_all/com.sostk.vplayer/prefs/theme" "midnight\n")
+wnk_add_app_test(NAME e2e.vplayer.reset_all TARGET vplayer PREFIX APP_VPLAYER
+        ARGS "{\"settings\":true}"
+        KEYS "wait@1000,Down,Down,Down,Down,Down,Down,wait@300,Right,wait@300,Return,wait@500,Return,wait@9000,wait@10"
+        PASS "reset: everything, as after install[^~]*reset: [0-9]+ stored entries and [1-9][0-9]* files removed[^~]*reset: quitting")
+if (WNK_HOST)
+    # Its own copies' folder, emptied before each run (and filled from its fixture, when it has one).
+    function(vplayer_own_cache name)
+        set(_dir "${CMAKE_CURRENT_BINARY_DIR}/test-data/${name}")
+        set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "XDG_CACHE_HOME=${_dir}/cache")
+        add_test(NAME ${name}.reset COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_dir}")
+        set_tests_properties(${name}.reset PROPERTIES FIXTURES_SETUP ${name}.fresh)
+        set(_need ${name}.fresh)
+        if (ARGC GREATER 1)
+            add_test(NAME ${name}.seed COMMAND "${CMAKE_COMMAND}" -E copy_directory "${ARGV1}" "${_dir}/cache")
+            set_tests_properties(${name}.seed PROPERTIES FIXTURES_SETUP ${name}.seeded FIXTURES_REQUIRED ${name}.fresh)
+            set(_need "${name}.fresh;${name}.seeded")
+        endif ()
+        set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED "${_need}")
+    endfunction()
+    vplayer_own_cache(e2e.vplayer.solid_background)
+    vplayer_own_cache(e2e.vplayer.text_colour)
+    vplayer_own_cache(e2e.vplayer.font_screen)
+    vplayer_own_cache(e2e.vplayer.subtitle_font)
+    vplayer_own_cache(e2e.vplayer.back_once_closes)
+    vplayer_own_cache(e2e.vplayer.look_accents "${_vplayer_fx}/look_accents")
+    vplayer_own_cache(e2e.vplayer.font_absolute "${_vplayer_fx}/font_absolute")
+    vplayer_own_cache(e2e.vplayer.font_trial "${_vplayer_fx}/font_trial")
+    vplayer_own_cache(e2e.vplayer.reset_all "${_vplayer_fx}/reset_all")
 endif ()
 
 # Host unit tests (the kit's tiny harness): pure parts of the player.
@@ -479,7 +571,7 @@ if (NOT WNK_WEBOS)
     target_link_libraries(test_root_usb PRIVATE wnk_app wnk_media)
     add_test(NAME unit.vplayer.root_usb COMMAND test_root_usb)
     # search.cpp's matcher only; the screen needs the whole app.
-    add_executable(test_search tests/test_search.cpp search.cpp library.cpp network.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp ui/theme.cpp ui/palette.cpp prefs_copy.cpp kit_compat/image_kinds.cpp kit_compat/image_fade.cpp kit_compat/ui_private.cpp)
+    add_executable(test_search tests/test_search.cpp search.cpp library.cpp network.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp ui/theme.cpp ui/palette.cpp ui/backdrop.cpp prefs_copy.cpp kit_compat/image_kinds.cpp kit_compat/image_fade.cpp kit_compat/ui_private.cpp)
     target_link_libraries(test_search PRIVATE vplayer_tr)
     target_include_directories(test_search PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_search SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
@@ -498,6 +590,15 @@ if (NOT WNK_WEBOS)
     target_link_libraries(test_theme PRIVATE vplayer_tr)
     target_include_directories(test_theme PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     add_test(NAME unit.vplayer.theme COMMAND test_theme)
+    add_executable(test_backdrop tests/test_backdrop.cpp ui/backdrop.cpp ui/palette.cpp prefs_copy.cpp)
+    target_link_libraries(test_backdrop PRIVATE vplayer_tr)
+    target_include_directories(test_backdrop PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
+    add_test(NAME unit.vplayer.backdrop COMMAND test_backdrop)
+    add_executable(test_font_catalog tests/test_font_catalog.cpp font_catalog.cpp prefs_copy.cpp)
+    target_include_directories(test_font_catalog PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
+    target_link_libraries(test_font_catalog PRIVATE wnk_render)
+    target_compile_definitions(test_font_catalog PRIVATE VPLAYER_TEST_FONT_DIR="${VPLAYER_FONT_DIR}")
+    add_test(NAME unit.vplayer.font_catalog COMMAND test_font_catalog)
     add_executable(test_clock tests/test_clock.cpp clock_look.cpp)
     target_link_libraries(test_clock PRIVATE vplayer_tr)
     target_include_directories(test_clock PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
@@ -527,10 +628,11 @@ if (NOT WNK_WEBOS)
     add_test(NAME unit.vplayer.images COMMAND test_images)
     add_executable(test_kit_compat tests/test_kit_compat.cpp still_encode.cpp
             kit_compat/image_kinds.cpp kit_compat/exif.cpp kit_compat/jpeg_prepare.cpp kit_compat/image_fade.cpp
-            kit_compat/ui_private.cpp kit_compat/key_filter.cpp kit_compat/dialog_buttons.cpp ui/fit.cpp)
+            kit_compat/ui_private.cpp kit_compat/key_filter.cpp kit_compat/dialog_buttons.cpp ui/fit.cpp
+            player/fonted_subtitle_view.cpp)
     target_include_directories(test_kit_compat PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_include_directories(test_kit_compat SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")
-    target_link_libraries(test_kit_compat PRIVATE wnk_image wnk_platform wnk_ui wnk_input_sdl)
+    target_link_libraries(test_kit_compat PRIVATE wnk_image wnk_platform wnk_ui wnk_input_sdl wnk_media_ui)
     add_test(NAME unit.vplayer.kit_compat COMMAND test_kit_compat)
     add_executable(test_teletext tests/test_teletext.cpp player/teletext.cpp)
     target_link_libraries(test_teletext PRIVATE vplayer_tr)

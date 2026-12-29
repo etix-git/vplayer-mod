@@ -27,6 +27,7 @@
 #include "clock_look.hpp"
 #include "pages.hpp"
 #include "play_queue.hpp"
+#include "player/fonted_subtitle_view.hpp"
 #include "player/playback.hpp"
 #include "player/video_view.hpp"
 
@@ -216,6 +217,10 @@ class PlayerScreen : public wnk::ui::Screen {
     // The panel's tabs: 0 text (the default), 1 icons, 2 icons and text. Stored with the bar's look.
     int panel_tabs() const { return panel_tabs_; }
     void set_panel_tabs(wnk::ui::Ui &ui, int mode);
+    // Closing takes a second Back, the first one asks (on by default); off: the first closes. Stored
+    // with the bar's look.
+    bool double_back() const { return double_back_; }
+    void set_double_back(bool on);
     // The bar's size, percent (50..100; 100, the first look, by default): its buttons, text, seek bar
     // and spacing scaled together. Stored as the bar's look.
     int bar_percent() const { return bar_percent_; }
@@ -229,6 +234,14 @@ class PlayerScreen : public wnk::ui::Screen {
     // How text subtitles look (the same tab): applied at once, while the file plays, and stored with
     // the bar's look.
     const SubtitleLook &subtitle_look() const { return look_; }
+    // The subtitles' fonts offered (the panel's Player tab): "As the interface", then the families
+    // (Services::font_families); `current` the one in use. `value`: AppSettings::subtitle_font's.
+    struct FontOption {
+        std::string name, value;
+    };
+    std::vector<FontOption> subtitle_font_options(int *current) const;
+    // The subtitles' font, stored and shown at once (where VLC draws them, from the next line).
+    void change_subtitle_font(wnk::ui::Ui &ui, const std::string &value);
     void change_subtitle_look(wnk::ui::Ui &ui, const std::function<void(SubtitleLook &)> &change);
     // The clock in a corner (the same tab): on or off, applied at once, stored with the bar's look.
     // It stays put: the control bar and the panel are drawn over it.
@@ -263,6 +276,7 @@ class PlayerScreen : public wnk::ui::Screen {
     void hide_controls(wnk::ui::Ui &ui, const char *why);  // `why` for the log
     void apply_bar_look();
     void apply_subtitle_look(wnk::ui::Ui &ui);  // look_ to the subtitles on screen (both paths)
+    void apply_subtitle_font(wnk::ui::Ui &ui);  // the subtitles' font, as a file opens and when changed
     void store_player_look();  // the bar's, the subtitles' and the clock's look into the settings, if changed
     void apply_clock_look();
     void ended(wnk::ui::Ui &ui);
@@ -283,9 +297,10 @@ class PlayerScreen : public wnk::ui::Screen {
     VideoView *video_ = nullptr;
     wnk::ui::ImageView *art_ = nullptr;  // audio: the album's cover
     // Hardware path: subtitles drawn by the app over the TV's picture (the software path has VLC
-    // blend them into its frames).
-    wnk::media::SubtitleView *subs_ = nullptr;
-    wnk::media::SubtitleView *subs2_ = nullptr;  // the second subtitle
+    // blend them into its frames), in the subtitles' font (Settings → Subtitles).
+    FontedSubtitleView *subs_ = nullptr;
+    FontedSubtitleView *subs2_ = nullptr;  // the second subtitle
+    std::string subs_font_;  // the text face attached to the libass track (subtitle_font_for); empty: Pylon Default
     std::vector<TextCue> second_;
     std::vector<std::shared_ptr<const wnk::media::SubtitleCue>> second_cues_;  // second_'s, for subs2_
     std::string second_name_, second_for_;  // the file's name; the video it is for
@@ -315,6 +330,7 @@ class PlayerScreen : public wnk::ui::Screen {
     int bar_percent_ = 100;       // its size (set_bar_percent)
     int play_colour_ = 1;         // the play button's colour (set_play_colour)
     int panel_tabs_ = 0;          // the panel's tabs mode (set_panel_tabs)
+    bool double_back_ = true;     // closing takes a second Back (set_double_back)
     std::vector<ui::IconButton *> round_btns_;  // the bar's round buttons, sized with it
     View *back10_btn_ = nullptr, *fwd10_btn_ = nullptr;
     bool bar_dirty_ = false;      // changed since stored
@@ -353,6 +369,7 @@ class PlayerScreen : public wnk::ui::Screen {
     float menu_check_s_ = 0;
     bool menu_skipped_ = false;  // disc menus off (Settings): the main film was started once
     bool closing_ = false;
+    double back_at_ = -1;      // a first Back that would have closed the player (Ui ms); -1: none
     bool applied_ = false;     // apply_session ran for this file
     bool background_ = false;  // kept by the app while the viewer browses (music)
     // The same file opened again (new audio effects): what the viewer had chosen, restored once the

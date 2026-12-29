@@ -40,6 +40,13 @@ bool set_player_int(libvlc_media_player_t *mp, const char *name, int64_t value) 
     return var_SetInteger(obj, name, value) == VLC_SUCCESS;
 }
 
+bool set_player_string(libvlc_media_player_t *mp, const char *name, const std::string &value) {
+    if (mp == nullptr) return false;
+    vlc_object_t *obj = reinterpret_cast<vlc_object_t *>(mp);
+    if (var_Type(obj, name) == 0 && var_Create(obj, name, VLC_VAR_STRING) != VLC_SUCCESS) return false;
+    return var_SetString(obj, name, value.c_str()) == VLC_SUCCESS;
+}
+
 int set_vout_int(libvlc_media_player_t *mp, const char *name, int64_t value) {
     if (mp == nullptr) return 0;
     // The player's video outputs are its children (src/input/resource.c makes them under it).
@@ -159,6 +166,7 @@ libvlc_equalizer_t *make_equalizer(const AudioEffects &) { return nullptr; }
 bool set_player_audio_filters(libvlc_media_player_t *, const std::string &) { return false; }
 bool set_player_option(libvlc_media_player_t *, const char *, float) { return false; }
 bool set_player_int(libvlc_media_player_t *, const char *, int64_t) { return false; }
+bool set_player_string(libvlc_media_player_t *, const char *, const std::string &) { return false; }
 int set_vout_int(libvlc_media_player_t *, const char *, int64_t) { return 0; }
 bool set_player_address(libvlc_media_player_t *, const char *, void *) { return false; }
 bool set_player_visualisation(libvlc_media_player_t *, const char *) { return false; }

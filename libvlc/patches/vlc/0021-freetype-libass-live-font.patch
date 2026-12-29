@@ -1,0 +1,85 @@
+--- a/modules/text_renderer/freetype/freetype.c
++++ b/modules/text_renderer/freetype/freetype.c
+@@ -983,6 +983,18 @@
+ 
+     p_style->i_background_alpha = var_InheritInteger( p_filter, "freetype-background-opacity" );
+     p_style->i_background_color = var_InheritInteger( p_filter, "freetype-background-color" );
++
++    /* Pylon: the font too (the player's subtitle font changes while a file plays): a new line
++     * shows it. */
++    char *psz_font = var_InheritString( p_filter, "freetype-font" );
++    if( psz_font && *psz_font &&
++        ( !p_style->psz_fontname || strcmp( psz_font, p_style->psz_fontname ) ) )
++    {
++        free( p_style->psz_fontname );
++        p_style->psz_fontname = psz_font;
++    }
++    else
++        free( psz_font );
+ }
+ 
+ static void FillDefaultStyles( filter_t *p_filter )
+--- a/modules/codec/libass.c
++++ b/modules/codec/libass.c
+@@ -40,6 +40,7 @@
+ #include <vlc_input.h>
+ #include <vlc_dialog.h>
+ #include <vlc_stream.h>
++#include <vlc_fs.h>
+ 
+ #include <ass/ass.h>
+ 
+@@ -209,6 +210,42 @@
+         free( psz_fontsdir );
+     }
+ 
++#ifndef HAVE_FONTCONFIG
++    /* Pylon: no system fonts without fontconfig. The Fallback-*.ttf beside the engine's
++     * --freetype-font (Fallback-Latin is Inter, the others other scripts), found by their family,
++     * "sans-serif", made the default one below: what a script names and does not carry. */
++    bool b_pylon_fonts = false;
++    char *psz_engine_font = var_InheritString( VLC_OBJECT( p_dec->obj.libvlc ), "freetype-font" );
++    const char *psz_sep = psz_engine_font ? strrchr( psz_engine_font, '/' ) : NULL;
++    static const char *const ppsz_scripts[] =
++        { "Latin", "Arabic", "Hebrew", "Thai", "Devanagari", "Bengali", "Gurmukhi", "Gujarati",
++          "Oriya", "Tamil", "Telugu", "Kannada", "Malayalam", "Armenian", "Sinhala", "Georgian",
++          "Lao", "Khmer", "Myanmar", "Ethiopic", "Thaana", "Tibetan", "CJK", "Korean" };
++    for( size_t i = 0; psz_sep && i < ARRAY_SIZE(ppsz_scripts); ++i )
++    {
++        char *psz_path;
++        if( asprintf( &psz_path, "%.*s/Fallback-%s.ttf", (int)( psz_sep - psz_engine_font ),
++                      psz_engine_font, ppsz_scripts[i] ) < 0 )
++            break;
++        FILE *p_file = vlc_fopen( psz_path, "rb" );
++        if( p_file )
++        {
++            long i_size = fseek( p_file, 0, SEEK_END ) == 0 ? ftell( p_file ) : -1;
++            char *p_data = i_size > 0 && i_size < INT_MAX && fseek( p_file, 0, SEEK_SET ) == 0
++                         ? malloc( i_size ) : NULL;
++            if( p_data && fread( p_data, 1, i_size, p_file ) == (size_t)i_size )
++            {
++                ass_add_font( p_library, psz_path, p_data, (int)i_size ); /* copied */
++                b_pylon_fonts = true;
++            }
++            free( p_data );
++            fclose( p_file );
++        }
++        free( psz_path );
++    }
++    free( psz_engine_font );
++#endif
++
+     ass_set_extract_fonts( p_library, true );
+     ass_set_style_overrides( p_library, NULL );
+ 
+@@ -253,6 +290,10 @@
+     const char *psz_font = NULL; /* We don't ship a default font with VLC */
+     const char *psz_family = "Arial"; /* Use Arial if we can't find anything more suitable */
+ #endif
++#ifndef HAVE_FONTCONFIG
++    if( b_pylon_fonts )
++        psz_family = "sans-serif"; /* Pylon: its fonts, added above */
++#endif
+ 
+ #ifdef HAVE_FONTCONFIG
+ #if defined(_WIN32)

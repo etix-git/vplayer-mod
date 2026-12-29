@@ -2,7 +2,9 @@
 #include "prefs_copy.hpp"
 
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
+#include <system_error>
 
 namespace vplayer {
 
@@ -25,6 +27,20 @@ bool write_prefs_line(const std::string &dir, const char *name, const std::strin
         if (!f.flush()) return false;
     }
     return std::rename(tmp.c_str(), path.c_str()) == 0;
+}
+
+size_t empty_folder(const std::string &dir) {
+    namespace fs = std::filesystem;
+    const fs::path p(dir);
+    if (dir.empty() || !p.is_absolute() || p.lexically_normal() == p.root_path() || p.filename().empty()) return 0;
+    std::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(p, ec))) return 0;  // a link to a folder is not emptied
+    size_t removed = 0;
+    for (fs::directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code rm;
+        if (fs::remove_all(it->path(), rm) > 0 && !rm) ++removed;  // remove_all takes a link, not its target
+    }
+    return removed;
 }
 
 }  // namespace vplayer

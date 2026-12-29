@@ -100,6 +100,7 @@ bool search_match(const std::string &name, const std::string &query) {
 
 SearchScreen::SearchScreen(Services &services) : Screen("search"), s_(services) {
     set_background(ui::col::background);
+    add<ui::Backdrop>();  // the accents, over the whole screen despite the padding
     set_padding(Insets{metric::screen_x, metric::screen_y, metric::screen_x, metric::screen_y});
     auto &col = add<Column>(24);
     auto &top = col.add<Row>(20);

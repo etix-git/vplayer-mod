@@ -8,6 +8,8 @@
 
 #include "wnk/media/ass_renderer.hpp"
 
+#include <algorithm>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -75,6 +77,11 @@ TEST("subrip_placement_to_ass") {
     REQUIRE(plain->ass_events.size() == 1);
     CHECK_EQ(plain->ass_events[0], std::string("10000,0,Default,,0,0,0,,plain line"));
     CHECK(subtitle_ass_header().find("Style: Default,Inter") != std::string::npos);
+    // The subtitles' own font: named by its full name, drawn as it is (not bold).
+    const std::string own = subtitle_ass_header({}, 0, "Ubuntu Medium");
+    CHECK(own.find("Style: Default,Ubuntu Medium,59,") != std::string::npos);
+    CHECK(own.find(",&HFF000000,0,0,0,0,100,100,") != std::string::npos);
+    CHECK(subtitle_ass_header().find(",&HFF000000,-1,0,0,0,100,100,") != std::string::npos);
 }
 
 // The look's colours as ASS "&HAABBGGRR" (alpha counts transparency).
@@ -387,6 +394,54 @@ TEST("look_box_rendered") {
     CHECK(blue > white);  // the box is larger than the letters on it
     CHECK(white > 0);
     CHECK(top > 900);     // at the bottom
+}
+
+// The subtitles' own font as the player attaches it (its file, then the bundled fallbacks): libass
+// finds a TrueType face by its full name (font_catalog's SubtitleFont::ass_name), not by its PostScript
+// name, which it keeps for CFF outlines; a name it does not find draws in Fallback-Latin (Inter).
+TEST("own_font_found_by_libass") {
+    if (!wnk::media::AssRenderer::available()) return;
+    const std::string dir = std::string(VPLAYER_TEST_FONT).substr(0, std::string(VPLAYER_TEST_FONT).rfind('/') + 1);
+    auto bytes = [&dir](const char *file) {
+        std::FILE *f = std::fopen((dir + file).c_str(), "rb");
+        std::vector<uint8_t> out;
+        if (f == nullptr) return out;
+        uint8_t buf[65536];
+        for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) out.insert(out.end(), buf, buf + n);
+        std::fclose(f);
+        return out;
+    };
+    // The drawn line's extent and ink: another face gives another.
+    auto drawn = [&](const std::string &font) {
+        std::string err;
+        auto r = wnk::media::AssRenderer::create(VPLAYER_TEST_FONT, &err);
+        if (r == nullptr) return std::string("no renderer");
+        r->add_font("Ubuntu-M.ttf", bytes("Ubuntu-M.ttf"));
+        r->add_font("Fallback-Latin.ttf", bytes("Fallback-Latin.ttf"));
+        if (!r->set_track(subtitle_ass_header({}, 0, font))) return std::string("no track");
+        wnk::media::SubtitleCue cue;
+        cue.start_us = 0;
+        cue.end_us = 5'000'000;
+        cue.ass_events.push_back(plain_ass_event("Hamburgefonstiv", 1));
+        r->add_events(cue);
+        std::vector<wnk::media::AssRenderer::Region> regions;
+        bool changed = false;
+        if (!r->render(1'000'000, 1920, 1080, 1920, 1080, &regions, &changed)) return std::string("no frame");
+        int left = 1920, right = 0;
+        long ink = 0;
+        for (const auto &g : regions) {
+            left = std::min(left, g.x), right = std::max(right, g.x + g.width);
+            for (size_t i = 3; i < g.rgba.size(); i += 4) ink += g.rgba[i];
+        }
+        return std::to_string(right - left) + " px, ink " + std::to_string(ink);
+    };
+    const std::string inter = drawn({}), full = drawn("Ubuntu Medium"), postscript = drawn("Ubuntu-Medium");
+    std::printf("Inter %s | Ubuntu Medium %s | Ubuntu-Medium %s\n", inter.c_str(), full.c_str(), postscript.c_str());
+    CHECK(drawn({}) == inter);  // the drawn line repeats: a difference is the face
+    CHECK(full != inter);
+    // The PostScript name of a TrueType face is not found: the line stays in Inter, as any unknown name.
+    CHECK(postscript == drawn("No Such Font"));
+    CHECK(postscript != full);
 }
 
 TEST("subtitle header: each line takes its direction from its text") {

@@ -6,6 +6,7 @@
 // one, so a start never reads half of it.
 #pragma once
 
+#include <cstddef>
 #include <string>
 
 namespace vplayer {
@@ -13,5 +14,10 @@ namespace vplayer {
 // The line in `dir`/`name`, without trailing blanks; empty when there is none.
 std::string read_prefs_line(const std::string &dir, const char *name);
 bool write_prefs_line(const std::string &dir, const char *name, const std::string &line);
+
+// Everything inside one of the app's own folders removed, the folder itself kept (Settings → Reset all
+// settings: these copies, the caches). Links are removed, never followed. Only an absolute path below
+// the root; the number of entries removed (files and folders inside, counted at the top).
+size_t empty_folder(const std::string &dir);
 
 }  // namespace vplayer
