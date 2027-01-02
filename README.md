@@ -6,6 +6,8 @@
 > history and saved shares; installing or updating the original (also from the Homebrew Channel)
 > replaces it again. Packages: [Releases](https://github.com/etix-git/vplayer-mod/releases).
 >
+> ![Pylon (mod) on the TV: Home in three themes, Settings, Network, the player and its panel, picture in picture over another app, survival mode in Settings → Root](docs/preview.gif)
+>
 > What it adds:
 >
 > - the picture viewer: Down shows a panel with previous, play/pause and next; play starts a
