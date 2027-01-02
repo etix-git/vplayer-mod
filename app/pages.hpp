@@ -76,6 +76,9 @@ struct Services {
     std::function<void()> open_stream;  // the Network tab's "Open a network stream" dialog
     // Music in the background (PlayerScreen): the player hands itself over, and says when it stopped.
     std::function<void(wnk::ui::Ui &)> player_to_background;
+    // Picture in picture from the player's control bar: the window becomes one (pip.hpp), the player
+    // goes into its box (PlayerScreen::start_pip). Unset where the app cannot (no player on top).
+    std::function<void(wnk::ui::Ui &)> enter_pip;
     std::function<void(wnk::ui::Ui &)> background_closed;
     // Music plays in the background: files can join its queue, next or at the end.
     std::function<bool()> has_queue;

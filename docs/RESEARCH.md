@@ -450,3 +450,233 @@ Checked, worth keeping:
 - `wnk_bridge` fills fields the app never reads (fourcc, bitrate, SAR, bits per sample, some
   flags). Dropping them changes the bridge's ABI.
 - The host stubs at the end of `vlc_source.cpp` only let `hw_playback.cpp` link on the host.
+
+## 19. Picture in picture (research build, 2027-01-01) [dev]
+
+The question: can the picture play in a corner of the screen, with the rest transparent, and with the pointer
+outside the picture going to the app below? Only a click on the picture would reach Pylon. The README
+still lists picture in picture as "left out on purpose".
+
+What the code already had **[src]**:
+
+- The TV's picture goes where the kit's `PlaybackController::set_video_area` puts it: Starfish
+  `SDL_webOSExportedSetCropRegion` (exported window), NDL `NDL_DirectVideoSetArea`. `HwPlayback::apply_area`
+  always centred it on the whole 1920x1080 screen. A rectangle smaller than the screen had never been
+  tried on a TV.
+- The UI clears to transparent over the TV's picture (EGL alpha 8). SDL still marks the whole surface
+  opaque unless `SDL_VIDEO_EGL_ALLOW_TRANSPARENCY` is set.
+- A lost window focus only releases the keys; the app pauses (Suspended) only when the window is
+  minimised or hidden.
+- Neither the kit nor its SDL sets a window type, `needFocus` or an input region. Under a card the rest of
+  the screen is black and the app below stops (webocu-dock `docs/verified.md`).
+
+What webocu-shades measured on the webOS Hub (.98) with the same SDL-webOS tag **[HW, webocu-shades]**:
+
+- An overlay window (`_WEBOS_WINDOW_TYPE_OVERLAY`) with `needFocus=false` and a small input region works:
+  keys and the pointer outside the region go to the app below. The compositor still gives a new window
+  the remote at start; setting `needFocus` true, then false hands it back.
+- The app manager closes an overlay about 2 minutes after the last key that reached it (reason
+  `userTimeout`); `keepAliveApps` does not help. Starting a full-screen app hides or closes it
+  (`windowPolicy`).
+
+The research build:
+
+- Pylon's own SDL-webOS: `third_party/SDL-webOS`, webosbrew's tag `release-2.30.12-webos.6` plus commits
+  on branch `pylon` (389165073; 4a087af16 and 3522dec64, the new surface below): the hints `SDL_WEBOS_WINDOW_TYPE`, `SDL_WEBOS_SURFACE_PROPS` (`name=value;…`)
+  and `SDL_WEBOS_INPUT_REGION` (`x,y,w,h`, `none`, or empty for the whole surface), taken from
+  webocu-shades, and a `Wayland_ShowWindow` that makes the shell surface again after a hide. The kit is
+  untouched: `app/CMakePresets.json` points its `WNK_SDL_WEBOS_REPO`/`WNK_SDL_WEBOS_TAG` at the clone, and
+  the kit's two patches go on top of it. Nothing is pushed.
+- Launch parameters: `{"play": path, "pip": true, "windowType": "overlay"|"popup"|…}` (the TV runs of
+  2027-01-01 below took the box as `"pip": "x,y,w,h"`). Before the window exists, `main()` sets the window
+  type (floating by default, after the runs below; overlay was the first), `needFocus=false`, no input region
+  and `SDL_VIDEO_EGL_ALLOW_TRANSPARENCY`; the player puts its box in the input region when it opens. The
+  launch call needs the top-level `"noSplash": true` (below). A relaunch cannot change a running window's type.
+- From the player: the control bar's button (after Picture), the panel's Playback tab ("Picture in picture")
+  and, when the Player tab says so (Back button → Press: Exit or Picture in picture; `back_pip`, off by
+  default), the Back that would close the player. That Back asks nothing: "Press twice to close" still asks
+  before Exit. A video only; not in the box already. `App::enter_pip` sets the floating type and
+  transparency hints, then hides and shows the window (the fork's `Wayland_ShowWindow` makes the shell
+  surface again with the new type); the pause that hiding brings (Suspended) is skipped for that switch.
+  On the webOS side the fork gives a window a new `wl_surface` when its type changed while hidden (P8
+  below), and the player opens the TV's picture again on it.
+  Host shots: the window's pixels outside the box go to alpha 0 on both ways in.
+- The box: a corner and a size (XS 384x216, S 512x288, M 640x360 by default, L 768x432, XL 960x540), 48 px
+  from the screen's edges (`pip::box`), picked in the player panel's Video tab ("Picture in picture":
+  Corner, Size) and kept in the settings (`pip_corner`, `pip_size`). A change made on the whole screen
+  applies at the return to the box.
+- In the box the player draws only the picture: no controls, clock or spinner; subtitles on the picture.
+  On the TV's decoder the picture only fits the box (no Fill, zoom or crop: the TV cuts the picture
+  at the screen's edges, not the box's). A key that reaches the window, or a focus gained, hands the
+  remote back. No toast in the box ("Continuing from …" would show over the app below). The pointer
+  moving in the box shows, for 3 s, a whole-screen button in its middle and a close button in its corner,
+  each with its own dark round backing in the SVG (the theme's button backing, white at the glass theme's
+  low alpha, did not show over a picture on the TV); a click elsewhere on the picture does nothing more.
+  Only the close button leaves picture in picture. Whole screen: the whole input region,
+  `needFocus=true`, the controls. Close: the window left empty (no black screen over the app below). Back
+  on the whole screen, after the panel and the controls, returns to the box; Stop closes. Leaving the
+  player quits the app.
+- Host shots (`build/pip-shot`): the picture in the box, alpha 0 everywhere else; a key in the box shows no
+  controls; the two buttons after a move; the whole screen and the app quitting after a click on each;
+  the panel's new rows; a size picked there taking effect at the return to the box and kept for the next
+  start.
+
+Where the 120 s come from **[HW .98, read-only]**: `StarfishScreenSaverView.qml` in the surface manager's
+QML (`/usr/lib/qml/WebOSCompositor`) has a `userActivityTimer` of `com.webos.surfacemanager.userActivityTimeout`
+(120000 by default), one for the whole TV. A key, the cursor shown or hidden, a touch or a notification restarts
+it; it expires only while the cursor is hidden. Then `views.starfishOverlay.close({reason: 'userTimeout'})`
+closes every overlay (but the store demo). The luna method `com.webos.surfacemanager.screenSaver/restartUserActivityTimer`
+restarts it and is in the `public` group of `compat.api.json`. The floating view (`_WEBOS_WINDOW_TYPE_FLOATING`,
+`StarfishFloatingView.qml`, AirPlay's small window) is not closed by it: only by the window policy or another
+floating window. It is a window of its surface's size, placed by the window property `windowPosition`, and it
+takes `needFocus=false`. An overlay is placed with `windowPosX`/`windowPosY` and is its surface's size too. The
+overlay property `playVideo=true` sends the card below to the background: not for picture in picture.
+
+The open-source surface manager (webosose/luna-surfacemanager, `WebOSSurfaceItem::contains`) hit-tests the
+pointer with the surface's input region, so a click outside it goes to the item below. On the Hub
+something above the card still takes it (P2); what, is not read yet: the candidates are the overlay's
+container (`containerController.js`) and `controllers/StarfishAccessControlPolicy.qml`.
+
+On the TV (.98, 2027-01-01; Lampa in front; 0.2.3 research build):
+
+| | Probe | Result |
+|---|---|---|
+| P0 | Where the 120 s of `userTimeout` come from (read-only: the surface manager's and SAM's files) | Found, above |
+| P1 | `{"play": …, "pip": "1232,672,640,360"}` over Home: the picture in the corner, the rest transparent? A file each for Starfish (H.264/HEVC), NDL (VP9, MPEG-2) and the software path | Starfish, H.264 720p: yes, the plane at 1232,672 640x360, Lampa around it. The first launch (ares-launch) got SDL_QUIT after 8.4 s, the surface manager logging `visible:false`, cause unknown; the second one (luna-send) stayed. NDL and the software path not run |
+| P2 | The pointer outside the box reaches the app below, inside reaches Pylon; arrows and OK go to the app below | First no; it was Lampa: restarted, it takes the clicks around the box (floating, below) |
+| P3 | Ten minutes: does `userTimeout` close an overlay that plays? | Alive after 3.7 min, but the viewer was pressing keys: not settled |
+| P4 | Over an app that plays its own video (YouTube, Lampa): which one loses the decoder? | |
+| P5 | Another app started from Home while the box shows: is Pylon hidden or closed, does it come back? | |
+| P6 | P1–P5 with `"windowType": "popup"` | |
+| P7 | A click on the box: the whole screen, keys reach Pylon, Back returns to the box | Yes (no way to close yet then: the close button came after) |
+| P8 | From a normal card session: the window type changed with a hide and show (the patched `Wayland_ShowWindow`), or a relaunch with `{"play", "at", "pip"}` | Yes, on a new surface: the box over Lampa with Lampa in front, the pointer in the box (hover, whole screen, close) |
+
+Floating (.98, 2027-01-01, 0.2.3 build 6c444eae, over Lampa): launched as usual, the app manager's splash
+(`splash` event, `showSplash: true`) covered the whole screen and stayed. The surface manager closes it when the
+app's surface opens in the card view (`StarfishViewStateController.qml`, `onSurfaceOpened`), or on its `pause`
+or `stop`; a floating surface does neither (the splash has only its own timeout). Launched with the top-level
+`"noSplash": true` (`applicationManager/launch {"id", "noSplash": true, "params"}`): no splash, Lampa stays in
+front (`getForegroundAppInfo`), the picture in the corner over it (`build/pip-probe/tv-pip-4.jpg`). Pylon did
+not get the window focus.
+
+P2 with floating: the pointer outside the box still does not reach Lampa (the buttons in the box show on
+hover). Not the TV's picture either: the same with `"decoder": "software"` (no exported window). Ruled out
+by reading the Hub's surface manager: LG's `WebOSSurfaceItem::contains` exists (as in OSE, the input region);
+the floating view consumes no mouse events (`consumeMouseEvents` is false by default; true only for the card,
+HCAP, overlay group and screen saver views and the base `OverlayView`), its surface container has no mouse
+area (the toolbar is AirPlay's only), `containerController.js` only scales, the access policy only opens and
+closes views; `cloudgame_active` (SDL-webOS sets it by default) is read nowhere in the QML or the compositor
+libraries. Then webocu-shades over the same Lampa did not pass the clicks either: Lampa itself was stuck. After
+Lampa was restarted, both Shades and Pylon's floating box passed them: the clicks around the box reach Lampa,
+the ones in it reach Pylon, and the TV's screen capture shows what the screen does (`tv-pip-7.jpg`).
+
+P8 (.98, 2027-01-01, 0.2.3 bf2c9280, Pylon started as a card over Lampa): the hide and show gives a floating
+window at once (`NL_VSC` visible, `_WEBOS_WINDOW_TYPE_FLOATING`), but the card view still holds the same
+surface item (the `wl_surface` outlives the shell surfaces; an unmap only resets `compositor.fullscreen`).
+With no card left, the app manager starts the last app (`NL_APP_LAUNCH_BEGIN` bylampa.tv, caller
+`last_input_handler`, mode `last_input`). When that app shows, `StarfishFullscreenView.__removeCurrentFullscreenItem`
+takes Pylon's item out of the floating view: parent `hidden`, `Qt.WindowMinimized`. Pylon gets `minimized`
+1.2 s after the switch. The first build then paused in the background and showed nothing. The next one made the
+window once more on that minimise, with no pause: the floating view kept it, and the picture played on in the
+corner over Lampa, with Lampa in front. The box was black for about a second during the switch (`tv-pip-14.jpg`,
+`tv-pip-15.jpg`). Back, once the Player tab says Picture in picture, did the same (`tv-pip-21.jpg`), and the next
+Back went to Lampa. The Playback tab's row did the same too (`tv-pip-25.jpg`). But the viewer saw no buttons on
+hover, and clicks in the box went to Lampa: Pylon got no pointer event at all. Why, from OSE's
+`webossurfaceitem.cpp`: `WebOSSurfaceItem::setState` calls `setEnabled(Qt::WindowMinimized != state)`, with the
+comment "If state is minimized, ignore all input events". Only the compositor's QML sets an item's state. The card
+view minimises every item it lets go of (`__removeCurrentFullscreenItem`, also on a live `_WEBOS_WINDOW_TYPE`
+change), and the floating view never sets it back. So a surface that was once a card keeps its picture as
+floating, but never takes input again. `requestStateChange` from the client cannot help: it only asks for minimise
+or full screen. Fix (fork commit 4a087af16): `Wayland_ShowWindow` gives the window a new `wl_surface` when
+`SDL_WEBOS_WINDOW_TYPE` differs from the one its shell surface got. This means new EGL and Wayland objects on the
+same GL context, as `Wayland_CreateWindow` makes them. A new surface is a new item, as when the window starts
+floating. The old surface stays unmapped until the window goes: the card view minimises that one, and the video
+window exported on it stays a valid object. The player then opens the TV's picture again, on the new surface
+(`reopen_plane`, no toast). The remake after the minimise is gone.
+
+The new surface on the TV (0.2.3 bcdfbeae): floating and visible at once, no minimise later, the picture again in
+the box (`_Window_Id_74`). But the rest of the screen was black and Pylon stayed the foreground app: the card view
+kept the old, unmapped item, so the app manager started no last app. Fork commit 3522dec64: before it drops the
+shell surfaces, `Wayland_HideWindow` gives the old one the new `_WEBOS_WINDOW_TYPE` too. Then (1627499e) the card
+view lets go of it, the app manager starts the last app (bylampa.tv, `last_input`) 1 s after the switch, Lampa is
+in front, and the box plays over it. Pylon stays Running (no minimise, frames at 60 per second). The `NL_VSC`
+line `visible: false`, `_WEBOS_WINDOW_TYPE_FLOATING` 0.2 s after Lampa's launch is the old item: a build that drew
+the box's buttons all the time showed them over Lampa after that line (`tv-pip-52.jpg`, `tv-pip-53.jpg`).
+
+The pointer cannot be tested without the remote. The Magic Remote's device (`/dev/input/event3`, "LGE M-RCU -
+Builtin [0]") takes `ABS_X`/`ABS_Y` in screen pixels (0–1920, 0–1080) and `BTN_LEFT`, and writes to it reach the
+compositor: a click closed Lampa's screen saver. But moves written there bring no cursor, and no app gets them:
+Pylon logged no pointer event in a floating window started fresh either, where the remote's buttons do show on
+hover. A written click lands where the cursor was, not where the writes put it.
+
+With the remote (0.2.3 96af5af4, Pylon started as a card over Lampa, the bar's button): the buttons show on hover,
+the whole-screen button and close work, and the pointer outside the box leaves Pylon (`left`). The box stayed 28
+minutes with no key for Pylon and was not closed. But sound: Lampa played audio while Pylon was in the box, and
+Pylon's pipeline got Starfish event 10002 `{"serviceType":"audio", "audioSinkType":"main_sound", "code":16}` (the
+kit only logs it: `ResourceLost` comes from NDL only, and the controller pauses on it). Back on the whole screen,
+the floating window got no sound back: the TV gives the main sound to the app in front, and that was still Lampa.
+So the whole screen is a card again (`App::pip_window`: each way a new surface and the picture opened again).
+
+Who has the sound, for the app: `com.webos.media/getActivePipelines` lists each app's pipeline with its resources
+(`MAIN_SOUND` on the one heard), but it is in the `media` and `private` groups, and a developer-mode app gets
+`public` only (`/var/luna-service2-dev/client-permissions.d/com.sostk.vplayer.app.json`). The public
+`com.webos.media/getForegroundAppInfo` lists the apps with media and their `playState`, not who is heard (Lampa
+said "playing" while Pylon had `MAIN_SOUND`). The public `com.webos.media/subscribe` on Pylon's own `mediaId` sends
+nothing while it plays; whether it reports the sound going is not known yet. Root can ask: through Homebrew
+Channel's `exec` (`root_exec`), `getActivePipelines` answers in 150–250 ms. So on each new hover the box asked once and
+showed a mute sign in its other top corner while another app had `MAIN_SOUND` (removed since: see below). A service in the package would not help: a Developer Mode
+service gets the same `public` group. Over Lampa with its player open, Lampa takes the sound about 3 s after it is
+in front again (event 10002 `audio` at 20109 ms, 3 s after the switch), so the box is often silent there.
+
+With the remote (0.2.3 5387f020, over Lampa): the whole screen, a card again, gets the sound (`MAIN_SOUND` moves
+to Pylon), and back in the box Lampa takes it again 1.5–8 s later. The mute sign hardly ever showed: twice Homebrew
+Channel's `exec` gave no answer within 3 s, and the other hovers came while Pylon had the sound. The watch on
+`com.webos.media/subscribe` for Pylon's `mediaId` got its first reply only, never one for the sound going. But the
+event 10002 that Pylon's pipeline gets says both what was taken and when: `"code":16` with `"serviceType":"audio"`
+when Lampa played audio (the sound only), `"all"` with `"videoSinkType":"main_video"` when it played video (the
+picture too). Pylon's own switches give it too: `16`/`all` to the old pipeline when the whole screen opens the
+picture again, `8` when the box does. So in the box a `16` means another app: the box pauses
+(`pip::resource_taken`, a log sink in `main.cpp`: the kit only logs the event), and the whole screen plays on.
+With the pause the mute sign said little more, and it needed root: it is gone, with its root query. The
+software decoder gets no such event. A file another app sends while the box shows (a relaunch with `play`) opened
+in the box too; it opens on the whole screen now, a card again.
+
+Launching another app (Reelo, `requiredMemory` 192, over Lampa with the box up; 2027-01-02) closes the box: SAM's
+life events give `close`/`stop` for `com.sostk.vplayer` and `webocu.shades` with `"reason":"memoryReclaim"` in the
+same second as Reelo's splash, while Lampa only goes to the background. The splash is not the cause. The Hub's
+memory manager is `memchute` (`/etc/palm/memorymanager-conf.json`, `luna://com.webos.memorymanager`, every method
+private or system). With the box over Lampa its `getUnitList` puts Lampa, Pylon (71 MB) and Shades in the
+foreground group (12); 354 MB usable, and the `medium` level starts below 232 MB, so a 192 MB launch has to free
+memory. SAM keeps the card last in front (`LastAppExceptionWindowType` in `/etc/palm/sam-conf.json`: card,
+restricted, home), and the floating and overlay windows go. AirPlay's own floating window is in memchute's
+`InputListLite` (group 7, above apps' 3); `KeepAlive` is group 13. An app cannot raise its group itself: appinfo has
+no such field. With nothing in front (the app below closed), the compositor hides the floating window
+(`NL_VSC visible:false`) and Pylon gets `SDL_QUIT`.
+
+Tried once with root (until the next reboot): a copy of `memorymanager-conf.json` with `com.sostk.vplayer` in
+`InputListLite`, bind-mounted over the original, `systemctl restart memchute` (`memchute-ready` and
+`preload-manager` came back too). `getPolicy` then lists Pylon in `inputApp` (Lampa was already there), and
+`getUnitList` flags it as an input app (the `IN` column). With the box over Lampa, Reelo's launch closed nothing
+(twice, once with Pylon playing at memchute's `medium` level, 260 MB usable). A 200 MB app launched over Reelo with
+the box up made memchute close Reelo, not Pylon. Reelo took the picture and the sound as it started (it resumed
+its own video): `10002` `all`, `16`, and the box paused. The paused box was then see-through (the other app's
+video showed in it); now the empty software view fills it black until the whole screen takes the picture back.
+
+That change is now Settings → Root → Survival mode: the toggle runs `scripts/survival-mode.sh on ID…` or `off` as
+root, and the script does the rest. The IDs are Pylon's, and Media Player's too while Pylon opens instead of it
+(Settings → Root, default-player.sh). `on` makes the copy from the TV's own file (the IDs first in `InputList`
+and `InputListLite`, however the file is spaced, without the last comma in an empty list), fails without the
+file or the lists, bind-mounts it, notes the IDs in `/tmp/pylon-memorymanager-ids` and restarts memchute (the
+mount comes off again if the restart fails). `off` takes the mount away and restarts memchute. Each does nothing
+when the TV is that way already; `on` with other IDs makes the copy again. So Pylon runs `on` at every start
+while the setting is on (the mount goes with a reboot, and the IDs follow a change of the Media Player setting,
+which closes Pylon), and Reset runs `off`. The Hub's sed is busybox (with `-E`), and its file is spaced
+`"InputList":[`, with no empty lists or comments.
+The box buttons are bigger (56 px corners, whole screen top-left, × top-right) with a play button
+(80 px) in the centre while paused: it plays on in the box, or reopens the picture if another app took it. Back no
+longer enters the box (the player panel's Back row is only the double press): the box opens from the bar button only
+(the Playback tab's row is gone too), and on the whole screen Back closes the player.
+
+Test keys without the remote: python3 on the TV writes `input_event`s to the IR remote's device
+(`/dev/input/event1`, "LGE RCU"). Arrows and OK are the usual evdev codes; Back is 412 (`KEY_PREVIOUS`; SDL-webOS's
+`IR_KEY_BACK` 420 is the xkb code, evdev + 8), not `KEY_BACK`.

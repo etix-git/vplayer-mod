@@ -134,6 +134,17 @@ TEST("settings_json_bar") {
     CHECK(!settings_from_json(settings_json(s)).double_back);
     CHECK(old.double_back);
     CHECK(!settings_from_json("{\"double_back\":false}").double_back);
+    // Picture in picture: bottom right and M by default, others kept, out of range clamped.
+    CHECK_EQ(s.pip_corner, 3);
+    CHECK_EQ(s.pip_size, 2);
+    s.pip_corner = 0;
+    s.pip_size = 4;
+    CHECK_EQ(settings_from_json(settings_json(s)).pip_corner, 0);
+    CHECK_EQ(settings_from_json(settings_json(s)).pip_size, 4);
+    CHECK_EQ(old.pip_corner, 3);
+    CHECK_EQ(old.pip_size, 2);
+    CHECK_EQ(settings_from_json("{\"pip_corner\":9,\"pip_size\":-2}").pip_corner, 3);
+    CHECK_EQ(settings_from_json("{\"pip_corner\":9,\"pip_size\":-2}").pip_size, 0);
 }
 
 TEST("settings_json_focus_colour") {
@@ -302,6 +313,14 @@ TEST("settings_json_root_usb_share") {
     s.root_usb_share = true;
     CHECK(settings_from_json(settings_json(s)).root_usb_share);
     CHECK(!settings_from_json("{\"root_usb_share\":\"yes\"}").root_usb_share);  // not a boolean
+}
+
+TEST("settings_json_survival_mode") {
+    CHECK(!AppSettings{}.survival_mode);                            // off by default
+    CHECK(!settings_from_json("{\"resume\":true}").survival_mode);  // saved before it existed
+    AppSettings s;
+    s.survival_mode = true;
+    CHECK(settings_from_json(settings_json(s)).survival_mode);
 }
 
 TEST("settings_json_replace_tv_player") {

@@ -216,6 +216,10 @@ class Playback {
         (void)crop;
         return false;
     }
+    // The box that picture is fitted into, in the 1920x1080 app space: the whole screen by default, a
+    // smaller one for picture in picture (pip.hpp). Engines that draw through VideoView ignore it (the
+    // screen places the view).
+    virtual void set_picture_box(const wnk::Rect &box) { (void)box; }
     // How text subtitles look (the panel's Player tab), at once. True when subtitle_ass_header()
     // changed with it (the app draws the subtitles: its libass track is made again); the software
     // path applies it in VLC (a new line shows it; position and distance at once).
