@@ -2876,13 +2876,19 @@ void PlayerScreen::set_pip(Ui &ui, bool in_box) {
         playback_->set_pause(false);
         play_->set_paused(false);
     }
-    pip_paused_ = false;
+    pip_paused_ = pip_taken_ = false;
     pip_btn_->set_visible(can_pip());
     if (!in_box) show_controls(ui, true);  // the player is the viewer's again: its controls say so
 }
 
-void PlayerScreen::pip_media_taken(bool picture) {
+void PlayerScreen::pip_media_change(bool taken, bool picture) {
     if (!pip_ || !playback_) return;
+    if (!taken) {  // the other app stopped: the TV gave them back to this pipeline, paused
+        WNK_LOGI(kCat, "picture in picture: the %s came back", picture ? "picture and the sound" : "sound");
+        pip_taken_ = false;
+        if (picture && playback_->video_plane()) video_->set_visible(false);  // its frame instead of black
+        return;
+    }
     const PlayState st = playback_->state();
     const bool pause = st == PlayState::Playing || st == PlayState::Opening;
     WNK_LOGI(kCat, "picture in picture: another app took the %s%s", picture ? "picture and the sound" : "sound",
@@ -2890,6 +2896,7 @@ void PlayerScreen::pip_media_taken(bool picture) {
     // Its video would show through the box: the software view, empty, is black there until the whole screen
     // opens the picture again (start() hides it).
     if (picture && playback_->video_plane()) video_->set_visible(true);
+    pip_taken_ = true;  // paused or not, Pylon's pipeline lost them
     if (!pause) return;
     playback_->set_pause(true);
     play_->set_paused(true);
@@ -2947,16 +2954,16 @@ void PlayerScreen::pip_pointer(Ui &ui, const input::PointerEvent &e, wnk::Point 
         set_pip(ui, false);
     } else if (on_close) {
         close(ui);
-    } else if (on_play && playback_) {  // on in the box; the picture again if it went to another app (black)
+    } else if (on_play && playback_) {
+        if (pip_taken_) {  // the TV refuses a box even a new pipeline while the other app plays
+            ui.toast(tr("Another app is playing. Stop it, or open the whole screen."));
+            return;
+        }
         pip_paused_ = false;
         pip_play_->set_visible(false);
         pip_play_->set_background(std::nullopt);
-        if (playback_->video_plane() && video_->visible()) {
-            reopen(ui, std::string());
-        } else {
-            playback_->set_pause(false);
-            play_->set_paused(false);
-        }
+        playback_->set_pause(false);
+        play_->set_paused(false);
     }
 }
 

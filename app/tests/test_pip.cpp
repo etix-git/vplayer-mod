@@ -42,18 +42,23 @@ TEST("pip: region") {
     CHECK_EQ(vplayer::pip::region({1232, 672, 640, 360}), std::string("1232,672,640,360"));
 }
 
-TEST("pip: resource taken") {
-    using vplayer::pip::resource_taken;
+TEST("pip: media change") {
+    using vplayer::pip::media_change;
     // The kit's Starfish lines as the Hub's events.log has them (starfish_backend.cpp: "event type=%d num=%lld %s").
-    CHECK_EQ(resource_taken("starfish", R"(event type=10002 num=0 {"serviceType":"audio","videoSinkType":"unknown","audioSinkType":"main_sound","code":16})"),
-             std::string("audio"));
-    CHECK_EQ(resource_taken("starfish", R"(event type=10002 num=0 {"serviceType":"all","videoSinkType":"main_video","audioSinkType":"main_sound","code":16})"),
-             std::string("all"));
-    CHECK(resource_taken("starfish", R"(event type=10002 num=0 {"serviceType":"all","videoSinkType":"main_video","audioSinkType":"main_sound","code":8})").empty());
-    CHECK(resource_taken("vplayer", R"(event type=10002 num=0 {"serviceType":"audio","code":16})").empty());
-    CHECK(resource_taken("starfish", R"(event type=100020 num=0 {"serviceType":"audio","code":16})").empty());
-    CHECK(resource_taken("starfish", "event type=10002 num=0 {broken").empty());
-    CHECK(resource_taken("starfish", "first frame presented (pts 392000000 ns)").empty());
+    auto sound = media_change("starfish", R"(event type=10002 num=0 {"serviceType":"audio","videoSinkType":"unknown","audioSinkType":"main_sound","code":16})");
+    CHECK(sound && sound->taken && !sound->picture);
+    auto all = media_change("starfish", R"(event type=10002 num=0 {"serviceType":"all","videoSinkType":"main_video","audioSinkType":"main_sound","code":16})");
+    CHECK(all && all->taken && all->picture);
+    auto back = media_change("starfish", R"(event type=10001 num=0 {"serviceType":"all","videoSinkType":"main_video","audioSinkType":"main_sound"})");
+    CHECK(back && !back->taken && back->picture);
+    auto sound_back = media_change("starfish", R"(event type=10001 num=0 {"serviceType":"audio","audioSinkType":"main_sound"})");
+    CHECK(sound_back && !sound_back->taken && !sound_back->picture);
+    CHECK(!media_change("starfish", R"(event type=10002 num=0 {"serviceType":"all","videoSinkType":"main_video","audioSinkType":"main_sound","code":8})"));
+    CHECK(!media_change("vplayer", R"(event type=10002 num=0 {"serviceType":"audio","code":16})"));
+    CHECK(!media_change("starfish", R"(event type=100020 num=0 {"serviceType":"audio","code":16})"));
+    CHECK(!media_change("starfish", R"(event type=100010 num=0 {"serviceType":"audio"})"));
+    CHECK(!media_change("starfish", "event type=10002 num=0 {broken"));
+    CHECK(!media_change("starfish", "first frame presented (pts 392000000 ns)"));
 }
 
 TEST("pip: survival mode") {

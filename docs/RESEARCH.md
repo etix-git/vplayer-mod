@@ -636,7 +636,7 @@ event 10002 that Pylon's pipeline gets says both what was taken and when: `"code
 when Lampa played audio (the sound only), `"all"` with `"videoSinkType":"main_video"` when it played video (the
 picture too). Pylon's own switches give it too: `16`/`all` to the old pipeline when the whole screen opens the
 picture again, `8` when the box does. So in the box a `16` means another app: the box pauses
-(`pip::resource_taken`, a log sink in `main.cpp`: the kit only logs the event), and the whole screen plays on.
+(`pip::media_change` now, a log sink in `main.cpp`: the kit only logs the event), and the whole screen plays on.
 With the pause the mute sign said little more, and it needed root: it is gone, with its root query. The
 software decoder gets no such event. A file another app sends while the box shows (a relaunch with `play`) opened
 in the box too; it opens on the whole screen now, a card again.
@@ -676,6 +676,19 @@ The box buttons are bigger (56 px corners, whole screen top-left, × top-right) 
 (80 px) in the centre while paused: it plays on in the box, or reopens the picture if another app took it. Back no
 longer enters the box (the player panel's Back row is only the double press): the box opens from the bar button only
 (the Playback tab's row is gone too), and on the whole screen Back closes the player.
+
+Play in the box after another app took the media (2027-01-02, .98, Reelo over Lampa; the play button clicked
+through a test build's relaunch parameter, since written pointer events reach no app). While Reelo plays in front,
+the TV gives a box nothing: a new pipeline from the box (0.2.3 reopened one when the picture had gone) gets
+Starfish `event type=18 num=601 Scaler Resource Allocation Failed`, the NDL rescue fails the same way, and the
+player took it for a bad file and went down the folder until it closed. `getActivePipelines` (as root) kept
+`MAIN_SCALER` and `MAIN_SOUND` on Reelo's `avconnector` all along. Tearing Pylon's own pipeline down also sends it
+`10002` code 16, which read as another app again. When Reelo closes, the TV gives both back to Pylon's paused
+pipeline by itself, with `event type=10001 num=0 {"serviceType":"all",...}` (no code). So the box now tracks
+both lines (`pip::media_change`): taken, it pauses (black if the picture went); back, its frame shows again; play
+only unpauses, and while they are taken it says "Another app is playing. Stop it, or open the whole screen." (the
+user's choice over going to the whole screen or resuming by itself). Both cases checked on .98: the notice over
+Reelo (box paused, nothing reopened); after Reelo closed, play went on with `MAIN_SCALER`/`MAIN_SOUND` on Pylon.
 
 Test keys without the remote: python3 on the TV writes `input_event`s to the IR remote's device
 (`/dev/input/event1`, "LGE RCU"). Arrows and OK are the usual evdev codes; Back is 412 (`KEY_PREVIOUS`; SDL-webOS's

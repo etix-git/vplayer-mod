@@ -44,7 +44,7 @@
 > - picture in picture: the control bar's button puts the video in a corner over other apps, and the
 >   rest of the screen and the remote go to the app below. The pointer shows buttons in the box:
 >   whole screen, close, and play while paused. The box pauses when another app starts its own video
->   or sound. Corner and size: the player panel → Video. It needs our SDL fork
+>   or sound, and plays on once that app stops. Corner and size: the player panel → Video. It needs our SDL fork
 >   ([etix-git/SDL-webOS](https://github.com/etix-git/SDL-webOS), branch `pylon`)
 > - on a rooted TV, Settings → Root → "Survival mode" runs `scripts/survival-mode.sh`: the TV's memory
 >   manager then closes other apps first, so starting another app does not close Pylon or its box.
