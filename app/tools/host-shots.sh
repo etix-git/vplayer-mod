@@ -180,6 +180,8 @@ SETTINGS='{"ui_font":"fonts/RobotoCondensed-Regular.ttf|fonts/RobotoCondensed-Bo
 clean_start="$settings_open,$(printf 'Down,%.0s' {1..6})wait@300,Right,wait@300"
 shot 65-settings-clean-start "$clean_start,wait@10"
 shot 66-reset-dialog "$clean_start,Return,wait@700,wait@10"
+# Settings → Root with Survival mode on, its row focused (the third).
+SETTINGS='{"survival_mode":true}' shot 69-settings-root-survival "$settings_open,$(printf 'Down,%.0s' {1..5})wait@300,Right,Down,Down,wait@500,wait@10"
 # The subtitles' font in the player's panel (below Size): the row with Roboto Condensed chosen, then its
 # list ("As the interface" first).
 SETTINGS='{"subtitle_font":"fonts/RobotoCondensed-Regular.ttf|fonts/RobotoCondensed-Bold.ttf"}' \
