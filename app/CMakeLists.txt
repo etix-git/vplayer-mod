@@ -139,7 +139,7 @@ add_custom_command(TARGET vplayer POST_BUILD
 
 set(VPLAYER_APPID com.sostk.vplayer)
 set(VPLAYER_TITLE "Pylon")
-set(VPLAYER_VERSION 0.2.3)
+set(VPLAYER_VERSION 0.2.4)
 target_compile_definitions(vplayer PRIVATE VPLAYER_VERSION="${VPLAYER_VERSION}")  # shown by a click on the mark
 # Named in the package's licenses/SOURCE.txt: where this build's corresponding source is published
 # (-DVPLAYER_SOURCE_URL=... for another release).

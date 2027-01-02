@@ -282,9 +282,10 @@ class PlayerScreen : public wnk::ui::Screen {
     void start_pip(wnk::ui::Ui &ui, PipHook on_change);
     void set_pip(wnk::ui::Ui &ui, bool in_box);
     void pip_pointer(wnk::ui::Ui &ui, const wnk::input::PointerEvent &e, wnk::Point at);  // `at`: logical
-    // Another app's media took the TV's sound (or the picture too: the box goes black) from the box: it pauses,
-    // and plays on at the whole screen.
-    void pip_media_taken(bool picture);
+    // Another app's media took the TV's sound (or the picture too: the box goes black) from the box, or gave
+    // them back when it stopped (`taken` false). Taken, the box pauses, and its play button only says so: the
+    // TV gives a box nothing while another app plays in front. Back, play goes on; the whole screen always does.
+    void pip_media_change(bool taken, bool picture);
     bool pip_enabled() const { return static_cast<bool>(on_pip_); }
     bool can_pip() const;  // a video not in its box now
     void enter_pip(wnk::ui::Ui &ui);
@@ -433,7 +434,8 @@ class PlayerScreen : public wnk::ui::Screen {
     wnk::ui::ImageView *pip_close_ = nullptr; // in its top right one, as long
     wnk::ui::ImageView *pip_play_ = nullptr;  // in its middle, as long, while paused
     float pip_buttons_s_ = 0;              // how long they stay
-    bool pip_paused_ = false;              // pip_media_taken paused the box
+    bool pip_paused_ = false;              // pip_media_change paused the box
+    bool pip_taken_ = false;               // another app has the TV's sound or picture, not given back yet
     std::string leave_notice_;  // after an error, for the TV's notification (with on_leave_)
     ui::SplashCover *leave_cover_ = nullptr;  // shown when left with on_leave_, until the app quits
 };

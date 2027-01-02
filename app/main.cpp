@@ -92,21 +92,22 @@ int watch_pip_focus(void *, SDL_Event *ev) {
     return 0;
 }
 
-// KIT-GAP(resource-taken): another app's media took the TV's sound or picture from the player's pipeline
-// (pip::resource_taken, from the kit's Starfish log line; on_frame reads it): in the box, the player pauses.
-std::atomic<int> pip_taken{0};  // 1: the sound, 2: the picture and the sound
-class TakenSink final : public wnk::log::Sink {
+// KIT-GAP(resource-taken): another app's media took the TV's sound or picture from the player's pipeline, or
+// gave them back (pip::media_change, from the kit's Starfish log lines; on_frame reads it): in the box, the
+// player pauses, and plays on only once they are back.
+std::atomic<int> pip_media{0};  // the last change: 1 the sound taken, 2 the picture too; -1, -2 given back
+class MediaSink final : public wnk::log::Sink {
  public:
     void write(const wnk::log::Record &r, const std::string &) override {
-        const std::string what = vplayer::pip::resource_taken(r.category, r.message);
-        if (!what.empty()) pip_taken = what == "all" ? 2 : 1;
+        if (const auto c = vplayer::pip::media_change(r.category, r.message))
+            pip_media = (c->picture ? 2 : 1) * (c->taken ? 1 : -1);
     }
 };
 
 // What picture in picture watches, once it starts: the window's focus and the pipeline's resources.
 void watch_pip() {
     SDL_AddEventWatch(watch_pip_focus, nullptr);
-    if (auto *log = wnk::log::default_logger()) log->add_sink(std::make_unique<TakenSink>());
+    if (auto *log = wnk::log::default_logger()) log->add_sink(std::make_unique<MediaSink>());
 }
 
 // Core dumps: off unless a launch asks for them. The TV's core_pattern is "core": the file goes into
@@ -1049,8 +1050,9 @@ class App : public wnk::app::Delegate {
             WNK_LOGI(kCat, "picture in picture: window focus gained%s", in_pip_box() ? " in the box" : "");
             if (in_pip_box()) give_focus_back("focus");
         }
-        if (const int taken = pip_taken.exchange(0); taken != 0)
-            if (auto *p = pip_player(); p != nullptr && p->pip()) p->pip_media_taken(taken == 2);
+        if (const int media = pip_media.exchange(0); media != 0)
+            if (auto *p = pip_player(); p != nullptr && p->pip())
+                p->pip_media_change(media > 0, media == 2 || media == -2);
         if (quit_at_ && std::chrono::steady_clock::now() >= *quit_at_) {  // reset_everything
             quit_at_.reset();
             WNK_LOGI(kCat, "reset: quitting");

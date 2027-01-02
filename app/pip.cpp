@@ -47,14 +47,18 @@ std::string survival_command(const std::string &app_dir, const std::vector<std::
     return command;
 }
 
-std::string resource_taken(std::string_view category, std::string_view message) {
-    constexpr std::string_view kEvent = "event type=10002 ";
-    if (category != "starfish" || message.substr(0, kEvent.size()) != kEvent) return {};
+std::optional<MediaChange> media_change(std::string_view category, std::string_view message) {
+    constexpr std::string_view kTaken = "event type=10002 ", kBack = "event type=10001 ";
+    if (category != "starfish") return std::nullopt;
+    const bool taken = message.substr(0, kTaken.size()) == kTaken;
+    if (!taken && message.substr(0, kBack.size()) != kBack) return std::nullopt;
     const auto brace = message.find('{');
-    if (brace == std::string_view::npos) return {};
+    if (brace == std::string_view::npos) return std::nullopt;
     const auto j = nlohmann::json::parse(message.begin() + brace, message.end(), nullptr, false);
-    if (!j.is_object() || j.value("code", 0) != 16) return {};
-    return j.value("serviceType", std::string());
+    if (!j.is_object() || (taken && j.value("code", 0) != 16)) return std::nullopt;
+    const std::string service = j.value("serviceType", std::string());
+    if (service.empty()) return std::nullopt;
+    return MediaChange{taken, service == "all"};
 }
 
 }  // namespace vplayer::pip

@@ -35,10 +35,14 @@ wnk::Rect box(int corner, int size);
 std::string region(const wnk::Rect &box);
 
 // KIT-GAP(resource-taken): the media server took the sound or the picture from Pylon's pipeline (another app's
-// media, or Pylon's own next pipeline). The kit only logs it, as the Starfish line "event type=10002 num=0
-// {...,"code":16}" (its ResourceLost comes from NDL only), so a log sink reads it (main.cpp). The line's
-// serviceType: "audio" (the sound) or "all" (the picture too); empty for any other line.
-std::string resource_taken(std::string_view category, std::string_view message);
+// media, or Pylon's own next pipeline), or gave them back when that app stopped. The kit only logs these, as the
+// Starfish lines "event type=10002 num=0 {...,"code":16}" and "event type=10001 num=0 {...}" (its ResourceLost
+// comes from NDL only), so a log sink reads them (main.cpp). serviceType "audio": the sound, "all": the picture too.
+struct MediaChange {
+    bool taken = false;    // else given back
+    bool picture = false;  // the picture too
+};
+std::optional<MediaChange> media_change(std::string_view category, std::string_view message);
 
 // Settings → Root → Survival mode: the package's scripts/survival-mode.sh, run as root (root_usb.hpp root_exec),
 // puts Pylon in the memory manager's input lists, so that another app's start closes other apps before it
