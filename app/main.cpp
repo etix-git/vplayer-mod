@@ -27,6 +27,7 @@
 #include "toast_place.hpp"
 #include "tr.hpp"
 #include "pages.hpp"
+#include "pip.hpp"
 #include "player/hw_playback.hpp"
 #include "player/player_screen.hpp"
 #include "ui/backdrop.hpp"
@@ -51,6 +52,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -74,6 +76,38 @@ namespace vui = vplayer::ui;
 namespace input = wnk::input;
 
 constexpr const char *kCat = "vplayer";
+
+// Picture in picture (pip.hpp): the window takes the pointer in the box only and leaves the remote to
+// the app below (in the box), or takes both on the whole screen.
+void set_pip_window(bool in_box, const wnk::Rect &box) {
+    SDL_SetHint("SDL_WEBOS_SURFACE_PROPS", in_box ? "needFocus=false" : "needFocus=true");
+    SDL_SetHint("SDL_WEBOS_INPUT_REGION", in_box ? vplayer::pip::region(box).c_str() : "");
+}
+
+// The window got the focus (an SDL event watch sets it, on_frame reads it): in the box, the remote goes
+// back to the app below.
+std::atomic<bool> pip_focus_gained{false};
+int watch_pip_focus(void *, SDL_Event *ev) {
+    if (ev->type == SDL_WINDOWEVENT && ev->window.event == SDL_WINDOWEVENT_FOCUS_GAINED) pip_focus_gained = true;
+    return 0;
+}
+
+// KIT-GAP(resource-taken): another app's media took the TV's sound or picture from the player's pipeline
+// (pip::resource_taken, from the kit's Starfish log line; on_frame reads it): in the box, the player pauses.
+std::atomic<int> pip_taken{0};  // 1: the sound, 2: the picture and the sound
+class TakenSink final : public wnk::log::Sink {
+ public:
+    void write(const wnk::log::Record &r, const std::string &) override {
+        const std::string what = vplayer::pip::resource_taken(r.category, r.message);
+        if (!what.empty()) pip_taken = what == "all" ? 2 : 1;
+    }
+};
+
+// What picture in picture watches, once it starts: the window's focus and the pipeline's resources.
+void watch_pip() {
+    SDL_AddEventWatch(watch_pip_focus, nullptr);
+    if (auto *log = wnk::log::default_logger()) log->add_sink(std::make_unique<TakenSink>());
+}
 
 // Core dumps: off unless a launch asks for them. The TV's core_pattern is "core": the file goes into
 // the process's folder, the app's own, where four crashes left 1.5 GB (sparse, 233 MB on the disk)
@@ -471,7 +505,12 @@ class App : public wnk::app::Delegate {
  public:
     // `toast_place`: where toasts show in this run, as main() put them in the theme (toast_place.hpp);
     // `font`: the interface's font main() gave the kit.
-    App(int toast_place, StartFont font) : start_font_(std::move(font)) { services_.toast_place = toast_place; }
+    // `pip`: the window started as picture in picture (pip.hpp), for the launch's file.
+    App(int toast_place, StartFont font, bool pip) : start_font_(std::move(font)), pip_(pip), pip_launch_(pip), floating_(pip) {
+        services_.toast_place = toast_place;
+        if (pip_) watch_pip();
+        if (const char *type = SDL_GetHint("SDL_WEBOS_WINDOW_TYPE"); pip_ && type != nullptr) box_type_ = type;
+    }
 
     bool on_action(wnk::app::Context &ctx, const input::ActionEvent &e) override {
         // The remote's play keys pause and resume the music in the background, from any screen.
@@ -656,6 +695,7 @@ class App : public wnk::app::Delegate {
             background_.reset(static_cast<vplayer::PlayerScreen *>(s.release()));
             show_now_playing(u);
         };
+        services_.enter_pip = [this](Ui &u) { enter_pip(u); };
         services_.background_closed = [this](Ui &u) {
             // Called from the screen's own update: retired, destroyed after the frame.
             if (background_) u.retire(std::move(background_));
@@ -741,6 +781,7 @@ class App : public wnk::app::Delegate {
                     vplayer::save_settings(store_, settings_, ctx.pool());
                 }
                 check_tv_player();
+                if (settings_.survival_mode) run_survival_script(ctx, true);  // its mount went with a TV restart
                 main_->apply_view_prefs(ctx.ui());
                 main_->set_clock(settings_);
                 history_.set_resume(settings_.resume);
@@ -781,6 +822,10 @@ class App : public wnk::app::Delegate {
     // Home, or another app in front: the playing video or music pauses (webOS would let it play on,
     // unseen). It stays paused on return.
     void on_lifecycle(wnk::app::Context &, const wnk::app::Lifecycle::Transition &t) override {
+        if (window_switch_) {  // pip_window's own hide and show: no pause
+            if (t.to != wnk::app::State::Suspended) window_switch_ = false;
+            return;
+        }
         if (t.to != wnk::app::State::Suspended) return;
         if (nav_ != nullptr)
             if (auto *p = dynamic_cast<vplayer::PlayerScreen *>(nav_->top())) p->pause_for_background();
@@ -839,12 +884,40 @@ class App : public wnk::app::Delegate {
             });
     }
 
+    // Settings → Survival mode (pip.hpp): the script as root with on (and the IDs) or off; its error as a toast.
+    void run_survival_script(wnk::app::Context &ctx, bool on) {
+        if constexpr (!wnk::platform::kIsWebOS) return;
+        std::vector<std::string> ids;
+        if (on) {
+            ids.emplace_back(vplayer::kPylonId);
+            if (settings_.replace_tv_player) ids.emplace_back(vplayer::kTvPlayerId);  // Pylon runs as Media Player too
+        }
+        const std::string command = vplayer::pip::survival_command(ctx.launch().app_dir, ids);
+        if (command.empty()) {
+            WNK_LOGW(kCat, "survival mode: not run, a quote in the app's folder %s", ctx.launch().app_dir.c_str());
+            return;
+        }
+        WNK_LOGI(kCat, "survival mode: running %s", command.c_str());
+        wnk::async::run_then_post<vplayer::ExecResult>(
+            ctx.pool(), ctx.dispatcher(), lifetime_.weak(), cancel_.token(),
+            [command](const wnk::async::CancellationToken &) { return vplayer::root_exec(command); },
+            [&ctx](vplayer::ExecResult r) {
+                const std::string why = r.err.empty() ? r.why : r.err;
+                WNK_LOGI(kCat, "survival mode: %s%s", r.ok ? "done" : "failed: ", r.ok ? "" : why.c_str());
+                if (!r.ok) ctx.ui().toast(tr("Survival mode did not switch: {reason}", {{"reason", why}}), 8000);
+            });
+    }
+
     // KIT-GAP(late-release): drops the repeat SDL-webOS adds when a key-up comes late (one press moved
     // two places), and a held key's repeats past one a frame (kit_compat/key_filter.hpp). The kit's key
     // mapper still pairs the release with the press.
     // The time from a press to its frame on screen is logged (on_frame), and per key-up the repeats
     // dropped since: many with the key-up mean the TV handed it over late.
     bool on_key(wnk::app::Context &ctx, const wnk::input::KeyEvent &e) override {
+        if (in_pip_box()) {  // a key reached the box: not Pylon's, the remote goes back to the app below
+            if (e.down) give_focus_back("key");
+            return true;
+        }
         using Verdict = vplayer::compat::RepeatFilter::Verdict;
         const bool repeat = e.down && e.repeat;
         const Verdict v = key_filter_.check(e, repeat && vplayer::compat::release_queued(e.scancode));
@@ -871,6 +944,12 @@ class App : public wnk::app::Delegate {
         using T = wnk::input::PointerEvent::Type;
         if (e.type == T::Move || e.type == T::Press || e.type == T::Release || e.type == T::Wheel)
             last_input_ = std::chrono::steady_clock::now();
+        // Picture in picture: the box's close button and the click that brings the whole screen. The
+        // window takes the pointer only in the box on the TV.
+        if (auto *p = pip_player(); p != nullptr && p->pip()) {
+            p->pip_pointer(ctx.ui(), e, ctx.ui().renderer().mapping().to_logical({e.x, e.y}));
+            return true;
+        }
         if ((e.type == T::Press || e.type == T::Release) && e.button == 1 && main_ != nullptr && nav_ != nullptr &&
             nav_->top() == main_ && ctx.ui().top_dialog() == nullptr) {
             main_->rail().logo_pointer(ctx.ui(), e.type == T::Press,
@@ -881,6 +960,59 @@ class App : public wnk::app::Delegate {
     bool on_gamepad(wnk::app::Context &ctx, const wnk::input::GamepadEvent &e) override {
         last_input_ = std::chrono::steady_clock::now();
         return wnk::app::Delegate::on_gamepad(ctx, e);
+    }
+
+    // Picture in picture from the player's control bar (pip.hpp): the card becomes a floating window
+    // (pip_window) over the app the TV shows once the card is gone. Leaving the player then quits, as
+    // after a "pip" launch.
+    void enter_pip(Ui &ui) {
+        auto *p = nav_ != nullptr ? dynamic_cast<vplayer::PlayerScreen *>(nav_->top()) : nullptr;
+        if (p == nullptr || p->pip_enabled()) return;
+        WNK_LOGI(kCat, "picture in picture: from the player");
+        if (!pip_) watch_pip();
+        pip_ = true;
+        p->set_on_leave([this](Ui &, std::function<void()> release, const std::string &notice) {
+            quit_after_player(std::move(release), notice);
+        });
+        SDL_SetHint("SDL_VIDEO_EGL_ALLOW_TRANSPARENCY", "1");  // no opaque region from now on
+        p->start_pip(ui, [this](bool in_box, const wnk::Rect &box) { return pip_window(in_box, box); });
+    }
+
+    // The player's box and its whole screen (PlayerScreen::set_pip): in the box a floating window with
+    // the box's input region and no focus; on the whole screen a card again, the app in front, which the
+    // TV gives the sound back to (the app below may have taken it). A new type means a new surface (the
+    // fork's hide and show: the compositor's card view disables the item it lets go of), without the
+    // pause hiding brings; true then, for the player to open the TV's picture again on it.
+    bool pip_window(bool in_box, const wnk::Rect &box) {
+        set_pip_window(in_box, box);
+        if (in_box == floating_) return false;
+        floating_ = in_box;
+        SDL_SetHint("SDL_WEBOS_WINDOW_TYPE", in_box ? box_type_.c_str() : "_WEBOS_WINDOW_TYPE_CARD");
+        SDL_Window *w = SDL_GL_GetCurrentWindow();
+        if (w == nullptr) return false;
+        window_switch_ = true;
+        SDL_HideWindow(w);
+        SDL_ShowWindow(w);
+        return true;
+    }
+
+    // Picture in picture (pip.hpp): the player on top when it plays in the box or came from one.
+    vplayer::PlayerScreen *pip_player() const {
+        if (!pip_ || nav_ == nullptr) return nullptr;
+        auto *p = dynamic_cast<vplayer::PlayerScreen *>(nav_->top());
+        return p != nullptr && p->pip_enabled() ? p : nullptr;
+    }
+    // The window is the box (the player in it, or not open yet).
+    bool in_pip_box() const { return floating_; }
+    // The compositor gives a new window the remote though it asked for no focus (webocu-shades saw it
+    // on the webOS Hub): needFocus again, true then false, hands it back. At most once a second.
+    void give_focus_back(const char *why) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - refocus_at_ < std::chrono::seconds(1)) return;
+        refocus_at_ = now;
+        WNK_LOGI(kCat, "picture in picture: the remote back to the app below (%s)", why);
+        SDL_SetHint("SDL_WEBOS_SURFACE_PROPS", "needFocus=true");
+        SDL_SetHint("SDL_WEBOS_SURFACE_PROPS", "needFocus=false");
     }
 
     // Every frame is presented (main(): redraw_on_change), but at rest only every second one at 60 Hz,
@@ -913,6 +1045,12 @@ class App : public wnk::app::Delegate {
 
     void on_frame(wnk::app::Context &ctx, float dt) override {
         pace_frame(ctx);
+        if (pip_focus_gained.exchange(false)) {
+            WNK_LOGI(kCat, "picture in picture: window focus gained%s", in_pip_box() ? " in the box" : "");
+            if (in_pip_box()) give_focus_back("focus");
+        }
+        if (const int taken = pip_taken.exchange(0); taken != 0)
+            if (auto *p = pip_player(); p != nullptr && p->pip()) p->pip_media_taken(taken == 2);
         if (quit_at_ && std::chrono::steady_clock::now() >= *quit_at_) {  // reset_everything
             quit_at_.reset();
             WNK_LOGI(kCat, "reset: quitting");
@@ -1148,6 +1286,7 @@ class App : public wnk::app::Delegate {
     void start_launch(wnk::app::Context &ctx, const nlohmann::json &j, LaunchPlay l) {
         launch_exit_ = true;
         if (auto oc = j.find("onClose"); oc != j.end() && oc->is_string()) launch_exit_ = oc->get<std::string>() != "back";
+        if (pip_) launch_exit_ = true;  // the picture-in-picture window suits the player only
         if (vlc_info_) {
             play_launch(ctx.ui(), std::move(l));  // the engine is up (a relaunch)
             return;
@@ -1193,6 +1332,14 @@ class App : public wnk::app::Delegate {
             });
         }
         if (!group.empty()) player->set_group(group);
+        // A "pip" launch's file plays in the box; one another app sends later (a relaunch) on the whole
+        // screen, a card again if the box shows.
+        if (origin == vplayer::PlayOrigin::Launch && pip_launch_) {
+            pip_launch_ = false;
+            player->enable_pip([this](bool in_box, const wnk::Rect &box) { return pip_window(in_box, box); });
+        } else if (floating_) {
+            pip_window(false, wnk::Rect{});
+        }
         for (const auto &[path, sub] : pending_subtitles_) player->add_subtitle_for(path, sub);
         pending_subtitles_.clear();
         if (pending_panel_ >= 0) player->open_panel_when_playing(pending_panel_);
@@ -1673,6 +1820,12 @@ class App : public wnk::app::Delegate {
                                       run_tv_player_script(*services_.ctx, on);
                                   })
             .set_description(tr("Runs scripts/default-player.sh"));
+        body.add<wnk::ui::Toggle>(tr("Survival mode"), settings_.survival_mode, [this](Ui &, bool on) {
+                settings_.survival_mode = on;
+                vplayer::save_settings(store_, settings_, services_.ctx->pool());
+                run_survival_script(*services_.ctx, on);
+            })
+            .set_description(tr("Other apps close first when the TV needs memory. Runs scripts/survival-mode.sh"));
         // Pylon as it was when installed (reset_everything), after a question.
         section(N_("Clean start"));
         body.add<wnk::ui::ValueRow>(tr("Reset all settings"), std::string(), [this](Ui &u) { confirm_reset(u); })
@@ -1704,7 +1857,8 @@ class App : public wnk::app::Delegate {
         WNK_LOGI(kCat, "reset: everything, as after install");
         if (background_) background_->close(ui);  // its last position is recorded before the history goes
         const bool tv_player = settings_.replace_tv_player || vplayer::tv_player_replaced(read_file("/proc/1/mounts"));
-        settings_ = vplayer::AppSettings{};  // USB sharing off too: drives shared already stay mounted
+        if (settings_.survival_mode) run_survival_script(ctx, false);
+        settings_ = vplayer::AppSettings{};  // USB sharing off too: its mounts stay till a restart
         std::vector<std::string> dirs;
         for (const char *name : {"prefs", "thumbs", "stills", "subtitles", "tags"})
             if (const std::string d = app_dir_for(ctx, name); !d.empty()) dirs.push_back(d);
@@ -1801,6 +1955,12 @@ class App : public wnk::app::Delegate {
     std::vector<std::string> vlc_options_;
     int pending_panel_ = -1;
     bool launch_exit_ = true;  // a player started by launch parameters quits the app when left
+    bool pip_ = false;  // the window is picture in picture (pip.hpp): from the start, or enter_pip
+    bool pip_launch_ = false;  // a "pip" launch whose file is not open yet
+    bool floating_ = false;  // the window's type now is box_type_ (pip_window)
+    std::string box_type_ = vplayer::pip::kWindowType;  // the box's window type: floating, or a "pip" launch's
+    bool window_switch_ = false;  // pip_window hid and showed the window: the lifecycle's pause skipped
+    std::chrono::steady_clock::time_point refocus_at_{};  // give_focus_back
     vplayer::HwOptions hw_;
     bool hw_available_ = false;
     std::string decoder_ = "auto";
@@ -1824,6 +1984,7 @@ int main(int argc, char **argv) {
     // The interface's font: the kit loads it once too (font_catalog.hpp).
     StartFont font;
     std::string app_dir;
+    std::optional<std::string> pip;  // the window type, for picture in picture
     {
         const auto launch = wnk::platform::read_launch_info(argc, argv, config.fallback_app_id);
         const std::string prefs = theme_cache_dir(launch.app_dir, launch.app_id);
@@ -1836,6 +1997,15 @@ int main(int argc, char **argv) {
         bar_top = vplayer::read_bar_top_cache(prefs);
         app_dir = launch.app_dir;
         font = start_font(app_dir, prefs);
+        pip = vplayer::pip::window_type(launch.params_json);
+    }
+    // Picture in picture (pip.hpp): the window's type, focus and input region, before the kit makes it.
+    // No pointer at all until the player puts its box there (set_pip_window).
+    if (pip) {
+        SDL_SetHint("SDL_WEBOS_WINDOW_TYPE", pip->c_str());
+        SDL_SetHint("SDL_WEBOS_SURFACE_PROPS", "needFocus=false");
+        SDL_SetHint("SDL_WEBOS_INPUT_REGION", "none");
+        SDL_SetHint("SDL_VIDEO_EGL_ALLOW_TRANSPARENCY", "1");  // no opaque region: the app below shows
     }
     config.theme = vplayer::ui::make_theme();
     config.theme.toast_bottom = vplayer::toast_bottom_for(
@@ -1857,5 +2027,7 @@ int main(int argc, char **argv) {
     // presenting every frame as video plays, swapped in 15-50 ms. At rest about 30 a second
     // (App::pace_frame).
     config.redraw_on_change = false;
-    return wnk::app::run(argc, argv, config, [toast_place, font] { return std::make_unique<App>(toast_place, font); });
+    const bool in_pip = pip.has_value();
+    return wnk::app::run(argc, argv, config,
+                         [toast_place, font, in_pip] { return std::make_unique<App>(toast_place, font, in_pip); });
 }

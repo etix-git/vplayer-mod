@@ -33,7 +33,9 @@
       "binaryDir": "${sourceDir}/build/webos-release",
       "toolchainFile": "$env{WEBOS_NDK}/share/buildroot/toolchainfile.cmake",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
+        "CMAKE_BUILD_TYPE": "Release",
+        "WNK_SDL_WEBOS_REPO": "https://github.com/etix-git/SDL-webOS.git",
+        "WNK_SDL_WEBOS_TAG": "3522dec643e5500727f469732a127ae2895b53ba"
       }
     }
   ],

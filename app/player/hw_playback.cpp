@@ -264,6 +264,10 @@ class HwPlayback final : public Playback {
         apply_area();
         return true;
     }
+    void set_picture_box(const wnk::Rect &box) override {
+        box_ = box;
+        apply_area();
+    }
     bool set_subtitle_look(const SubtitleLook &look) override {
         if (look == look_) return false;
         look_ = look;
@@ -392,35 +396,42 @@ class HwPlayback final : public Playback {
     int area_mode_ = 0;  // AspectMode: Fit
     float area_zoom_ = 1;
     float area_crop_ = 0;
+    wnk::Rect box_{0, 0, 1920, 1080};  // set_picture_box
     SubtitleLook look_;
     std::string backend_name_, error_;
 
     // The picture's rectangle in the TV's 1920x1080 app space for the aspect mode and zoom (modes as
-    // VideoView's: Fit, Fill, 16:9, 4:3, 21:9, Stretch). Fill and zoom reach past the screen's edges.
+    // VideoView's: Fit, Fill, 16:9, 4:3, 21:9, Stretch), in the box (the whole screen, or picture in
+    // picture). Fill and zoom reach past the screen's edges. In a smaller box the picture only fits, at
+    // the mode's ratio: the TV cuts the picture at the screen's edges, not at the box's.
     void apply_area() {
         if (!controller_) return;
         const auto s = controller_->snapshot();
         const int vw = s.format.video ? s.format.video->width : 0, vh = s.format.video ? s.format.video->height : 0;
         if (vw <= 0 || vh <= 0) {
-            controller_->set_video_area({0, 0, 1920, 1080});
+            controller_->set_video_area(box_);
             return;
         }
-        const float screen = 1920.0f / 1080.0f;
+        const bool whole = box_.x == 0 && box_.y == 0 && box_.w == 1920 && box_.h == 1080;
+        const int mode = whole || area_mode_ != 1 ? area_mode_ : 0;  // Fill would reach past the box
+        const float screen = box_.w / box_.h;
         float dar = static_cast<float>(vw) / static_cast<float>(vh);
-        if (area_mode_ == 2) dar = 16.0f / 9;
-        if (area_mode_ == 3) dar = 4.0f / 3;
-        if (area_mode_ == 4) dar = 21.0f / 9;
+        if (mode == 2) dar = 16.0f / 9;
+        if (mode == 3) dar = 4.0f / 3;
+        if (mode == 4) dar = 21.0f / 9;
         float grow_x = 1, grow_y = 1;
-        crop_scale(dar, area_crop_, &dar, &grow_x, &grow_y);
-        float w = 1920, h = 1080;
-        if (area_mode_ == 1) {  // Fill: cover the screen
-            if (dar > screen) w = 1080 * dar; else h = 1920 / dar;
-        } else if (area_mode_ != 5) {  // fit, at the mode's ratio (Stretch: the whole screen)
-            if (dar > screen) h = 1920 / dar; else w = 1080 * dar;
+        if (whole) crop_scale(dar, area_crop_, &dar, &grow_x, &grow_y);
+        float w = box_.w, h = box_.h;
+        if (mode == 1) {  // Fill: cover the screen
+            if (dar > screen) w = box_.h * dar; else h = box_.w / dar;
+        } else if (mode != 5) {  // fit, at the mode's ratio (Stretch: the whole box)
+            if (dar > screen) h = box_.w / dar; else w = box_.h * dar;
         }
-        w *= area_zoom_ * grow_x;
-        h *= area_zoom_ * grow_y;
-        controller_->set_video_area({(1920 - w) / 2, (1080 - h) / 2, w, h});
+        if (whole) {
+            w *= area_zoom_ * grow_x;
+            h *= area_zoom_ * grow_y;
+        }
+        controller_->set_video_area({box_.x + (box_.w - w) / 2, box_.y + (box_.h - h) / 2, w, h});
     }
     bool paused_ = false;
     bool played_ = false;  // set on the main thread by the state callback

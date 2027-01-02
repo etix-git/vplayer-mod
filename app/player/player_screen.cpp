@@ -13,6 +13,7 @@
 #include "vlc_engine.hpp"
 
 #include "network.hpp"
+#include "pip.hpp"
 
 #include "music.hpp"
 #include "thumbnails.hpp"
@@ -67,6 +68,9 @@ constexpr int64_t kSkipMs = 10000, kJumpMs = 30000;
 const Color &kPanel = col::panel;
 const Color &kSheet = col::sheet;
 const Color &kButton = col::raised;  // opaque: nothing in the player is see-through
+// Picture in picture's buttons (PlayerScreen::show_pip_buttons): the corners' and the middle one's size, and
+// how far the corners' are from the box's edges.
+constexpr float kPipButton = 56, kPipPlay = 80, kPipInset = 14;
 
 const float kSpeeds[] = {0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 3.0f, 4.0f};
 const std::vector<std::string> kSpeedNames = {"0.25×", "0.5×", "0.75×", "1×", "1.25×", "1.5×", "1.75×", "2×", "3×", "4×"};
@@ -918,6 +922,14 @@ class PlayerPanel : public View {
                 screen_.settings().deinterlace = i;
                 screen_.playback()->set_deinterlace(kDeinterlace[i]);
             });
+        }
+        // Picture in picture's box, for every file (pip.hpp): taken at the next return to the box.
+        section(tr("PICTURE IN PICTURE"));
+        rows_->add<ui::CachedChoice>(tr("Corner"), std::vector<std::string>{tr("Top left"), tr("Top right"), tr("Bottom left"), tr("Bottom right")},
+                                     screen_.pip_corner(), [this](Ui &, int i) { screen_.set_pip_place(i, screen_.pip_size()); });
+        rows_->add<ui::CachedChoice>(tr("Size"), std::vector<std::string>{"XS", "S", "M", "L", "XL"}, screen_.pip_size(),
+                                     [this](Ui &, int i) { screen_.set_pip_place(screen_.pip_corner(), i); });
+        if (p.can_filter_video()) {
             section(tr("ADJUSTMENTS"));
             rows_->add<Toggle>(tr("Adjust colours"), st.adjust.enabled, [this](Ui &ui, bool on) {
                 screen_.settings().adjust.enabled = on;
@@ -1537,6 +1549,8 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
     speed_btn_ = &right.add<PillButton>("1×", tr("Speed"), [this](Ui &u) { open_panel(u, PlayerPanel::TabPlayback); });
     speed_btn_->set_align(Align::Start, Align::Center);
     round(right, "aspect", tr("Picture"), [this](Ui &u) { open_panel(u, PlayerPanel::TabVideo); }).name = "player.picture";
+    pip_btn_ = static_cast<ui::IconButton *>(&round(right, "pip", tr("Picture in picture"), [this](Ui &u) { enter_pip(u); }));
+    pip_btn_->name = "player.pip";
     round(right, "more", tr("More"), [this](Ui &u) { open_panel(u, PlayerPanel::TabInfo); }).name = "player.more";
 
     // ---- the side panel (hidden until opened) ----
@@ -1545,6 +1559,21 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
     panel_ = &holder.add<PlayerPanel>(*this);
     panel_->set_visible(false);
     panel_->name = "player.panel";
+
+    // Picture in picture: the whole-screen and close buttons in the box's top corners, and play in its
+    // middle while paused (pip_pointer: the pointer only, the remote is the app below's there). Their round
+    // backing is in the pictures, whatever the theme (a glass one's buttons are all but clear over a video);
+    // the focus's colour under it on the one under the pointer.
+    pip_full_ = &add<ImageView>(ui::icon("pip-full"));
+    pip_close_ = &add<ImageView>(ui::icon("pip-close"));
+    pip_play_ = &add<ImageView>(ui::icon("pip-play"));
+    for (ImageView *b : {pip_full_, pip_close_, pip_play_}) {
+        const float size = b == pip_play_ ? kPipPlay : kPipButton;
+        b->set_fit(ImageFit::Contain);
+        b->set_size(size, size);
+        b->set_align(Align::Start, Align::Start);
+        b->set_visible(false);
+    }
 
     // Over everything: a black screen once a player another app started is left (close()).
     leave_cover_ = &add<ui::SplashCover>();
@@ -1562,6 +1591,8 @@ PlayerScreen::PlayerScreen(Services &services, Navigator &nav, Opener open, std:
         double_back_ = s_.settings->double_back;
         look_ = s_.settings->subtitles;
         clock_ = s_.settings->clock;
+        pip_corner_ = s_.settings->pip_corner;
+        pip_size_ = s_.settings->pip_size;
     }
     panel_->set_tabs_mode(panel_tabs_);
     apply_bar_look();
@@ -1695,11 +1726,11 @@ void PlayerScreen::reset_player_look(Ui &ui) {
 }
 
 void PlayerScreen::store_player_look() {
-    if ((!bar_dirty_ && !look_dirty_ && !clock_dirty_) || !s_.update_settings) return;
-    bar_dirty_ = look_dirty_ = clock_dirty_ = false;
+    if ((!bar_dirty_ && !look_dirty_ && !clock_dirty_ && !pip_dirty_) || !s_.update_settings) return;
+    bar_dirty_ = look_dirty_ = clock_dirty_ = pip_dirty_ = false;
     s_.update_settings([opacity = bar_opacity_, margin = bar_margin_, hide = bar_hide_s_, skip = skip_buttons_,
                         size = bar_percent_, play = play_colour_, tabs = panel_tabs_, back = double_back_,
-                        look = look_, clock = clock_](AppSettings &a) {
+                        look = look_, clock = clock_, pip_corner = pip_corner_, pip_size = pip_size_](AppSettings &a) {
         a.bar_opacity = opacity;
         a.bar_margin = margin;
         a.bar_hide_s = hide;
@@ -1710,6 +1741,8 @@ void PlayerScreen::store_player_look() {
         a.double_back = back;
         a.subtitles = look;
         a.clock = clock;
+        a.pip_corner = pip_corner;
+        a.pip_size = pip_size;
     });
     if (s_.store_bar_top) s_.store_bar_top(bar_top());
 }
@@ -1732,7 +1765,7 @@ void PlayerScreen::change_clock_look(const std::function<void(ClockLook &)> &cha
 
 void PlayerScreen::apply_clock_look() {
     clock_view_->set_look(clock_);
-    clock_view_->set_visible(clock_.show);
+    clock_view_->set_visible(clock_.show && !pip_);
 }
 
 void PlayerScreen::change_subtitle_look(Ui &ui, const std::function<void(SubtitleLook &)> &change) {
@@ -1795,6 +1828,11 @@ void PlayerScreen::on_show(Ui &ui) {
     }
     start(ui);
     ui.focus(play_);
+    if (pip_) {  // picture in picture from the start: no controls over the app below, not even fading
+        hide_controls(ui, "picture in picture");
+        overlay_alpha_ = overlay_target_ = 0;
+        overlay_->set_opacity(0);
+    }
 }
 
 void PlayerScreen::on_hide(Ui &ui) {
@@ -1876,12 +1914,12 @@ void PlayerScreen::start(Ui &ui) {
     apply_subtitle_look(ui);
     subs_track_ = -2;
     subs_size_ = {0, 0};
-    set_background(plane ? std::nullopt : std::optional<Color>(render::kBlack));
-    ui.set_clear_color(plane ? std::optional<Color>(render::kTransparent) : std::nullopt);
+    place_picture(ui);  // the background: transparent where the TV's picture shows, or outside the box
     title_->set_text(display_name(e.name));
     const bool audio = e.kind == platform::FileKind::Audio && e.path.find("://") == std::string::npos;
     audio_file_ = audio;
     art_->set_visible(audio && settings_.visual == 0);  // a visualisation shows instead
+    pip_btn_->set_visible(can_pip());  // a picture to put in a corner
     if (audio) {
         std::vector<platform::FileEntry> siblings;
         std::string err;
@@ -2463,7 +2501,7 @@ void PlayerScreen::reopen(Ui &ui, const std::string &notice) {
     start_at_ms_ = playback_->time_ms();
     reopen_ = Reopen{playback_->audio_track(), playback_->subtitle_track(), settings_.audio_delay_ms,
                      settings_.subtitle_delay_ms};
-    ui.toast(notice);
+    if (!notice.empty()) ui.toast(notice);
     stop_current();
     start(ui);
     if (!playback_) reopen_.reset();
@@ -2617,7 +2655,7 @@ void PlayerScreen::place_second_subtitle() {
     const bool bar = overlay_->visible() && overlay_alpha_ > 0.5f;
     const float margin = look_.position == SubtitleLook::Top ? std::max(look_.margin / 1080.0f, bar ? 0.28f * bar_scale() : 0.0f)
                                                              : (bar ? 0.70f : 0.80f);
-    Rect video = frame();
+    Rect video = picture_box();
     const auto size = playback_->video_size();
     if (size.first > 0 && size.second > 0) {  // on the picture
         const float scale = std::min(video.w / size.first, video.h / size.second);
@@ -2652,7 +2690,7 @@ void PlayerScreen::update_subtitles(float dt) {
     const auto size = playback_->video_size();
     if (size != subs_size_ && size.first > 0 && size.second > 0) {
         subs_size_ = size;
-        const Rect f = frame();
+        const Rect f = picture_box();
         const float scale = std::min(f.w / size.first, f.h / size.second);
         const float w = size.first * scale, h = size.second * scale;
         subs_->set_video_rect({f.x + (f.w - w) / 2, f.y + (f.h - h) / 2, w, h});
@@ -2697,6 +2735,7 @@ void PlayerScreen::update_subtitles(float dt) {
 
 void PlayerScreen::show_controls(Ui &ui, bool focus_play) {
     if (background_) return;  // out of the screens: nothing to focus
+    if (pip_) return;         // in the picture-in-picture box: the app below has the remote
     idle_s_ = 0;
     overlay_target_ = 1;
     if (!controls_) {
@@ -2726,16 +2765,20 @@ void PlayerScreen::close(Ui &ui) {
         // Started by another app: the app quits once the playback is released and the history
         // stored (the hook orders that). A black screen shows meanwhile, as when the app started:
         // opaque, over the TV decoder's plane too, and it takes the keys pressed until the app is gone.
+        // Not in the picture-in-picture box: there the app below stays in sight, the window empty.
         remember_position();
         auto held = std::make_shared<std::shared_ptr<Playback>>(std::move(playback_));
         for (View *v : {static_cast<View *>(video_), static_cast<View *>(art_), static_cast<View *>(subs_),
                         static_cast<View *>(spinner_), static_cast<View *>(clock_view_), teletext_box_, overlay_,
-                        static_cast<View *>(panel_)})
+                        static_cast<View *>(panel_), static_cast<View *>(pip_full_), static_cast<View *>(pip_close_),
+                        static_cast<View *>(pip_play_)})
             v->set_visible(false);
-        set_background(render::kBlack);
-        ui.set_clear_color(render::kBlack);
-        leave_cover_->set_visible(true);
-        ui.focus(leave_cover_);
+        if (!pip_) {
+            set_background(render::kBlack);
+            ui.set_clear_color(render::kBlack);
+            leave_cover_->set_visible(true);
+            ui.focus(leave_cover_);
+        }
         LeaveHook hook = std::move(on_leave_);
         on_leave_ = nullptr;
         hook(ui, [held] { held->reset(); }, leave_notice_);
@@ -2781,6 +2824,140 @@ void PlayerScreen::apply_picture() {
     video_->set_crop(crop);
     video_->set_transform(settings_.rotate, settings_.mirror);
     if (playback_) playback_->set_picture_area(static_cast<int>(settings_.aspect), zoom, crop);
+}
+
+void PlayerScreen::enable_pip(PipHook on_change) {
+    pip_ = true;
+    on_pip_ = std::move(on_change);
+    on_pip_(true, pip_box());
+}
+
+bool PlayerScreen::can_pip() const {
+    return !audio_file_ && (pip_enabled() ? !pip_ : static_cast<bool>(s_.enter_pip));
+}
+
+void PlayerScreen::enter_pip(Ui &ui) {
+    if (!can_pip()) return;
+    if (pip_enabled()) set_pip(ui, true);  // the whole screen after a click in the box
+    else s_.enter_pip(ui);
+}
+
+void PlayerScreen::start_pip(Ui &ui, PipHook on_change) {
+    on_pip_ = std::move(on_change);
+    set_pip(ui, true);
+}
+
+Rect PlayerScreen::pip_box() const { return vplayer::pip::box(pip_corner_, pip_size_); }
+
+void PlayerScreen::set_pip_place(int corner, int size) {
+    if (corner == pip_corner_ && size == pip_size_) return;
+    pip_corner_ = corner;
+    pip_size_ = size;
+    pip_dirty_ = true;  // stored when the panel closes
+    const Rect b = pip_box();
+    WNK_LOGI(kCat, "picture in picture: the box at %.0f,%.0f %.0fx%.0f", b.x, b.y, b.w, b.h);
+}
+
+void PlayerScreen::set_pip(Ui &ui, bool in_box) {
+    if (!pip_enabled() || in_box == pip_) return;
+    WNK_LOGI(kCat, "picture in picture: %s", in_box ? "back to the box" : "the whole screen");
+    if (in_box) {
+        if (panel_->visible()) close_panel(ui);  // stores a corner or size just picked
+        hide_controls(ui, "picture in picture");
+        overlay_alpha_ = overlay_target_ = 0;
+        overlay_->set_opacity(0);
+    }
+    pip_ = in_box;
+    show_pip_buttons(false);
+    place_picture(ui);
+    if (on_pip_(in_box, pip_box()) && playback_ && playback_->video_plane()) {
+        reopen(ui, std::string());  // plays, paused or not
+    } else if (!in_box && pip_paused_ && playback_) {
+        playback_->set_pause(false);
+        play_->set_paused(false);
+    }
+    pip_paused_ = false;
+    pip_btn_->set_visible(can_pip());
+    if (!in_box) show_controls(ui, true);  // the player is the viewer's again: its controls say so
+}
+
+void PlayerScreen::pip_media_taken(bool picture) {
+    if (!pip_ || !playback_) return;
+    const PlayState st = playback_->state();
+    const bool pause = st == PlayState::Playing || st == PlayState::Opening;
+    WNK_LOGI(kCat, "picture in picture: another app took the %s%s", picture ? "picture and the sound" : "sound",
+             pause ? ": paused" : "");
+    // Its video would show through the box: the software view, empty, is black there until the whole screen
+    // opens the picture again (start() hides it).
+    if (picture && playback_->video_plane()) video_->set_visible(true);
+    if (!pause) return;
+    playback_->set_pause(true);
+    play_->set_paused(true);
+    pip_paused_ = true;
+    pip_play_->set_visible(pip_close_->visible());  // the buttons show: play with them
+}
+
+void PlayerScreen::show_pip_buttons(bool on) {
+    pip_buttons_s_ = on ? 3 : 0;
+    pip_full_->set_visible(on);
+    pip_close_->set_visible(on);
+    pip_play_->set_visible(on && paused());
+    if (on) return;
+    for (ImageView *b : {pip_full_, pip_close_, pip_play_}) b->set_background(std::nullopt);
+}
+
+void PlayerScreen::place_picture(Ui &ui) {
+    if (pip_) {
+        const Rect b = pip_box();
+        video_->set_size(b.w, b.h).set_align(Align::Start, Align::Start);
+        video_->set_translation({b.x, b.y});
+        pip_full_->set_translation({b.x + kPipInset, b.y + kPipInset});
+        pip_close_->set_translation({b.x + b.w - kPipButton - kPipInset, b.y + kPipInset});
+        pip_play_->set_translation({b.x + (b.w - kPipPlay) / 2, b.y + (b.h - kPipPlay) / 2});
+    } else {
+        video_->set_width(Dim::automatic()).set_height(Dim::automatic()).set_align(Align::Stretch, Align::Stretch);
+        video_->set_translation({0, 0});
+    }
+    const bool plane = playback_ && playback_->video_plane();
+    set_background(plane || pip_ ? std::nullopt : std::optional<Color>(render::kBlack));
+    ui.set_clear_color(plane || pip_ ? std::optional<Color>(render::kTransparent) : std::nullopt);
+    if (playback_) playback_->set_picture_box(pip_ ? pip_box() : Rect{0, 0, 1920, 1080});
+    subs_size_ = {0, 0};  // the subtitles' rectangle again (update_subtitles)
+    clock_view_->set_visible(clock_.show && !pip_);
+}
+
+Rect PlayerScreen::picture_box() const { return pip_ ? pip_box() : frame(); }
+
+void PlayerScreen::pip_pointer(Ui &ui, const input::PointerEvent &e, wnk::Point at) {
+    using T = input::PointerEvent::Type;
+    if (!pip_ || closing_ || !pip_box().contains(at)) return;  // a desktop gives every click: those go nowhere
+    if (e.type == T::Move || e.type == T::Press) show_pip_buttons(true);
+    const bool on_full = pip_full_->screen_rect().contains(at), on_close = pip_close_->screen_rect().contains(at),
+               on_play = pip_play_->visible() && pip_play_->screen_rect().contains(at);
+    if (e.type == T::Move || e.type == T::Press) {  // the button under the pointer: the focus's colour under it
+        pip_full_->set_background(on_full ? std::optional<Color>(col::focus) : std::nullopt, kPipButton / 2);
+        pip_close_->set_background(on_close ? std::optional<Color>(col::focus) : std::nullopt, kPipButton / 2);
+        pip_play_->set_background(on_play ? std::optional<Color>(col::focus) : std::nullopt, kPipPlay / 2);
+    }
+    if ((e.type != T::Press && e.type != T::Release) || e.button != 1) return;
+    WNK_LOGI(kCat, "picture in picture: %s at %.0f,%.0f%s", e.type == T::Press ? "press" : "release", at.x, at.y,
+             on_full ? " (whole screen)" : on_close ? " (close)" : on_play ? " (play)" : "");
+    if (e.type != T::Release) return;
+    if (on_full) {
+        set_pip(ui, false);
+    } else if (on_close) {
+        close(ui);
+    } else if (on_play && playback_) {  // on in the box; the picture again if it went to another app (black)
+        pip_paused_ = false;
+        pip_play_->set_visible(false);
+        pip_play_->set_background(std::nullopt);
+        if (playback_->video_plane() && video_->visible()) {
+            reopen(ui, std::string());
+        } else {
+            playback_->set_pause(false);
+            play_->set_paused(false);
+        }
+    }
 }
 
 // One Back per layer, as in other TV players: the side panel closes, then the controls hide, then the
@@ -2929,6 +3106,7 @@ bool PlayerScreen::on_action(Ui &ui, const input::ActionEvent &e) {
 
 void PlayerScreen::update(Ui &ui, float dt) {
     Screen::update(ui, dt);
+    if (pip_buttons_s_ > 0 && (pip_buttons_s_ -= dt) <= 0) show_pip_buttons(false);
     if (!playback_ || closing_) return;
     playback_->tick();
     // The video plays on under a dialog (a list of colours, a menu); only the bar's work below waits.
@@ -3029,13 +3207,13 @@ void PlayerScreen::update(Ui &ui, float dt) {
     if (start_at_ms_ >= 0 && shown && playback_->seekable()) {
         WNK_LOGI(kCat, "starting at %lld ms", static_cast<long long>(start_at_ms_));
         playback_->seek_ms(start_at_ms_);
-        if (resume_note_)
+        if (resume_note_ && !pip_)  // not over the app below
             ui.toast(tr("Continuing from {time}", {{"time", clock_text(start_at_ms_)}}),
                      5000);
         resume_note_ = false;
         start_at_ms_ = -1;
     }
-    if (pending_panel_ >= 0 && applied_ && shown && !background_) {
+    if (pending_panel_ >= 0 && applied_ && shown && !background_ && !pip_) {  // in the box: once on the whole screen
         open_panel(ui, pending_panel_);
         pending_panel_ = -1;
     }
@@ -3130,7 +3308,7 @@ void PlayerScreen::update(Ui &ui, float dt) {
     }
 
     const bool waiting = state == PlayState::Opening || (!shown && d.empty());
-    spinner_->set_visible(waiting);
+    spinner_->set_visible(waiting && !pip_);  // not in the middle of the app below
     if (!reported_ && shown) {
         reported_ = true;
         WNK_LOGI(kCat, "first frame shown (%s)", d.c_str());

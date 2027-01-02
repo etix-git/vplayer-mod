@@ -7,20 +7,23 @@
 //          Audio · Subtitles · speed · Picture · More          plus chapter name and "Ends at"
 //   Panel: Audio     track, delay, equalizer, volume boost
 //          Subtitles track (or off), delay, load a subtitle file from the folder
-//          Video     aspect ratio, zoom, deinterlace, picture adjustments, video track
-//          Playback  speed, chapters, A-B repeat, repeat, play next automatically, sleep timer
+//          Video     aspect ratio, zoom, deinterlace, picture in picture's corner and size, picture
+//                    adjustments, video track
+//          Playback  picture in picture (as the bar's button), speed, chapters, A-B repeat, repeat,
+//                    play next automatically, sleep timer
 //          Queue     shuffle, and the files to play: play one now or next, move it, take it out
 //          Info      codecs, sizes, bitrates, frames shown and dropped
 //          Player    the control bar's opacity, distance from the screen's edge and how long it
 //                    stays (1..10 s with nothing pressed), how text subtitles look, the clock in a
 //                    corner (on or off, where, how it looks; all kept in the settings for every
-//                    file), and a reset of them to the defaults
+//                    file), what Back does (a second press to close; close or picture in picture),
+//                    and a reset of them to the defaults
 //
 // Remote, controls hidden: Left/Right skip 10 s, OK pauses, Up/Down show the controls. Controls
 // shown: Up from the seek bar (their top) hides them.
 // Any time: Play/Pause, Rewind/FastForward (30 s), Channel +/- (next/previous file), colour keys
 // (red: info, green: speed, yellow: subtitles, blue: audio), Stop/Back leave (Back closes the panel
-// first). There is no Back button on screen.
+// first, and may make picture in picture instead). There is no Back button on screen.
 #pragma once
 
 #include "player/text_subtitles.hpp"
@@ -262,12 +265,42 @@ class PlayerScreen : public wnk::ui::Screen {
     void add_subtitle_for(std::string path, std::string subtitle) {
         given_subtitles_.emplace_back(std::move(path), std::move(subtitle));
     }
+    // ---- picture in picture (pip.hpp) ----
+    // The picture in the box (pip_box: the corner and size of the panel's Video tab) and nothing else of
+    // the player: enable_pip before the screen shows (the window started as picture in picture), or
+    // start_pip from the control bar's button only, never Back (enter_pip:
+    // Services::enter_pip makes the window one). `on_change`
+    // puts the window in step (its type, input region and focus), at once and at each change; true when
+    // that gave it a new surface, where the TV's picture opens again (no toast: the box may be over
+    // another app; the software path draws on any). In the box the
+    // pointer is all Pylon gets (pip_pointer): a move shows, for a few seconds, a whole-screen button in
+    // the top left corner, a close button in the top right one and, while paused, a play button in the
+    // middle; they bring the whole screen back (set_pip false), close the player and play on in the box.
+    // On the whole screen the player is a plain one: Back closes it, as Stop does.
+    using PipHook = std::function<bool(bool in_box, const wnk::Rect &box)>;
+    void enable_pip(PipHook on_change);
+    void start_pip(wnk::ui::Ui &ui, PipHook on_change);
+    void set_pip(wnk::ui::Ui &ui, bool in_box);
+    void pip_pointer(wnk::ui::Ui &ui, const wnk::input::PointerEvent &e, wnk::Point at);  // `at`: logical
+    // Another app's media took the TV's sound (or the picture too: the box goes black) from the box: it pauses,
+    // and plays on at the whole screen.
+    void pip_media_taken(bool picture);
+    bool pip_enabled() const { return static_cast<bool>(on_pip_); }
+    bool can_pip() const;  // a video not in its box now
+    void enter_pip(wnk::ui::Ui &ui);
+    bool pip() const { return pip_; }
+    wnk::Rect pip_box() const;
+    // The box's corner and size (the panel's Video tab, for every picture in picture): stored with the
+    // player's look, taken at the next return to the box.
+    int pip_corner() const { return pip_corner_; }
+    int pip_size() const { return pip_size_; }
+    void set_pip_place(int corner, int size);
 
  protected:
     void on_descendant_focused(wnk::ui::Ui &ui, View *child, View *focused) override;
 
  private:
-    // The same file again from where it is, with its tracks and delays; `notice` as a toast.
+    // The same file again from where it is, with its tracks and delays; `notice` as a toast (none if empty).
     void reopen(wnk::ui::Ui &ui, const std::string &notice);
     void start(wnk::ui::Ui &ui);           // opens queue_.current()
     void stop_current();                   // releases the playback on a worker
@@ -283,6 +316,11 @@ class PlayerScreen : public wnk::ui::Screen {
     void to_background(wnk::ui::Ui &ui);
     void remember_position();              // resume point and history, from the current playback
     void update_subtitles(float dt);             // hardware path: styled ASS, the picture's rectangle
+    // The picture on the whole screen or in the picture-in-picture box: the view, the engine's box,
+    // the background (transparent where the player draws nothing) and the clock.
+    void place_picture(wnk::ui::Ui &ui);
+    wnk::Rect picture_box() const;  // the box the picture is fitted into: pip_box() or frame()
+    void show_pip_buttons(bool on);  // the box's two buttons, for a few seconds
 
     Services &s_;
     wnk::ui::Navigator &nav_;
@@ -386,6 +424,16 @@ class PlayerScreen : public wnk::ui::Screen {
     int pending_panel_ = -1;
     int64_t start_at_ms_ = -1;
     LeaveHook on_leave_;
+    bool pip_ = false;  // the picture is in the box now
+    PipHook on_pip_;    // enable_pip
+    int pip_corner_ = 3, pip_size_ = 2;  // AppSettings pip_corner, pip_size
+    bool pip_dirty_ = false;             // changed since stored
+    ui::IconButton *pip_btn_ = nullptr;       // the control bar's: Services::enter_pip
+    wnk::ui::ImageView *pip_full_ = nullptr;  // in the box's top left corner while the pointer moves there
+    wnk::ui::ImageView *pip_close_ = nullptr; // in its top right one, as long
+    wnk::ui::ImageView *pip_play_ = nullptr;  // in its middle, as long, while paused
+    float pip_buttons_s_ = 0;              // how long they stay
+    bool pip_paused_ = false;              // pip_media_taken paused the box
     std::string leave_notice_;  // after an error, for the TV's notification (with on_leave_)
     ui::SplashCover *leave_cover_ = nullptr;  // shown when left with on_leave_, until the app quits
 };

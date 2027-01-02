@@ -10,6 +10,7 @@
 //   clock           the clock over the playing video (the same tab)
 //   panel_tabs      how the player panel's tabs show: text, icons, or both (the same tab)
 //   double_back     closing the player takes a second Back, the first one asks (the same tab)
+//   pip_corner, pip_size   picture in picture's box: its corner and size (the panel's Video tab; pip.hpp)
 //   slideshow_s     the picture viewer's slideshow: seconds per picture ("Slideshow interval" in
 //                   Settings; one of slideshow_intervals())
 //   ui_clock        the clock in the app's own screens, in a corner ("Clock" in Settings)
@@ -17,6 +18,8 @@
 //                   service ("Share USB drives with root" in Settings; root_usb.hpp)
 //   replace_tv_player  Pylon opens instead of the TV's Media Player ("Open Pylon instead of the TV's
 //                   Media Player" in Settings; default_player.hpp)
+//   survival_mode   scripts/survival-mode.sh on: other apps close before Pylon when the TV needs memory
+//                   ("Survival mode" in Settings; pip.hpp)
 //   ui_language     the UI language picked in Settings ("ru"); empty: the TV's (tr.hpp)
 //   theme           the colour theme picked in Settings ("midnight"); empty: the default (ui/palette.hpp).
 //                   Applied at the next start, from its copy in a file (read_theme_cache)
@@ -77,11 +80,14 @@ struct AppSettings {
     int play_colour = 1;        // its play button: 0 none (as the other buttons), 1 white, 2 the theme's accent
     int panel_tabs = 0;         // the player panel's tabs: 0 text, 1 icons, 2 icons and text
     bool double_back = true;    // the player closes on a second Back (false: on the first)
+    int pip_corner = ClockLook::BottomRight;  // picture in picture's corner (ClockLook::Corner's order)
+    int pip_size = 2;                         // its size: 0 XS, 1 S, 2 M, 3 L, 4 XL (pip::box)
     int slideshow_s = 5;        // the picture viewer's slideshow, seconds per picture (slideshow_intervals())
     ClockLook clock;
     UiClock ui_clock;
     bool root_usb_share = false;  // run scripts/usb-mount.sh as root for unshared drives (root_usb.hpp)
     bool replace_tv_player = false;  // scripts/default-player.sh on (default_player.hpp)
+    bool survival_mode = false;      // scripts/survival-mode.sh on (pip.hpp)
     std::string ui_language;  // the UI language picked in Settings ("ru"); empty: the TV's (tr.hpp)
     std::string theme;        // the colour theme's id ("midnight"); empty: the default (ui/palette.hpp)
     int toast_place = 0;      // ToastPlace (toast_place.hpp): 0 the default, above the player's controls

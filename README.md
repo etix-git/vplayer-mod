@@ -41,6 +41,16 @@
 >   from the next start
 > - dialogs over a see-through scrim, as in 0.1.x: the video or picture shows dimmed behind a list
 >   opened from the player's panel
+> - picture in picture: the control bar's button puts the video in a corner over other apps, and the
+>   rest of the screen and the remote go to the app below. The pointer shows buttons in the box:
+>   whole screen, close, and play while paused. The box pauses when another app starts its own video
+>   or sound. Corner and size: the player panel → Video. It needs our SDL fork
+>   ([etix-git/SDL-webOS](https://github.com/etix-git/SDL-webOS), branch `pylon`)
+> - on a rooted TV, Settings → Root → "Survival mode" runs `scripts/survival-mode.sh`: the TV's memory
+>   manager then closes other apps first, so starting another app does not close Pylon or its box.
+>   The script puts Pylon's ID (and Media Player's, while Pylon replaces it) into a copy of
+>   `/etc/palm/memorymanager-conf.json` mounted over the original until the TV restarts; Pylon runs
+>   it again at its start
 >
 > `make full-sources` fetches the whole source into `third_party/`: the kit from
 > [our fork](https://github.com/etix-git/webos-native-app-kit), VLC and its contribs from VideoLAN

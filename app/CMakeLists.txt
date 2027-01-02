@@ -33,7 +33,7 @@ target_include_directories(vplayer_tr PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(vplayer_tr PUBLIC wnk_i18n wnk_logging)
 
 add_executable(vplayer main.cpp vlc_engine.cpp library.cpp pages.cpp ui/theme.cpp ui/nav_rail.cpp ui/settings_screen.cpp ui/palette.cpp ui/backdrop.cpp ui/font_screen.cpp font_catalog.cpp ui/fit.cpp ui/dialogs.cpp network.cpp network_page.cpp vlc_dialogs.cpp history.cpp app_settings.cpp subtitle_look.cpp clock_look.cpp playlist.cpp playlists_page.cpp music.cpp music_page.cpp search.cpp thumbnails.cpp opensubtitles.cpp root_usb.cpp subtitle_encoding.cpp play_queue.cpp video_library.cpp videos_page.cpp
-        default_player.cpp bounded_cache.cpp images.cpp still_encode.cpp vlc_still.cpp image_loader.cpp image_viewer.cpp toast_place.cpp prefs_copy.cpp
+        default_player.cpp bounded_cache.cpp images.cpp still_encode.cpp vlc_still.cpp image_loader.cpp image_viewer.cpp toast_place.cpp prefs_copy.cpp pip.cpp
         kit_compat/image_kinds.cpp kit_compat/exif.cpp kit_compat/jpeg_prepare.cpp kit_compat/image_fade.cpp kit_compat/ui_private.cpp
         kit_compat/key_filter.cpp kit_compat/dialog_buttons.cpp
         player/frame_sink.cpp player/vlc_playback.cpp player/vlc_vars.cpp player/demo_playback.cpp player/video_view.cpp
@@ -122,8 +122,8 @@ endif ()
 
 # Fonts (Inter and the Fallback-* ones from Noto, OFL: assets/fonts/OFL.txt; Ubuntu, UFL:
 # assets/fonts/UFL.txt) and the SVG icons live in
-# fonts/ and icons/ next to the executable, on the host and in the ipk. scripts/ (usb-mount.sh and default-player.sh, run
-# as root through Homebrew Channel: root_usb.hpp, default_player.hpp) goes into the ipk only, as
+# fonts/ and icons/ next to the executable, on the host and in the ipk. scripts/ (usb-mount.sh, default-player.sh and
+# survival-mode.sh, run as root through Homebrew Channel: root_usb.hpp, default_player.hpp, pip.hpp) goes into the ipk only, as
 # does dvd/ (above).
 set(VPLAYER_FONT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts")
 set(VPLAYER_SCRIPT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/scripts")
@@ -139,7 +139,7 @@ add_custom_command(TARGET vplayer POST_BUILD
 
 set(VPLAYER_APPID com.sostk.vplayer)
 set(VPLAYER_TITLE "Pylon")
-set(VPLAYER_VERSION 0.2.2)
+set(VPLAYER_VERSION 0.2.3)
 target_compile_definitions(vplayer PRIVATE VPLAYER_VERSION="${VPLAYER_VERSION}")  # shown by a click on the mark
 # Named in the package's licenses/SOURCE.txt: where this build's corresponding source is published
 # (-DVPLAYER_SOURCE_URL=... for another release).
@@ -518,6 +518,11 @@ if (NOT WNK_WEBOS)
     target_include_directories(test_dovi_detect PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
     target_link_libraries(test_dovi_detect PRIVATE wnk_media)
     add_test(NAME unit.vplayer.dovi_detect COMMAND test_dovi_detect)
+    add_executable(test_pip tests/test_pip.cpp pip.cpp)
+    target_include_directories(test_pip PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
+    target_include_directories(test_pip SYSTEM PRIVATE "${WNK_KIT_DIR}/third_party")  # nlohmann/json.hpp
+    target_link_libraries(test_pip PRIVATE wnk_core)
+    add_test(NAME unit.vplayer.pip COMMAND test_pip)
     add_executable(test_network tests/test_network.cpp network.cpp vlc_engine.cpp kit_compat/image_kinds.cpp)
     target_link_libraries(test_network PRIVATE vplayer_tr)
     target_include_directories(test_network PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${_kit}/tests/unit")
